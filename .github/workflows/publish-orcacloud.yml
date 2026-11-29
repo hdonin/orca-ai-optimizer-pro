@@ -3,19 +3,14 @@ name: Publish to OrcaCloud
 on:
   release:
     types: [published]
-  workflow_dispatch:
-    inputs:
-      tag:
-        description: "Release tag to publish (e.g. v1.1.0)"
-        required: true
-        default: "v1.1.0"
 
 permissions:
   id-token: write
   contents: read
 
 env:
-  PLUGIN_FILES: "orca_ai_optimizer_pro_any.py"
+  PLUGIN_FILE: "orca_ai_optimizer_pro_any.py"
+  DESCRIPTION_FILE: "orca-cloud.md"
   PUBLISH_URL: "https://api.orcaslicer.com/api/v1/plugin-publish/plugins/52048b51-85a8-4c9b-bb73-5eb1b0c5f211/releases"
 
 jobs:
@@ -32,39 +27,98 @@ jobs:
       - name: Validate plugin before publishing
         run: |
           python -m pip install --upgrade pip numpy
-          python -m py_compile orca_ai_optimizer_pro_any.py
-          python orca_ai_optimizer_pro_any.py
+          python -m py_compile "$PLUGIN_FILE"
+          python "$PLUGIN_FILE"
 
       - name: Publish release to OrcaCloud
         run: |
-          set -euo pipefail
-          oidc_token="$(curl -sS -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
-            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=orcacloud" | jq -r .value)"
-          raw_tag="${{ github.event.inputs.tag || github.ref_name }}"
-          version="${raw_tag#v}"
-          changelog="$(jq -r '.release.body // ""' "$GITHUB_EVENT_PATH" | head -c 4000)"
-          if [ -z "$changelog" ]; then
-            changelog="Release v${version} of Orca AI Optimizer Pro."
-          fi
-          jq -cn --arg version "$version" --arg changelog "$changelog" \
-            '{version: $version, changelog: $changelog}' > metadata.json
-          # Use -F "metadata=<metadata.json" so semicolons/quotes inside changelog never break curl -F parsing
-          args=(-F "metadata=<metadata.json")
-          shopt -s nullglob
-          for file in $PLUGIN_FILES; do
-            args+=(-F "files=@$file")
-          done
-          if [ "${#args[@]}" -eq 1 ]; then
-            echo "No plugin files matched: $PLUGIN_FILES" >&2
-            exit 1
-          fi
-          status="$(curl -sS -o response.json -w '%{http_code}' \
-            -H "Authorization: Bearer $oidc_token" \
-            "${args[@]}" \
-            "$PUBLISH_URL")"
-          if [ "$status" != "201" ]; then
-            echo "Publish failed with HTTP $status" >&2
-            jq -c '.error // .' response.json >&2 || true
-            exit 1
-          fi
-          jq -c --arg status "$status" '{status: $status, version, level: .security.level}' response.json
+          python - << 'PYEOF'
+          import json, os, sys, urllib.error, urllib.request, uuid
+
+          token_url = os.environ["ACTIONS_ID_TOKEN_REQUEST_URL"] + "&audience=orcacloud"
+          token_req = urllib.request.Request(
+              token_url,
+              headers={"Authorization": "Bearer " + os.environ["ACTIONS_ID_TOKEN_REQUEST_TOKEN"]},
+          )
+          with urllib.request.urlopen(token_req, timeout=30) as resp:
+              oidc_token = json.loads(resp.read().decode("utf-8"))["value"]
+
+          ref_name = os.environ.get("GITHUB_REF_NAME", "")
+          version = ref_name[1:] if ref_name.startswith("v") else ref_name
+
+          event_path = os.environ.get("GITHUB_EVENT_PATH", "")
+          changelog = ""
+          if event_path and os.path.isfile(event_path):
+              with open(event_path, "r", encoding="utf-8") as ef:
+                  ev = json.load(ef)
+              changelog = str((ev.get("release") or {}).get("body") or "").strip()[:3900]
+
+          meta_obj = {"version": version}
+          if changelog:
+              meta_obj["changelog"] = changelog
+
+          desc_path = os.environ.get("DESCRIPTION_FILE", "").strip()
+          if desc_path and os.path.isfile(desc_path):
+              with open(desc_path, "r", encoding="utf-8") as df:
+                  desc_text = df.read().strip()
+              if 100 <= len(desc_text) <= 10000:
+                  meta_obj["description"] = desc_text
+                  meta_obj["description_path"] = desc_path
+              else:
+                  print(f"Skipping {desc_path}: length {len(desc_text)} outside 100..10000", file=sys.stderr)
+
+          metadata_json = json.dumps(meta_obj, ensure_ascii=True)
+
+          plugin_file = os.environ["PLUGIN_FILE"]
+          with open(plugin_file, "rb") as pf:
+              file_bytes = pf.read()
+
+          boundary = "----OrcaPublishBoundary" + uuid.uuid4().hex
+          parts = [
+              (
+                  f"--{boundary}\r\n"
+                  f'Content-Disposition: form-data; name="metadata"\r\n'
+                  f"Content-Type: application/json; charset=utf-8\r\n\r\n"
+                  f"{metadata_json}\r\n"
+              ).encode("utf-8"),
+              (
+                  f"--{boundary}\r\n"
+                  f'Content-Disposition: form-data; name="files"; filename="{os.path.basename(plugin_file)}"\r\n'
+                  f"Content-Type: text/x-python\r\n\r\n"
+              ).encode("utf-8")
+              + file_bytes
+              + b"\r\n",
+              f"--{boundary}--\r\n".encode("utf-8"),
+          ]
+          body = b"".join(parts)
+
+          req = urllib.request.Request(
+              os.environ["PUBLISH_URL"],
+              data=body,
+              method="POST",
+              headers={
+                  "Authorization": f"Bearer {oidc_token}",
+                  "Content-Type": f"multipart/form-data; boundary={boundary}",
+                  "Content-Length": str(len(body)),
+              },
+          )
+          try:
+              with urllib.request.urlopen(req, timeout=60) as resp:
+                  raw = resp.read().decode("utf-8", errors="ignore")
+                  try:
+                      data = json.loads(raw)
+                      summary = {
+                          "status": resp.status,
+                          "version": data.get("version", version),
+                          "level": (data.get("security") or {}).get("level"),
+                      }
+                      print(json.dumps(summary))
+                  except Exception:
+                      print("HTTP", resp.status)
+                  if resp.status != 201:
+                      sys.exit(1)
+          except urllib.error.HTTPError as exc:
+              print(f"Publish failed with HTTP {exc.code}", file=sys.stderr)
+              print(exc.read().decode("utf-8", errors="ignore"), file=sys.stderr)
+              sys.exit(1)
+          PYEOF
