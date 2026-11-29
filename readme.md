@@ -29,7 +29,7 @@ Instead of applying generic one-size-fits-all profiles, it inspects 100% of your
 ## 📦 Installation
 
 ### Option 1 — Orca Cloud Plugin Hub (Recommended · Auto-Updates)
-1. Open https://www.google.com/search?q=https://cloud.orcaslicer.com/p/5ad6ec2107fe and click **Subscribe**.
+1. Open https://cloud.orcaslicer.com/p/5ad6ec2107fe and click **Subscribe**.
 2. In **OrcaSlicer 2.5+**, go to **File → Plugins**, click **Refresh**, and check **Activate**.
 3. Accept the unified permission prompt (network access to AI APIs, local preset storage, and background threading).
 
