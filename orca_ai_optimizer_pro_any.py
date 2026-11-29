@@ -5,7 +5,7 @@
 # name = "Orca AI Optimizer Pro"
 # description = "Automatically optimizes your print settings for every 3D model using offline 3D geometry physics and Multi-AI (Gemini, ChatGPT, Qwen) while strictly respecting your printer hardware limits. Includes post-slice G-code quality audits, 3 instant print scenarios (Fast / Balanced / Max Quality), XY fit tolerance control, photo defect diagnosis, print cost & pricing calculator, and 23 languages."
 # author = "sevenlabs3d"
-# version = "1.1.4"
+# version = "1.1.5"
 # ///
 """
 Orca AI Optimizer Pro — v1.1.3 (Multi-Language EN/PT/ES)
@@ -43,7 +43,7 @@ try:
 except ImportError:
     np = None
 
-PLUGIN_VERSION = "1.1.4"
+PLUGIN_VERSION = "1.1.5"
 
 SUPPORTED_UI_LANGUAGES: Dict[str, str] = {
     "en": "English",
@@ -1939,6 +1939,8 @@ class GCodePhysicsAuditor:
         peak_mvs = 0.0
         # Janela deslizante de retrações por 10 mm de filamento extrudado
         cum_extruded_mm = 0.0
+        support_extruded_mm = 0.0
+        purge_extruded_mm = 0.0
         retract_positions: List[float] = []
         max_retracts_per_10mm = 0
         total_retractions = 0
@@ -2021,6 +2023,10 @@ class GCodePhysicsAuditor:
                                 max_retracts_per_10mm = len(retract_positions)
                         elif de > 0.0:
                             cum_extruded_mm += de
+                            if "support" in cur_type:
+                                support_extruded_mm += de
+                            elif ("prime tower" in cur_type) or ("wipe tower" in cur_type) or ("flush" in cur_type):
+                                purge_extruded_mm += de
                             if dt > 1e-4 and dist > 0.2:
                                 q_mvs = (de * fil_area_mm2) / dt
                                 if q_mvs < 120.0 and q_mvs > peak_mvs:
@@ -2063,8 +2069,13 @@ class GCodePhysicsAuditor:
                 )
                 fix_params["sparse_infill_speed"] = round(safe_float((process_info or {}).get("sparse_infill_speed"), 180.0) * 0.82, 1)
 
+            sup_pct = round((support_extruded_mm / cum_extruded_mm) * 100.0, 1) if cum_extruded_mm > 0 else 0.0
+            prg_pct = round((purge_extruded_mm / cum_extruded_mm) * 100.0, 1) if cum_extruded_mm > 0 else 0.0
             return {
                 "layers_scanned": layer_idx,
+                "support_extrusion_pct": sup_pct,
+                "purge_extrusion_pct": prg_pct,
+                "waste_extrusion_pct": round(sup_pct + prg_pct, 1),
                 "short_layers_count": len(short_layers),
                 "min_layer_time_s": min_layer_t,
                 "worst_layer_num": worst_layer,
@@ -7186,6 +7197,7 @@ button.quick-action-btn:disabled { opacity: 0.6; cursor: not-allowed; }
         <span>💰 Precificação Profissional &amp; Marketplaces (ML · Shopee · TikTok)</span>
         <div style="display:flex; gap:4px; flex-wrap:wrap;">
             <button type="button" class="secondary-btn" id="btnCopyQuote" style="font-size:10px; padding:3px 7px;">📋 Copiar Orçamento</button>
+            <label class="secondary-btn" style="font-size:10px; padding:3px 7px; margin:0; cursor:pointer;">📂 .gcode<input type="file" id="impGcodeInput" accept=".gcode,.gco,.g" style="display:none;"></label>
             <button type="button" class="secondary-btn" id="btnPrintQuote" style="font-size:10px; padding:3px 7px;">🖨️ PDF</button>
             <button type="button" class="secondary-btn" id="btnExportQuoteCsv" style="font-size:10px; padding:3px 7px;">📊 CSV</button>
         </div>
@@ -7264,8 +7276,19 @@ button.quick-action-btn:disabled { opacity: 0.6; cursor: not-allowed; }
         <div><label style="font-size:10px; color:var(--muted);">Margem de Lucro Líquido (%)</label><input type="number" id="prcMarginPct" min="0" max="500" step="5" value="100"></div>
     </div>
     <div class="grid-2" style="margin-bottom:7px;">
+        <div><label id="lblPrcShipping" style="font-size:10px; color:var(--muted);">🚚 Shipping / Order</label><input type="number" id="prcShipping" min="0" step="0.5" value="0"></div>
         <div><label id="lblPrcBizName" style="font-size:10px; color:var(--muted);">🏢 Nome da Loja / Empresa</label><input type="text" id="prcBizName" placeholder="Ex: SevenLabs 3D"></div>
-        <div><label id="lblPrcBizNote" style="font-size:10px; color:var(--muted);">📝 Nota do Orçamento</label><input type="text" id="prcBizNote" placeholder="Ex: Validade 7 dias"></div>
+    </div>
+    <div style="margin-bottom:7px;">
+        <label id="lblPrcBizNote" style="font-size:10px; color:var(--muted);">📝 Nota do Orçamento</label>
+        <input type="text" id="prcBizNote" placeholder="Ex: Validade 7 dias">
+    </div>
+    <div style="border:1px dashed var(--border); border-radius:6px; padding:6px; margin-bottom:7px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px;">
+            <span id="lblCustomChannels" style="font-size:10px; font-weight:700; color:var(--muted);">🏪 Custom Sales Channels (% + Fixed Fee)</span>
+            <button type="button" class="secondary-btn" id="btnAddChannel" style="font-size:10px; padding:2px 7px;">+ Channel</button>
+        </div>
+        <div id="customChannelsList"></div>
     </div>
     <div style="border:1px dashed var(--border); border-radius:6px; padding:6px; margin-bottom:7px;">
         <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px;">
@@ -7274,6 +7297,7 @@ button.quick-action-btn:disabled { opacity: 0.6; cursor: not-allowed; }
         </div>
         <div id="suppliesList"></div>
     </div>
+    <div id="prcWasteBox" class="conn-card" style="display:none; font-size:10.5px; margin-bottom:6px;"></div>
     <div id="prcBaseSummary" class="highlight-card" style="font-size:10.5px; margin-bottom:6px;"></div>
     <div id="prcCostBarWrap" style="margin-bottom:7px;">
         <div id="prcCostBar" style="display:flex; height:10px; border-radius:6px; overflow:hidden; background:var(--border); margin-bottom:4px;"></div>
@@ -7323,11 +7347,11 @@ button.quick-action-btn:disabled { opacity: 0.6; cursor: not-allowed; }
 </div>
 <div class="step">
     <div class="step-title"><span>6. 📦 Backup &amp; Migração de Dados (SHA-256)</span></div>
-    <div style="font-size:11px; color:var(--muted); margin-bottom:7px;">Exporte ou restaure em um único arquivo JSON assinado sua memória de bancada, histórico de avaliações, fator de tempo aprendido e receitas personalizadas. Atualizações do plugin são gerenciadas automaticamente pelo <strong>Orca Cloud</strong>.</div>
+    <div id="lblBackupDesc" style="font-size:11px; color:var(--muted); margin-bottom:7px;">Exporte ou restaure em um único arquivo JSON assinado sua memória de bancada, histórico de avaliações, fator de tempo aprendido e receitas personalizadas. Atualizações do plugin são gerenciadas automaticamente pelo Orca Cloud.</div>
     <div style="display:flex; gap:6px; flex-wrap:wrap; margin-bottom:6px;">
         <button type="button" class="secondary-btn" id="btnExportMemoryBundle" style="flex:1;">📤 Exportar Backup (.json)</button>
         <label class="secondary-btn" style="flex:1; text-align:center; margin:0; cursor:pointer;">
-            📥 Importar Backup (.json)
+            <span id="lblImportBackup">📥 Importar Backup (.json)</span>
             <input type="file" id="impMemoryFileInput" accept=".json,application/json" style="display:none;">
         </label>
     </div>
@@ -7611,6 +7635,12 @@ function showBox(id, text) {
     else { box.style.display = "none"; box.textContent = ""; }
 }
 
+const DYN_I18N = {"pt_BR": {"active": "ativo", "reasoning": "Raciocínio", "margin": "Margem Máquina", "key": "Chave", "no_key": "ainda não configurada. Informe sua chave na aba 'Configuração' do plugin (ou use o Motor Físico Local offline).", "vel_xy": "Vel XY", "accel": "Acel", "empty_plate": "Mesa vazia (aguardando arquivo 3D)", "parts": "peça(s)", "empty_notice": "📭 Nenhuma peça carregada na mesa. Adicione um arquivo 3D (.stl / .3mf / .step) no OrcaSlicer — o painel atualizará automaticamente com a nota e botões de ação.", "limits_loaded": "Limites de", "loaded_empty": "carregados · Mesa vazia.", "plate_synced": "sincronizados.", "power_est": "⚡ Consumo médio estimado:", "mem_active": "📊 Memória ativa para", "prints_lbl": "impressão(ões)", "avg": "Média", "mavg5": "Média móvel 5", "trend_last": "📈 Evolução das últimas", "prints_pl": "impressões", "cal_est": "⏱️ Estimador calibrado", "backup_desc": "Exporte ou restaure em um único arquivo JSON assinado sua memória de bancada, histórico de avaliações, fator de tempo aprendido e receitas personalizadas. Atualizações do plugin são gerenciadas automaticamente pelo Orca Cloud.", "import_bak": "📥 Importar Backup (.json)", "sup_pkg": "Embalagem / Etiqueta", "sup_hw": "Ímã / Argola / Parafuso"}, "en": {"active": "active", "reasoning": "Reasoning", "margin": "Machine Margin", "key": "Key", "no_key": "not configured yet. Add your key under the plugin's 'Configuration' tab (or use the Offline Physics Engine).", "vel_xy": "XY Speed", "accel": "Accel", "empty_plate": "Empty plate (waiting for 3D file)", "parts": "part(s)", "empty_notice": "📭 No model on the plate. Add a 3D file (.stl / .3mf / .step) in OrcaSlicer — the panel will update automatically with score and quick actions.", "limits_loaded": "Limits for", "loaded_empty": "loaded · Empty plate.", "plate_synced": "synced.", "power_est": "⚡ Estimated average power:", "mem_active": "📊 Active memory for", "prints_lbl": "print(s)", "avg": "Avg", "mavg5": "5-print avg", "trend_last": "📈 Trend of last", "prints_pl": "prints", "cal_est": "⏱️ Calibrated estimator", "backup_desc": "Export or restore your bench memory, print ratings, learned time factor, and custom recipes in a single signed JSON file. Plugin updates are managed automatically by Orca Cloud.", "import_bak": "📥 Import Backup (.json)", "sup_pkg": "Packaging / Label", "sup_hw": "Magnet / Keyring / Screw"}, "es": {"active": "activo", "reasoning": "Razonamiento", "margin": "Margen Máquina", "key": "Clave", "no_key": "sin configurar. Añade tu clave en la pestaña 'Configuración' del plugin (o usa el Motor Físico offline).", "vel_xy": "Vel XY", "accel": "Acel", "empty_plate": "Placa vacía (esperando archivo 3D)", "parts": "pieza(s)", "empty_notice": "📭 No hay piezas en la placa. Añade un archivo 3D (.stl / .3mf / .step) en OrcaSlicer — el panel se actualizará automáticamente.", "limits_loaded": "Límites de", "loaded_empty": "cargados · Placa vacía.", "plate_synced": "sincronizados.", "power_est": "⚡ Consumo medio estimado:", "mem_active": "📊 Memoria activa para", "prints_lbl": "impresión(es)", "avg": "Media", "mavg5": "Media móvil 5", "trend_last": "📈 Evolución de las últimas", "prints_pl": "impresiones", "cal_est": "⏱️ Estimador calibrado", "backup_desc": "Exporta o restaura tu memoria de banco, historial de notas, factor de tiempo y recetas en un único JSON firmado. Las actualizaciones se gestionan en Orca Cloud.", "import_bak": "📥 Importar Backup (.json)", "sup_pkg": "Embalaje / Etiqueta", "sup_hw": "Imán / Argolla / Tornillo"}, "fr": {"active": "actif", "reasoning": "Raisonnement", "margin": "Marge Machine", "key": "Clé", "no_key": "non configurée. Ajoutez votre clé dans l'onglet 'Configuration' du plugin (ou utilisez le Moteur Physique hors ligne).", "vel_xy": "Vit XY", "accel": "Accél", "empty_plate": "Plateau vide (en attente de fichier 3D)", "parts": "pièce(s)", "empty_notice": "📭 Aucune pièce sur le plateau. Ajoutez un fichier 3D (.stl / .3mf / .step) dans OrcaSlicer — le panneau se mettra à jour automatiquement.", "limits_loaded": "Limites de", "loaded_empty": "chargées · Plateau vide.", "plate_synced": "synchronisées.", "power_est": "⚡ Consommation moyenne estimée :", "mem_active": "📊 Mémoire active pour", "prints_lbl": "impression(s)", "avg": "Moy.", "mavg5": "Moy. mobile 5", "trend_last": "📈 Évolution des", "prints_pl": "dernières impressions", "cal_est": "⏱️ Estimateur calibré", "backup_desc": "Exportez ou restaurez votre mémoire, historique de notes, facteur de temps et recettes dans un fichier JSON signé. Les mises à jour sont gérées par Orca Cloud.", "import_bak": "📥 Importer Backup (.json)", "sup_pkg": "Emballage / Étiquette", "sup_hw": "Aimant / Anneau / Vis"}, "de": {"active": "aktiv", "reasoning": "Tiefe", "margin": "Maschinen-Reserve", "key": "Schlüssel", "no_key": "noch nicht konfiguriert. Schlüssel im Tab 'Konfiguration' eintragen (oder Offline-Physik-Engine nutzen).", "vel_xy": "XY-Tempo", "accel": "Beschl.", "empty_plate": "Druckbett leer (warte auf 3D-Datei)", "parts": "Teil(e)", "empty_notice": "📭 Kein Modell auf dem Druckbett. Füge eine 3D-Datei (.stl / .3mf / .step) in OrcaSlicer hinzu — das Panel aktualisiert sich automatisch.", "limits_loaded": "Limits für", "loaded_empty": "geladen · Druckbett leer.", "plate_synced": "synchronisiert.", "power_est": "⚡ Geschätzte Durchschnittsleistung:", "mem_active": "📊 Aktiver Speicher für", "prints_lbl": "Druck(e)", "avg": "Schnitt", "mavg5": "5er-Schnitt", "trend_last": "📈 Verlauf der letzten", "prints_pl": "Drucke", "cal_est": "⏱️ Schätzer kalibriert", "backup_desc": "Exportiere oder stelle Speicher, Bewertungen, Zeitfaktor und Rezepte in einer signierten JSON-Datei wieder her. Updates laufen über Orca Cloud.", "import_bak": "📥 Backup importieren (.json)", "sup_pkg": "Verpackung / Etikett", "sup_hw": "Magnet / Ring / Schraube"}, "it": {"active": "attivo", "reasoning": "Ragionamento", "margin": "Margine Macchina", "key": "Chiave", "no_key": "non ancora configurata. Inserisci la chiave nella scheda 'Configurazione' (o usa il Motore Fisico offline).", "vel_xy": "Vel XY", "accel": "Accel", "empty_plate": "Piatto vuoto (in attesa di file 3D)", "parts": "pezzo/i", "empty_notice": "📭 Nessun modello sul piatto. Aggiungi un file 3D (.stl / .3mf / .step) in OrcaSlicer — il pannello si aggiornerà automaticamente.", "limits_loaded": "Limiti di", "loaded_empty": "caricati · Piatto vuoto.", "plate_synced": "sincronizzati.", "power_est": "⚡ Consumo medio stimato:", "mem_active": "📊 Memoria attiva per", "prints_lbl": "stampa/e", "avg": "Media", "mavg5": "Media mobile 5", "trend_last": "📈 Andamento ultime", "prints_pl": "stampe", "cal_est": "⏱️ Stimatore calibrato", "backup_desc": "Esporta o ripristina memoria, valutazioni, fattore tempo e ricette in un unico JSON firmato. Gli aggiornamenti sono gestiti da Orca Cloud.", "import_bak": "📥 Importa Backup (.json)", "sup_pkg": "Imballaggio / Etichetta", "sup_hw": "Magnete / Anello / Vite"}, "zh_CN": {"active": "已启用", "reasoning": "推理", "margin": "机器安全余量", "key": "密钥", "no_key": "尚未配置。请在插件“配置”选项卡中填写密钥（或离线使用物理引擎）。", "vel_xy": "XY速度", "accel": "加速度", "empty_plate": "平台为空（等待3D文件）", "parts": "个零件", "empty_notice": "📭 平台暂无模型。请在 OrcaSlicer 中添加 3D 文件 (.stl / .3mf / .step)，面板将自动更新。", "limits_loaded": "已加载限制：", "loaded_empty": "· 平台为空。", "plate_synced": "已同步。", "power_est": "⚡ 预估平均功耗：", "mem_active": "📊 活跃记忆：", "prints_lbl": "次打印", "avg": "均分", "mavg5": "近5次均分", "trend_last": "📈 最近趋势：", "prints_pl": "次打印", "cal_est": "⏱️ 已校准时间估算", "backup_desc": "通过单个签名 JSON 文件导出或恢复工作台记忆、评分记录、时间校准系数和自定义配方。插件更新由 Orca Cloud 自动管理。", "import_bak": "📥 导入备份 (.json)", "sup_pkg": "包装 / 标签", "sup_hw": "磁铁 / 钥匙扣 / 螺丝"}, "zh_TW": {"active": "已啟用", "reasoning": "推理", "margin": "機器安全餘量", "key": "金鑰", "no_key": "尚未設定。請在插件「設定」分頁填寫金鑰（或離線使用物理引擎）。", "vel_xy": "XY速度", "accel": "加速度", "empty_plate": "平台為空（等待3D檔案）", "parts": "個零件", "empty_notice": "📭 平台暫無模型。請在 OrcaSlicer 中加入 3D 檔案 (.stl / .3mf / .step)，面板將自動更新。", "limits_loaded": "已載入限制：", "loaded_empty": "· 平台為空。", "plate_synced": "已同步。", "power_est": "⚡ 預估平均功耗：", "mem_active": "📊 活躍記憶：", "prints_lbl": "次列印", "avg": "均分", "mavg5": "近5次均分", "trend_last": "📈 最近趨勢：", "prints_pl": "次列印", "cal_est": "⏱️ 已校準時間估算", "backup_desc": "透過單一簽名 JSON 檔案匯出或還原工作台記憶、評分紀錄、時間校準係數與自訂配方。插件更新由 Orca Cloud 自動管理。", "import_bak": "📥 匯入備份 (.json)", "sup_pkg": "包裝 / 標籤", "sup_hw": "磁鐵 / 鑰匙圈 / 螺絲"}, "ja": {"active": "有効", "reasoning": "推論", "margin": "機体マージン", "key": "キー", "no_key": "未設定です。プラグインの「設定」タブでキーを入力するか、オフライン物理エンジンを使用してください。", "vel_xy": "XY速度", "accel": "加速度", "empty_plate": "プレート空（3Dファイル待機中）", "parts": "個", "empty_notice": "📭 プレートにモデルがありません。OrcaSlicer に3Dファイル (.stl / .3mf / .step) を追加すると自動更新されます。", "limits_loaded": "制限読込済:", "loaded_empty": "· プレート空。", "plate_synced": "同期完了。", "power_est": "⚡ 推定平均消費電力:", "mem_active": "📊 記録メモリ:", "prints_lbl": "回", "avg": "平均", "mavg5": "直近5回平均", "trend_last": "📈 直近の推移:", "prints_pl": "回", "cal_est": "⏱️ 時間推定校正済", "backup_desc": "メモリ、評価履歴、時間係数、レシピを署名付きJSONで一括バックアップ・復元できます。更新は Orca Cloud で自動管理されます。", "import_bak": "📥 バックアップ読込 (.json)", "sup_pkg": "梱包 / ラベル", "sup_hw": "磁石 / 金具 / ネジ"}, "ko": {"active": "활성", "reasoning": "추론", "margin": "기기 여유", "key": "키", "no_key": "미설정. 플러그인 '설정' 탭에서 키를 입력하거나 오프라인 물리 엔진을 사용하세요.", "vel_xy": "XY 속도", "accel": "가속도", "empty_plate": "베드 비어 있음 (3D 파일 대기)", "parts": "개", "empty_notice": "📭 베드에 모델이 없습니다. OrcaSlicer에 3D 파일(.stl / .3mf / .step)을 추가하면 자동 업데이트됩니다.", "limits_loaded": "한계 로드됨:", "loaded_empty": "· 베드 비어 있음.", "plate_synced": "동기화됨.", "power_est": "⚡ 예상 평균 전력:", "mem_active": "📊 활성 메모리:", "prints_lbl": "회", "avg": "평균", "mavg5": "최근 5회 평균", "trend_last": "📈 최근 추이:", "prints_pl": "회", "cal_est": "⏱️ 시간 추정 보정됨", "backup_desc": "벤치 메모리, 평점 기록, 시간 계수, 레시피를 서명된 JSON 하나로 백업/복원합니다. 업데이트는 Orca Cloud가 자동 관리합니다.", "import_bak": "📥 백업 가져오기 (.json)", "sup_pkg": "포장 / 라벨", "sup_hw": "자석 / 키링 / 나사"}, "ru": {"active": "активен", "reasoning": "Глубина", "margin": "Запас станка", "key": "Ключ", "no_key": "не настроен. Укажите ключ во вкладке «Настройка» плагина (или используйте офлайн физический движок).", "vel_xy": "Скор. XY", "accel": "Ускор.", "empty_plate": "Стол пуст (ожидание 3D-файла)", "parts": "дет.", "empty_notice": "📭 На столе нет моделей. Добавьте 3D-файл (.stl / .3mf / .step) в OrcaSlicer — панель обновится автоматически.", "limits_loaded": "Лимиты", "loaded_empty": "загружены · Стол пуст.", "plate_synced": "синхронизированы.", "power_est": "⚡ Средняя мощность:", "mem_active": "📊 Память для", "prints_lbl": "печ.", "avg": "Средн.", "mavg5": "Средн. за 5", "trend_last": "📈 Динамика последних", "prints_pl": "печатей", "cal_est": "⏱️ Оценка откалибрована", "backup_desc": "Экспортируйте или восстановите память, оценки, коэффициент времени и рецепты в одном подписанном JSON. Обновления управляются через Orca Cloud.", "import_bak": "📥 Импорт бэкапа (.json)", "sup_pkg": "Упаковка / Этикетка", "sup_hw": "Магнит / Кольцо / Винт"}, "pl": {"active": "aktywny", "reasoning": "Rozumowanie", "margin": "Margines maszyny", "key": "Klucz", "no_key": "nie skonfigurowano. Podaj klucz w zakładce 'Konfiguracja' (lub użyj Silnika Fizycznego offline).", "vel_xy": "Pręd. XY", "accel": "Przysp.", "empty_plate": "Pusty stół (oczekiwanie na plik 3D)", "parts": "część(i)", "empty_notice": "📭 Brak modelu na stole. Dodaj plik 3D (.stl / .3mf / .step) w OrcaSlicer — panel zaktualizuje się automatycznie.", "limits_loaded": "Limity", "loaded_empty": "wczytane · Pusty stół.", "plate_synced": "zsynchronizowane.", "power_est": "⚡ Szacowana średnia moc:", "mem_active": "📊 Aktywna pamięć dla", "prints_lbl": "wydruk(ów)", "avg": "Śr.", "mavg5": "Śr. z 5", "trend_last": "📈 Trend ostatnich", "prints_pl": "wydruków", "cal_est": "⏱️ Estymator skalibrowany", "backup_desc": "Eksportuj lub przywróć pamięć, oceny, współczynnik czasu i receptury w jednym podpisanym pliku JSON. Aktualizacje obsługuje Orca Cloud.", "import_bak": "📥 Importuj kopię (.json)", "sup_pkg": "Opakowanie / Etykieta", "sup_hw": "Magnes / Kółko / Śruba"}, "cs": {"active": "aktivní", "reasoning": "Hloubka", "margin": "Rezerva stroje", "key": "Klíč", "no_key": "nenastaven. Zadejte klíč v záložce 'Konfigurace' (nebo použijte offline Fyzikální engine).", "vel_xy": "Rychl. XY", "accel": "Zrychl.", "empty_plate": "Prázdná podložka (čekám na 3D soubor)", "parts": "díl(y)", "empty_notice": "📭 Na podložce není žádný model. Přidejte 3D soubor (.stl / .3mf / .step) v OrcaSlicer — panel se automaticky aktualizuje.", "limits_loaded": "Limity", "loaded_empty": "načteny · Prázdná podložka.", "plate_synced": "synchronizovány.", "power_est": "⚡ Odhadovaný průměrný příkon:", "mem_active": "📊 Aktivní paměť pro", "prints_lbl": "tisk(ů)", "avg": "Prům.", "mavg5": "Prům. 5", "trend_last": "📈 Vývoj posledních", "prints_pl": "tisků", "cal_est": "⏱️ Odhad kalibrován", "backup_desc": "Exportujte nebo obnovte paměť, hodnocení, časový faktor a recepty v jednom podepsaném JSON souboru. Aktualizace spravuje Orca Cloud.", "import_bak": "📥 Importovat zálohu (.json)", "sup_pkg": "Obal / Štítek", "sup_hw": "Magnet / Kroužek / Šroub"}, "nl": {"active": "actief", "reasoning": "Diepte", "margin": "Machinemarge", "key": "Sleutel", "no_key": "nog niet ingesteld. Voeg je sleutel toe bij 'Configuratie' (of gebruik de offline Fysica-engine).", "vel_xy": "XY-snelh.", "accel": "Versn.", "empty_plate": "Lege plaat (wachten op 3D-bestand)", "parts": "deel/delen", "empty_notice": "📭 Geen model op de plaat. Voeg een 3D-bestand (.stl / .3mf / .step) toe in OrcaSlicer — het paneel werkt automatisch bij.", "limits_loaded": "Limieten van", "loaded_empty": "geladen · Lege plaat.", "plate_synced": "gesynchroniseerd.", "power_est": "⚡ Geschat gemiddeld vermogen:", "mem_active": "📊 Actief geheugen voor", "prints_lbl": "print(s)", "avg": "Gem.", "mavg5": "5-print gem.", "trend_last": "📈 Trend van laatste", "prints_pl": "prints", "cal_est": "⏱️ Schatter gekalibreerd", "backup_desc": "Exporteer of herstel je geheugen, beoordelingen, tijdfactor en recepten in één ondertekend JSON-bestand. Updates verlopen via Orca Cloud.", "import_bak": "📥 Back-up importeren (.json)", "sup_pkg": "Verpakking / Label", "sup_hw": "Magneet / Ring / Schroef"}, "tr": {"active": "aktif", "reasoning": "Derinlik", "margin": "Makine Payı", "key": "Anahtar", "no_key": "henüz yapılandırılmadı. Anahtarınızı eklenti 'Yapılandırma' sekmesinden ekleyin (veya çevrimdışı Fizik Motorunu kullanın).", "vel_xy": "XY Hızı", "accel": "İvme", "empty_plate": "Tabla boş (3D dosya bekleniyor)", "parts": "parça", "empty_notice": "📭 Tablada model yok. OrcaSlicer'a bir 3D dosya (.stl / .3mf / .step) ekleyin — panel otomatik güncellenir.", "limits_loaded": "Limitler:", "loaded_empty": "yüklendi · Tabla boş.", "plate_synced": "senkronize edildi.", "power_est": "⚡ Tahmini ortalama güç:", "mem_active": "📊 Aktif bellek:", "prints_lbl": "baskı", "avg": "Ort.", "mavg5": "Son 5 ort.", "trend_last": "📈 Son baskı trendi:", "prints_pl": "baskı", "cal_est": "⏱️ Tahminci kalibre", "backup_desc": "Belleğinizi, puan geçmişini, zaman katsayısını ve tarifleri tek bir imzalı JSON ile yedekleyin veya geri yükleyin. Güncellemeler Orca Cloud ile yönetilir.", "import_bak": "📥 Yedeği İçe Aktar (.json)", "sup_pkg": "Ambalaj / Etiket", "sup_hw": "Mıknatıs / Halka / Vida"}, "hu": {"active": "aktív", "reasoning": "Mélység", "margin": "Gép tartalék", "key": "Kulcs", "no_key": "nincs beállítva. Add meg a kulcsot a plugin 'Beállítások' fülén (vagy használd az offline Fizikai motort).", "vel_xy": "XY seb.", "accel": "Gyors.", "empty_plate": "Üres tálca (3D fájlra vár)", "parts": "darab", "empty_notice": "📭 Nincs modell a tálcán. Adj hozzá egy 3D fájlt (.stl / .3mf / .step) az OrcaSlicerben — a panel automatikusan frissül.", "limits_loaded": "Korlátok:", "loaded_empty": "betöltve · Üres tálca.", "plate_synced": "szinkronizálva.", "power_est": "⚡ Becsült átlagos fogyasztás:", "mem_active": "📊 Aktív memória:", "prints_lbl": "nyomtatás", "avg": "Átlag", "mavg5": "5-ös átlag", "trend_last": "📈 Utolsó nyomtatások:", "prints_pl": "nyomtatás", "cal_est": "⏱️ Becslő kalibrálva", "backup_desc": "Exportáld vagy állítsd vissza a memóriát, értékeléseket, időtényezőt és recepteket egyetlen aláírt JSON fájlban. A frissítéseket az Orca Cloud kezeli.", "import_bak": "📥 Mentés importálása (.json)", "sup_pkg": "Csomagolás / Címke", "sup_hw": "Mágnes / Karika / Csavar"}, "uk": {"active": "активний", "reasoning": "Глибина", "margin": "Запас верстата", "key": "Ключ", "no_key": "не налаштовано. Вкажіть ключ у вкладці «Налаштування» плагіна (або використовуйте офлайн фізичний рушій).", "vel_xy": "Швидк. XY", "accel": "Приск.", "empty_plate": "Стіл порожній (очікування 3D-файлу)", "parts": "дет.", "empty_notice": "📭 На столі немає моделей. Додайте 3D-файл (.stl / .3mf / .step) в OrcaSlicer — панель оновиться автоматично.", "limits_loaded": "Ліміти", "loaded_empty": "завантажено · Стіл порожній.", "plate_synced": "синхронізовано.", "power_est": "⚡ Середня потужність:", "mem_active": "📊 Пам'ять для", "prints_lbl": "друк(ів)", "avg": "Середн.", "mavg5": "Середн. за 5", "trend_last": "📈 Динаміка останніх", "prints_pl": "друків", "cal_est": "⏱️ Оцінку відкалібровано", "backup_desc": "Експортуйте або відновіть пам'ять, оцінки, коефіцієнт часу та рецепти в одному підписаному JSON. Оновлення керуються через Orca Cloud.", "import_bak": "📥 Імпорт бекапу (.json)", "sup_pkg": "Пакування / Етикетка", "sup_hw": "Магніт / Кільце / Гвинт"}, "sv": {"active": "aktiv", "reasoning": "Djup", "margin": "Maskinmarginal", "key": "Nyckel", "no_key": "inte konfigurerad. Lägg till nyckel under 'Konfiguration' (eller använd offline Fysikmotorn).", "vel_xy": "XY-hast.", "accel": "Acc.", "empty_plate": "Tom platta (väntar på 3D-fil)", "parts": "del(ar)", "empty_notice": "📭 Ingen modell på plattan. Lägg till en 3D-fil (.stl / .3mf / .step) i OrcaSlicer — panelen uppdateras automatiskt.", "limits_loaded": "Gränser för", "loaded_empty": "laddade · Tom platta.", "plate_synced": "synkroniserade.", "power_est": "⚡ Beräknad medeleffekt:", "mem_active": "📊 Aktivt minne för", "prints_lbl": "utskrift(er)", "avg": "Snitt", "mavg5": "5-snitt", "trend_last": "📈 Trend senaste", "prints_pl": "utskrifter", "cal_est": "⏱️ Kalibrerad beräkning", "backup_desc": "Exportera eller återställ minne, betyg, tidsfaktor och recept i en signerad JSON-fil. Uppdateringar hanteras av Orca Cloud.", "import_bak": "📥 Importera backup (.json)", "sup_pkg": "Emballage / Etikett", "sup_hw": "Magnet / Ring / Skruv"}, "ro": {"active": "activ", "reasoning": "Raționament", "margin": "Marjă Mașină", "key": "Cheie", "no_key": "neconfigurată. Adaugă cheia în fila 'Configurare' (sau folosește Motorul Fizic offline).", "vel_xy": "Vit. XY", "accel": "Accel.", "empty_plate": "Placă goală (aștept fișier 3D)", "parts": "piesă(e)", "empty_notice": "📭 Nicio piesă pe placă. Adaugă un fișier 3D (.stl / .3mf / .step) în OrcaSlicer — panoul se va actualiza automat.", "limits_loaded": "Limitele", "loaded_empty": "încărcate · Placă goală.", "plate_synced": "sincronizate.", "power_est": "⚡ Consum mediu estimat:", "mem_active": "📊 Memorie activă pentru", "prints_lbl": "print(uri)", "avg": "Medie", "mavg5": "Medie mobilă 5", "trend_last": "📈 Evoluția ultimelor", "prints_pl": "printuri", "cal_est": "⏱️ Estimator calibrat", "backup_desc": "Exportă sau restaurează memoria, notele, factorul de timp și rețetele într-un singur JSON semnat. Actualizările sunt gestionate de Orca Cloud.", "import_bak": "📥 Importă Backup (.json)", "sup_pkg": "Ambalaj / Etichetă", "sup_hw": "Magnet / Inel / Șurub"}, "vi": {"active": "đang bật", "reasoning": "Suy luận", "margin": "Biên an toàn máy", "key": "Khóa", "no_key": "chưa cấu hình. Nhập khóa trong tab 'Cấu hình' của plugin (hoặc dùng Động cơ Vật lý ngoại tuyến).", "vel_xy": "Tốc XY", "accel": "Gia tốc", "empty_plate": "Bàn in trống (đang chờ tệp 3D)", "parts": "chi tiết", "empty_notice": "📭 Chưa có mô hình trên bàn in. Thêm tệp 3D (.stl / .3mf / .step) vào OrcaSlicer — bảng sẽ tự cập nhật.", "limits_loaded": "Giới hạn của", "loaded_empty": "đã tải · Bàn in trống.", "plate_synced": "đã đồng bộ.", "power_est": "⚡ Công suất trung bình ước tính:", "mem_active": "📊 Bộ nhớ đang bật cho", "prints_lbl": "lần in", "avg": "TB", "mavg5": "TB 5 lần gần nhất", "trend_last": "📈 Xu hướng", "prints_pl": "lần in gần nhất", "cal_est": "⏱️ Đã hiệu chuẩn thời gian", "backup_desc": "Xuất hoặc khôi phục bộ nhớ, lịch sử đánh giá, hệ số thời gian và công thức trong một tệp JSON có chữ ký. Cập nhật được quản lý bởi Orca Cloud.", "import_bak": "📥 Nhập sao lưu (.json)", "sup_pkg": "Hộp / Nhãn", "sup_hw": "Nam châm / Móc / Ốc vít"}, "th": {"active": "ทำงานอยู่", "reasoning": "ระดับคิด", "margin": "เผื่อความปลอดภัยเครื่อง", "key": "คีย์", "no_key": "ยังไม่ได้ตั้งค่า เพิ่มคีย์ในแท็บ 'การตั้งค่า' ของปลั๊กอิน (หรือใช้เครื่องยนต์ฟิสิกส์ออฟไลน์)", "vel_xy": "ความเร็ว XY", "accel": "ความเร่ง", "empty_plate": "ฐานพิมพ์ว่าง (รอไฟล์ 3D)", "parts": "ชิ้น", "empty_notice": "📭 ยังไม่มีโมเดลบนฐานพิมพ์ เพิ่มไฟล์ 3D (.stl / .3mf / .step) ใน OrcaSlicer แล้วแผงจะอัปเดตอัตโนมัติ", "limits_loaded": "โหลดขีดจำกัด", "loaded_empty": "แล้ว · ฐานพิมพ์ว่าง", "plate_synced": "ซิงค์แล้ว", "power_est": "⚡ กำลังไฟเฉลี่ยโดยประมาณ:", "mem_active": "📊 หน่วยความจำใช้งานสำหรับ", "prints_lbl": "งานพิมพ์", "avg": "เฉลี่ย", "mavg5": "เฉลี่ย 5 ครั้งล่าสุด", "trend_last": "📈 แนวโน้มล่าสุด", "prints_pl": "งานพิมพ์", "cal_est": "⏱️ คาลิเบรตเวลาแล้ว", "backup_desc": "ส่งออกหรือกู้คืนหน่วยความจำ ประวัติคะแนน ตัวคูณเวลา และสูตรที่บันทึกในไฟล์ JSON เดียว การอัปเดตจัดการอัตโนมัติโดย Orca Cloud", "import_bak": "📥 นำเข้าสำรอง (.json)", "sup_pkg": "กล่อง / ฉลาก", "sup_hw": "แม่เหล็ก / ห่วง / น็อต"}, "id": {"active": "aktif", "reasoning": "Penalaran", "margin": "Margin Mesin", "key": "Kunci", "no_key": "belum diatur. Masukkan kunci di tab 'Konfigurasi' plugin (atau gunakan Mesin Fisika offline).", "vel_xy": "Kec. XY", "accel": "Aksel.", "empty_plate": "Pelat kosong (menunggu file 3D)", "parts": "bagian", "empty_notice": "📭 Belum ada model di pelat. Tambahkan file 3D (.stl / .3mf / .step) di OrcaSlicer — panel akan diperbarui otomatis.", "limits_loaded": "Batas", "loaded_empty": "dimuat · Pelat kosong.", "plate_synced": "disinkronkan.", "power_est": "⚡ Perkiraan daya rata-rata:", "mem_active": "📊 Memori aktif untuk", "prints_lbl": "cetakan", "avg": "Rata2", "mavg5": "Rata2 5 terakhir", "trend_last": "📈 Tren terakhir", "prints_pl": "cetakan", "cal_est": "⏱️ Estimator terkalibrasi", "backup_desc": "Ekspor atau pulihkan memori, riwayat nilai, faktor waktu, dan resep dalam satu file JSON bertanda tangan. Pembaruan dikelola oleh Orca Cloud.", "import_bak": "📥 Impor Cadangan (.json)", "sup_pkg": "Kemasan / Label", "sup_hw": "Magnet / Ring / Baut"}, "ca": {"active": "actiu", "reasoning": "Raonament", "margin": "Marge Màquina", "key": "Clau", "no_key": "sense configurar. Afegeix la clau a la pestanya 'Configuració' del plugin (o usa el Motor Físic offline).", "vel_xy": "Vel XY", "accel": "Accel", "empty_plate": "Placa buida (esperant fitxer 3D)", "parts": "peça(es)", "empty_notice": "📭 Cap peça a la placa. Afegeix un fitxer 3D (.stl / .3mf / .step) a OrcaSlicer — el panell s'actualitzarà automàticament.", "limits_loaded": "Límits de", "loaded_empty": "carregats · Placa buida.", "plate_synced": "sincronitzats.", "power_est": "⚡ Consum mitjà estimat:", "mem_active": "📊 Memòria activa per", "prints_lbl": "impressió(ns)", "avg": "Mitjana", "mavg5": "Mitjana mòbil 5", "trend_last": "📈 Evolució de les últimes", "prints_pl": "impressions", "cal_est": "⏱️ Estimador calibrat", "backup_desc": "Exporta o restaura la memòria, historial de notes, factor de temps i receptes en un sol JSON signat. Les actualitzacions es gestionen a Orca Cloud.", "import_bak": "📥 Importar Backup (.json)", "sup_pkg": "Embalatge / Etiqueta", "sup_hw": "Imant / Anella / Cargol"}};
+window.tDyn = function(k) {
+    const lg = window.__ACTIVE_UI_LANG__ || 'en';
+    const d = DYN_I18N[lg] || DYN_I18N.en;
+    return d[k] || DYN_I18N.en[k] || k;
+};
 function renderTelemetry(data) {
     if (!data) return;
     const model = data.model || "gemini-3.8-flash";
@@ -7641,11 +7671,11 @@ function renderTelemetry(data) {
     const provFull = data.ai_provider_label || provShort;
     if (data.has_api_key) {
         conn.className = "conn-card ok";
-        const marginTxt = (data.machine_safety_margin_pct && data.machine_safety_margin_pct < 100) ? (" · Margem Máquina: " + data.machine_safety_margin_pct + "%") : "";
-        conn.textContent = "✔ " + provFull + " ativo (" + model + " · Raciocínio: " + (data.thinking_level || "high").toUpperCase() + marginTxt + "). Chave: " + (data.api_key_masked || "ativa") + ".";
+        const marginTxt = (data.machine_safety_margin_pct && data.machine_safety_margin_pct < 100) ? (" · " + tDyn("margin") + ": " + data.machine_safety_margin_pct + "%") : "";
+        conn.textContent = "✔ " + provFull + " " + tDyn("active") + " (" + model + " · " + tDyn("reasoning") + ": " + (data.thinking_level || "high").toUpperCase() + marginTxt + "). " + tDyn("key") + ": " + (data.api_key_masked || tDyn("active")) + ".";
     } else {
         conn.className = "conn-card warn";
-        conn.textContent = "⚠️ Chave de " + provFull + " ainda não configurada. Informe sua chave na aba 'Configuração' do plugin (ou use o Motor Físico Local offline).";
+        conn.textContent = "⚠️ " + provFull + " " + tDyn("no_key");
     }
     restoreFullFlowLabel();
     updateAIButtonLabel(model);
@@ -7655,10 +7685,11 @@ function renderTelemetry(data) {
     const xySpd = kin.hardware_max_speed || "-";
     const extAcc = kin.hardware_max_accel_limit || "-";
     const jsonFiles = (kin.resolved_json_files && kin.resolved_json_files.length) ? (" [" + kin.resolved_json_files[0] + "]") : "";
-    document.getElementById("teleLimits").textContent = "Vel XY: " + xySpd + " mm/s | Acel: " + extAcc + " mm/s²" + jsonFiles;
+    document.getElementById("teleLimits").textContent = tDyn("vel_xy") + ": " + xySpd + " mm/s | " + tDyn("accel") + ": " + extAcc + " mm/s²" + jsonFiles;
     const fil = data.filament || {};
     const allFils = (fil.all_filaments || [fil.filament_type || "PLA"]).join(" + ");
-    const mvs = fil.filament_max_volumetric_speed || 18;
+    const _rawMvs = Array.isArray(fil.filament_max_volumetric_speed) ? fil.filament_max_volumetric_speed[0] : String(fil.filament_max_volumetric_speed || "18").split(",")[0];
+    const mvs = parseFloat(_rawMvs) || 18;
     document.getElementById("teleFilament").textContent = (fil.preset_name || "Filamento") + " [" + allFils + " · " + mvs + " mm³/s]";
     const geom = data.geometry || {};
     const objs = geom.objects || [];
@@ -7667,10 +7698,10 @@ function renderTelemetry(data) {
     if (!isEmptyPlate) {
         const worst = objs.reduce((a, b) => ((b.overhang_ratio || 0) > (a.overhang_ratio || 0) ? b : a), objs[0]);
         const ovPct = ((worst.overhang_ratio || 0) * 100).toFixed(1);
-        document.getElementById("teleGeom").textContent = objs.length + " peça(s), " + (geom.total_volume_cm3 || 0) + " cm³ (Overhang: " + ovPct + "%)";
+        document.getElementById("teleGeom").textContent = objs.length + " " + tDyn("parts") + ", " + (geom.total_volume_cm3 || 0) + " cm³ (Overhang: " + ovPct + "%)";
         if (objTable) objTable.style.display = "table";
     } else {
-        document.getElementById("teleGeom").textContent = "Mesa vazia (aguardando arquivo 3D)";
+        document.getElementById("teleGeom").textContent = tDyn("empty_plate");
         if (objTable) objTable.style.display = "none";
     }
     const objBody = document.getElementById("objBody");
@@ -7720,7 +7751,7 @@ function renderTelemetry(data) {
         const warnList = document.getElementById("iqsWarnings");
         warnList.textContent = "";
         const li = document.createElement("li");
-        li.textContent = "📭 Nenhuma peça carregada na mesa. Adicione um arquivo 3D (.stl / .3mf / .step) no OrcaSlicer — o painel atualizará automaticamente com a nota e botões de ação.";
+        li.textContent = tDyn("empty_notice");
         warnList.appendChild(li);
     } else {
         const specBar = document.getElementById("specialistBar");
@@ -7912,7 +7943,7 @@ function renderTelemetry(data) {
         outBox.className = "conn-card ok";
         outBox.style.display = "block";
         const tf = (ms.time_calibration_factor && Math.abs(ms.time_calibration_factor - 1.0) >= 0.02) ? (" · Fator Tempo: ×" + ms.time_calibration_factor) : "";
-        outBox.textContent = "📊 Memória ativa para " + ms.filament + ": " + ms.total_count + " impressão(ões) · Média: " + ms.avg_rating + "★ (Média móvel 5: " + (ms.moving_avg_5 || ms.avg_rating) + "★" + tf + ").";
+        outBox.textContent = tDyn("mem_active") + " " + ms.filament + ": " + ms.total_count + " " + tDyn("prints_lbl") + " · " + tDyn("avg") + ": " + ms.avg_rating + "★ (" + tDyn("mavg5") + ": " + (ms.moving_avg_5 || ms.avg_rating) + "★" + tf + ").";
     }
     if (data.memory_summary) renderOutcomeSparkline(data.memory_summary);
 }
@@ -7927,8 +7958,8 @@ function renderOutcomeSparkline(ms) {
     const hdr = document.createElement("div");
     hdr.style.fontSize = "10.5px";
     hdr.style.fontWeight = "700";
-    const tfTxt = (ms.time_calibration_factor && Math.abs(ms.time_calibration_factor - 1.0) >= 0.02) ? (" · ⏱️ Estimador calibrado: ×" + ms.time_calibration_factor) : "";
-    hdr.textContent = "📈 Evolução das últimas " + list.length + " impressões (" + (ms.filament || "PLA") + ") — Média móvel (5): " + (ms.moving_avg_5 || ms.avg_rating) + "★" + tfTxt;
+    const tfTxt = (ms.time_calibration_factor && Math.abs(ms.time_calibration_factor - 1.0) >= 0.02) ? (" · " + tDyn("cal_est") + ": ×" + ms.time_calibration_factor) : "";
+    hdr.textContent = tDyn("trend_last") + " " + list.length + " " + tDyn("prints_pl") + " (" + (ms.filament || "PLA") + ") — " + tDyn("mavg5") + ": " + (ms.moving_avg_5 || ms.avg_rating) + "★" + tfTxt;
     box.appendChild(hdr);
     const wrap = document.createElement("div");
     wrap.className = "spark-wrap";
@@ -7965,8 +7996,8 @@ function handleMessage(msg) {
         renderTelemetry(msg.data);
         const prnLabel = (msg.data && msg.data.printer && msg.data.printer.preset_name) ? msg.data.printer.preset_name : "impressora";
         const objsCount = (msg.data && msg.data.geometry && msg.data.geometry.objects) ? msg.data.geometry.objects.length : 0;
-        if (objsCount === 0) setSyncState("done", "Limites de '" + prnLabel + "' carregados · Mesa vazia.");
-        else setSyncState("done", "Mesa (" + objsCount + " peça(s)) e limites de '" + prnLabel + "' sincronizados.");
+        if (objsCount === 0) setSyncState("done", tDyn("limits_loaded") + " '" + prnLabel + "' " + tDyn("loaded_empty"));
+        else setSyncState("done", objsCount + " " + tDyn("parts") + " · '" + prnLabel + "' " + tDyn("plate_synced"));
         if (msg.manual) showAlert("Mesa e arquivo de configuração da impressora sincronizados.", "success");
     } else if (msg.type === "quick_action_applied") {
         if (msg.data) { slicerState = msg.data; renderTelemetry(msg.data); }
@@ -8522,7 +8553,33 @@ function renderResults(res) {
 
         const tdExp = document.createElement("td");
         tdExp.style.color = "var(--muted)"; tdExp.style.fontSize = "10px";
-        tdExp.textContent = expl[k] || "-";
+        const expSpan = document.createElement("span");
+        expSpan.textContent = expl[k] || "-";
+        tdExp.appendChild(expSpan);
+        if (isChanged && k in origVals) {
+            const revBtn = document.createElement("button");
+            revBtn.type = "button";
+            revBtn.className = "secondary-btn";
+            revBtn.title = "Revert this parameter";
+            revBtn.style.cssText = "margin-left:6px; padding:1px 5px; font-size:9.5px; vertical-align:middle;";
+            revBtn.textContent = "↩️";
+            revBtn.addEventListener("click", () => {
+                const origV = origVals[k];
+                const chkEl = tr.querySelector(".param-chk");
+                if (chkEl) chkEl.checked = false;
+                if (latestResult && latestResult.parameters) latestResult.parameters[k] = origV;
+                tdNew.textContent = displayValue(origV);
+                tr.setAttribute("data-changed", "0");
+                tr.className = "";
+                notifyPlugin({
+                    type: "apply_settings",
+                    parameters: { [k]: origV },
+                    force_patch_active_file: Boolean((document.getElementById("chkForceActiveFile") || {}).checked),
+                });
+                showAlert("↩️ " + (paramLabels[k] || k) + " → " + displayValue(origV), "success");
+            });
+            tdExp.appendChild(revBtn);
+        }
         tr.appendChild(tdChk); tr.appendChild(tdKey); tr.appendChild(tdOld); tr.appendChild(tdNew); tr.appendChild(tdExp);
         tbody.appendChild(tr);
     }
@@ -8896,10 +8953,26 @@ document.getElementById("impMemoryFileInput").addEventListener("change", e => {
         if (themeBtn) themeBtn.textContent = (t === "dark") ? "☀️" : "🌙";
         try { localStorage.setItem("gemini_opt_theme", t); } catch (e) {}
     }
+    function detectHostOrcaTheme() {
+        try {
+            const bg = getComputedStyle(document.documentElement).getPropertyValue("--orca-bg").trim();
+            if (bg) {
+                let r = 255, g = 255, b = 255;
+                const hm = bg.match(/^#([0-9a-f]{6})$/i);
+                const rm = bg.match(/rgb\((\d+)\s*,\s*(\d+)\s*,\s*(\d+)/i);
+                if (hm) { r = parseInt(hm[1].slice(0,2), 16); g = parseInt(hm[1].slice(2,4), 16); b = parseInt(hm[1].slice(4,6), 16); }
+                else if (rm) { r = parseInt(rm[1], 10); g = parseInt(rm[2], 10); b = parseInt(rm[3], 10); }
+                const lum = (0.299 * r + 0.587 * g + 0.114 * b);
+                return lum < 128 ? "dark" : "light";
+            }
+        } catch (e) {}
+        return (window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches) ? "dark" : "light";
+    }
     let savedTheme = "";
     try { savedTheme = localStorage.getItem("gemini_opt_theme") || ""; } catch (e) {}
-    if (!savedTheme && window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches) savedTheme = "dark";
-    applyTheme(savedTheme === "dark" ? "dark" : "light");
+    const initialTheme = savedTheme || detectHostOrcaTheme();
+    document.documentElement.setAttribute("data-theme", initialTheme);
+    if (themeBtn) themeBtn.textContent = (initialTheme === "dark") ? "☀️" : "🌙";
     if (themeBtn) {
         themeBtn.addEventListener("click", () => {
             const cur = document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark";
@@ -8996,6 +9069,61 @@ document.getElementById("impMemoryFileInput").addEventListener("change", e => {
         IDR: "Rp", CHF: "CHF", INR: "₹"
     };
     let lastPricingSnapshot = null;
+    let customChannels = [];
+    let importedWasteInfo = null;
+
+    function renderCustomChannels() {
+        const box = document.getElementById("customChannelsList");
+        if (!box) return;
+        box.textContent = "";
+        customChannels.forEach((ch, idx) => {
+            const row = document.createElement("div");
+            row.className = "supply-item-row";
+            const nInp = document.createElement("input");
+            nInp.type = "text"; nInp.placeholder = "My Shop / Etsy"; nInp.value = ch.name || ""; nInp.style.flex = "2"; nInp.style.fontSize = "10px";
+            nInp.addEventListener("input", () => { ch.name = nInp.value; recalcPricing(); });
+            const pInp = document.createElement("input");
+            pInp.type = "number"; pInp.min = "0"; pInp.max = "60"; pInp.step = "0.5"; pInp.value = ch.pct || 0; pInp.title = "Fee %"; pInp.style.width = "50px"; pInp.style.fontSize = "10px";
+            pInp.addEventListener("input", () => { ch.pct = parseFloat(pInp.value || "0") || 0; recalcPricing(); });
+            const fInp = document.createElement("input");
+            fInp.type = "number"; fInp.min = "0"; fInp.step = "0.1"; fInp.value = ch.fixed_brl || 0; fInp.title = "Fixed fee"; fInp.style.width = "52px"; fInp.style.fontSize = "10px";
+            fInp.addEventListener("input", () => { ch.fixed_brl = parseFloat(fInp.value || "0") || 0; recalcPricing(); });
+            const del = document.createElement("button");
+            del.type = "button"; del.className = "secondary-btn"; del.textContent = "×"; del.style.padding = "2px 6px";
+            del.addEventListener("click", () => { customChannels.splice(idx, 1); renderCustomChannels(); recalcPricing(); });
+            row.appendChild(nInp); row.appendChild(pInp); row.appendChild(fInp); row.appendChild(del);
+            box.appendChild(row);
+        });
+    }
+    const addChBtn = document.getElementById("btnAddChannel");
+    if (addChBtn) addChBtn.addEventListener("click", () => {
+        customChannels.push({ id: "custom_" + Date.now(), name: "Custom Store", pct: 5.0, fixed_brl: 0.0 });
+        renderCustomChannels();
+        recalcPricing();
+    });
+
+    function renderWasteCard(wasteObj, gramsTotal, filKg, curSym) {
+        const wBox = document.getElementById("prcWasteBox");
+        if (!wBox) return;
+        if (!wasteObj || (!wasteObj.support_extrusion_pct && !wasteObj.purge_extrusion_pct)) {
+            wBox.style.display = "none";
+            return;
+        }
+        const supPct = Number(wasteObj.support_extrusion_pct || 0);
+        const prgPct = Number(wasteObj.purge_extrusion_pct || 0);
+        const wastePct = Math.min(99, supPct + prgPct);
+        const modelPct = Math.max(0, 100 - wastePct);
+        const supG = (gramsTotal * supPct / 100.0);
+        const prgG = (gramsTotal * prgPct / 100.0);
+        const wasteCost = ((supG + prgG) / 1000.0) * filKg;
+        wBox.style.display = "block";
+        wBox.className = "conn-card " + (wastePct >= 25 ? "warn" : "ok");
+        wBox.textContent = (wastePct >= 25 ? "⚠️ " : "♻️ ")
+            + "Model " + modelPct.toFixed(0) + "% · Supports " + supPct.toFixed(1) + "% (" + supG.toFixed(1) + "g)"
+            + " · Purge/Tower " + prgPct.toFixed(1) + "% (" + prgG.toFixed(1) + "g)"
+            + " · Waste cost: " + curSym + " " + wasteCost.toFixed(2)
+            + (wasteObj.source_name ? (" [" + wasteObj.source_name + "]") : "");
+    }
 
     function recalcPricing() {
         const partsCount = Math.max(1, parseInt((document.getElementById("prcPartsCount") || {}).value || "1", 10) || 1);
@@ -9010,14 +9138,16 @@ document.getElementById("impMemoryFileInput").addEventListener("change", e => {
         const failPct = parseFloat((document.getElementById("prcFailPct") || {}).value || "10") || 0;
         const marginPct = parseFloat((document.getElementById("prcMarginPct") || {}).value || "100") || 0;
         const curCode = (document.getElementById("prcCurrency") || {}).value || "auto";
+        const shippingCost = parseFloat((document.getElementById("prcShipping") || {}).value || "0") || 0;
         const bizName = ((document.getElementById("prcBizName") || {}).value || "").trim();
         const bizNote = ((document.getElementById("prcBizNote") || {}).value || "").trim();
         try {
             localStorage.setItem("orca_ai_pricing_prefs", JSON.stringify({
-                filKg, kwh, machHr, laborMin, laborHr, failPct, marginPct, curCode, bizName, bizNote,
+                filKg, kwh, machHr, laborMin, laborHr, failPct, marginPct, curCode, shippingCost, bizName, bizNote,
                 utility: (document.getElementById("prcUtility") || {}).value || "custom",
                 flag: (document.getElementById("prcFlag") || {}).value || "0.00",
-                supplies: extraSupplies
+                supplies: extraSupplies,
+                customChannels: customChannels
             }));
         } catch (e) {}
 
@@ -9126,7 +9256,10 @@ document.getElementById("impMemoryFileInput").addEventListener("change", e => {
             { id: "ebay", name: "eBay (13.25% + 0.30)", pct: 13.25, fixed_brl: 0.30 },
             { id: "tiktok_global", name: "TikTok Shop (6%)", pct: 6.0, fixed_brl: 0 }
         ];
-        const channels = isBR
+        const activeWaste = importedWasteInfo || ((slicerState && slicerState.last_sliced_telemetry && slicerState.last_sliced_telemetry.gcode_audit) ? slicerState.last_sliced_telemetry.gcode_audit : null);
+        renderWasteCard(activeWaste, grams, filKg, curSym);
+
+        const baseChannels = isBR
             ? (mpPresetsCache.length ? mpPresetsCache : [
                 { id: "direct", name: "Venda Direta / PIX", pct: 0, fixed_brl: 0 },
                 { id: "ml_classico", name: "Mercado Livre (Clássico)", pct: 12, fixed_brl: 6.5, fixed_below_brl: 79 },
@@ -9135,17 +9268,18 @@ document.getElementById("impMemoryFileInput").addEventListener("change", e => {
                 { id: "tiktok_shop", name: "TikTok Shop Brasil", pct: 10, fixed_brl: 0, high_pct: 6, high_fixed_brl: 6, threshold_brl: 50 }
               ])
             : globalChannels;
+        const channels = baseChannels.concat(customChannels.filter(c => c && c.name));
         channels.forEach(ch => {
             let pct = ch.pct || 0;
-            let fixed = ch.fixed_brl || 0;
+            let fixed = (ch.fixed_brl || 0) + shippingCost;
             let price = (totalCost + targetProfit + fixed) / Math.max(1.0 - (pct / 100.0), 0.15);
             if (ch.fixed_below_brl && price >= ch.fixed_below_brl) {
-                fixed = 0;
-                price = (totalCost + targetProfit) / Math.max(1.0 - (pct / 100.0), 0.15);
+                fixed = shippingCost;
+                price = (totalCost + targetProfit + fixed) / Math.max(1.0 - (pct / 100.0), 0.15);
             }
             if (ch.threshold_brl && price > ch.threshold_brl) {
                 pct = ch.high_pct || pct;
-                fixed = ch.high_fixed_brl || fixed;
+                fixed = (ch.high_fixed_brl || 0) + shippingCost;
                 price = (totalCost + targetProfit + fixed) / Math.max(1.0 - (pct / 100.0), 0.15);
             }
             const feeTotal = (price * (pct / 100.0)) + fixed;
@@ -9167,7 +9301,7 @@ document.getElementById("impMemoryFileInput").addEventListener("change", e => {
     }
 
     window.recalcPricingLive = recalcPricing;
-    ["prcPartsCount", "prcHours", "prcGrams", "prcFilKg", "prcWatts", "prcKwh", "prcMachineHr", "prcLaborMin", "prcLaborHr", "prcFailPct", "prcMarginPct", "prcBizName", "prcBizNote"].forEach(id => {
+    ["prcPartsCount", "prcHours", "prcGrams", "prcFilKg", "prcWatts", "prcKwh", "prcMachineHr", "prcLaborMin", "prcLaborHr", "prcFailPct", "prcMarginPct", "prcShipping", "prcBizName", "prcBizNote"].forEach(id => {
         const el = document.getElementById(id);
         if (el) el.addEventListener("input", recalcPricing);
     });
@@ -9177,6 +9311,68 @@ document.getElementById("impMemoryFileInput").addEventListener("change", e => {
     if (fSelEl) fSelEl.addEventListener("change", syncUtilityTariff);
     const curSelEl = document.getElementById("prcCurrency");
     if (curSelEl) curSelEl.addEventListener("change", recalcPricing);
+    const gcodeImpEl = document.getElementById("impGcodeInput");
+    if (gcodeImpEl) {
+        gcodeImpEl.addEventListener("change", e => {
+            const file = e.target.files && e.target.files[0];
+            if (!file) return;
+            const reader = new FileReader();
+            reader.onload = () => {
+                const txt = String(reader.result || "");
+                let mins = 0, grams = 0;
+                const mt = txt.match(/;\s*estimated printing time \(normal mode\)\s*=\s*([^\r\n]+)/i) || txt.match(/;\s*model printing time\s*:\s*([^\r\n;]+)/i);
+                if (mt) {
+                    const ts = mt[1];
+                    const d = (ts.match(/(\d+)\s*d/i) || [0,0])[1] * 86400;
+                    const h = (ts.match(/(\d+)\s*h/i) || [0,0])[1] * 3600;
+                    const m = (ts.match(/(\d+)\s*m/i) || [0,0])[1] * 60;
+                    const s = parseFloat((ts.match(/(\d+(?:\.\d+)?)\s*s/i) || [0,0])[1]) || 0;
+                    mins = (d + h + m + s) / 60.0;
+                }
+                const mg = txt.match(/;\s*total filament used \[g\]\s*=\s*([^\r\n]+)/i) || txt.match(/;\s*filament used \[g\]\s*=\s*([^\r\n]+)/i);
+                if (mg) {
+                    grams = mg[1].split(/[,;]/).reduce((a, b) => a + (parseFloat(b.trim()) || 0), 0);
+                }
+                // Quick support / purge extrusion scan (sampled up to 120k lines for instant UI response)
+                const lines = txt.split(/\r?\n/);
+                const lim = Math.min(lines.length, 120000);
+                let curType = "", relE = true, curE = 0, totE = 0, supE = 0, prgE = 0, retracts = 0;
+                for (let i = 0; i < lim; i++) {
+                    const ln = lines[i].trim();
+                    if (!ln) continue;
+                    if (ln.startsWith(";TYPE:")) { curType = ln.slice(6).trim().toLowerCase(); continue; }
+                    if (ln.startsWith("M83")) { relE = true; continue; }
+                    if (ln.startsWith("M82")) { relE = false; continue; }
+                    if (ln.startsWith("G92")) { const em = ln.match(/E([-\d.]+)/); if (em) curE = parseFloat(em[1]) || 0; continue; }
+                    if (ln.startsWith("G10")) { retracts++; continue; }
+                    if (ln.startsWith("G1 ") || ln.startsWith("G2 ") || ln.startsWith("G3 ")) {
+                        const em = ln.match(/\bE([-\d.]+)/);
+                        if (em) {
+                            const ev = parseFloat(em[1]) || 0;
+                            const de = relE ? ev : (ev - curE);
+                            curE = relE ? (curE + ev) : ev;
+                            if (de < -0.15) retracts++;
+                            else if (de > 0) {
+                                totE += de;
+                                if (curType.includes("support")) supE += de;
+                                else if (curType.includes("prime tower") || curType.includes("wipe tower") || curType.includes("flush")) prgE += de;
+                            }
+                        }
+                    }
+                }
+                if (mins > 0 && document.getElementById("prcHours")) document.getElementById("prcHours").value = (mins / 60.0).toFixed(2);
+                if (grams > 0 && document.getElementById("prcGrams")) document.getElementById("prcGrams").value = grams.toFixed(1);
+                importedWasteInfo = {
+                    support_extrusion_pct: totE > 0 ? Number(((supE / totE) * 100.0).toFixed(1)) : 0,
+                    purge_extrusion_pct: totE > 0 ? Number(((prgE / totE) * 100.0).toFixed(1)) : 0,
+                    source_name: file.name
+                };
+                recalcPricing();
+                showAlert("📂 " + file.name + ": " + (mins > 0 ? (mins / 60.0).toFixed(2) + "h" : "-") + " · " + (grams > 0 ? grams.toFixed(1) + "g" : "-") + " · Retractions: " + retracts, "success");
+            };
+            reader.readAsText(file, "utf-8");
+        });
+    }
     const printBtn = document.getElementById("btnPrintQuote");
     if (printBtn) {
         printBtn.addEventListener("click", () => {
@@ -9261,11 +9457,14 @@ document.getElementById("impMemoryFileInput").addEventListener("change", e => {
             if (savedPrc.flag && document.getElementById("prcFlag")) document.getElementById("prcFlag").value = savedPrc.flag;
             if (savedPrc.curCode && document.getElementById("prcCurrency")) document.getElementById("prcCurrency").value = savedPrc.curCode;
             if (savedPrc.bizName && document.getElementById("prcBizName")) document.getElementById("prcBizName").value = savedPrc.bizName;
+            if (savedPrc.shippingCost !== undefined && document.getElementById("prcShipping")) document.getElementById("prcShipping").value = savedPrc.shippingCost;
             if (savedPrc.bizNote && document.getElementById("prcBizNote")) document.getElementById("prcBizNote").value = savedPrc.bizNote;
+            if (Array.isArray(savedPrc.customChannels)) customChannels = savedPrc.customChannels;
             if (Array.isArray(savedPrc.supplies) && savedPrc.supplies.length) extraSupplies = savedPrc.supplies;
         }
     } catch (e) {}
     renderSupplies();
+    renderCustomChannels();
 
     window.renderScenariosAndPricing = function(data) {
         if (!data) return;
@@ -9292,7 +9491,7 @@ document.getElementById("impMemoryFileInput").addEventListener("change", e => {
             const wInp = document.getElementById("prcWatts");
             if (wInp) wInp.value = pwr.watts;
             const pInfo = document.getElementById("powerAutoInfo");
-            if (pInfo) pInfo.textContent = "⚡ Consumo médio estimado: " + pwr.watts + "W · " + (pwr.label || "") + " (" + (pwr.material_note || "") + ")";
+            if (pInfo) pInfo.textContent = tDyn("power_est") + " " + pwr.watts + "W · " + (pwr.label || "");
         }
         const sliced = data.last_sliced_telemetry || {};
         const est = data.estimate || {};
@@ -9471,6 +9670,18 @@ document.getElementById("impMemoryFileInput").addEventListener("change", e => {
             }
         });
 
+        // Atualiza textos dinâmicos de backup e re-renderiza cards de telemetria/status no idioma ativo
+        setTxt('lblBackupDesc', window.tDyn ? window.tDyn('backup_desc') : '');
+        setTxt('lblImportBackup', window.tDyn ? window.tDyn('import_bak') : '');
+        if (typeof slicerState === 'object' && slicerState && typeof renderTelemetry === 'function') {
+            renderTelemetry(slicerState);
+            const prnLabel = (slicerState.printer && slicerState.printer.preset_name) ? slicerState.printer.preset_name : '';
+            const objsCount = (slicerState.geometry && slicerState.geometry.objects) ? slicerState.geometry.objects.length : 0;
+            if (prnLabel && typeof setSyncState === 'function') {
+                if (objsCount === 0) setSyncState('done', tDyn('limits_loaded') + " '" + prnLabel + "' " + tDyn('loaded_empty'));
+                else setSyncState('done', objsCount + ' ' + tDyn('parts') + " · '" + prnLabel + "' " + tDyn('plate_synced'));
+            }
+        }
         // ANEEL + Bandeira Tarifária exibidos APENAS em Português do Brasil (pt_BR)
         const brRow = document.getElementById('brUtilityRow');
         if (brRow) brRow.style.display = (l === 'pt_BR') ? 'grid' : 'none';
@@ -10918,7 +11129,7 @@ class GeminiOptimizerScriptCapability(_ScriptBase):
     def execute(self) -> Any:
         SharedConfigStore.load(self)
         if not orca:
-            print("[Orca AI Optimizer Pro v1.1.4] Modo CLI ativo.")
+            print("[Orca AI Optimizer Pro v1.1.5] Modo CLI ativo.")
             return None
         try:
             OptimizerUIController._dock_closed_by_user = False
@@ -11069,7 +11280,7 @@ else:
 # ==============================================================================
 def main():
     import tempfile as _tf
-    print("=== Validação: Orca AI Optimizer Pro v1.1.4 (by sevenlabs3d) ===")
+    print("=== Validação: Orca AI Optimizer Pro v1.1.5 (by sevenlabs3d) ===")
     _tmp_dir = _tf.mkdtemp(prefix="gemini_opt_selftest_")
     _orig_get_storage = SharedConfigStore._get_storage_file
     SharedConfigStore._get_storage_file = classmethod(lambda cls: os.path.join(_tmp_dir, "gemini_shared_config.json"))
@@ -11259,7 +11470,7 @@ def main():
     assert any("CRÍTICO" in w for w in hw_cf), "Deve alertar entupimento crítico de CF em bico 0.2 mm!"
     assert 'data-tab="tab-lab"' in rendered and "mpPricingTable" in rendered and "btnThemeToggle" in rendered and "stickyActionBar" in rendered and "langQuickSelect" in rendered and "brUtilityRow" in rendered and "prcLaborMin" in rendered and len(SUPPORTED_UI_LANGUAGES) == 23 and "evitar valores desatualizados" not in CONFIG_UI_HTML
     print("7. Recursos v5.1 validados: Dark Mode, 3 Abas, 3 Cenários, Encaixes XY (+0.15mm), Alerta CF×0.2mm, Consumo Real e Precificação ML/Shopee/TikTok + ANEEL.")
-    print("Autoteste concluído com sucesso. Plugin v1.1.4 pronto para uso no OrcaSlicer.")
+    print("Autoteste concluído com sucesso. Plugin v1.1.5 pronto para uso no OrcaSlicer.")
 
 
 if __name__ == "__main__":
