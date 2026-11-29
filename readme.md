@@ -5,7 +5,7 @@
 **Multi-AI (Google Gemini, OpenAI ChatGPT, Qwen) & Offline 3D Physics Optimizer for OrcaSlicer 2.5+**
 Created by **sevenlabs3d** · **Version `1.1.0`** · **23 Languages** · **OrcaSlicer `2.5.0 – 2.5.3+`**
 
-👉 **Install directly from Orca Cloud:** https://www.google.com/search?q=https://cloud.orcaslicer.com/p/5ad6ec2107fe
+👉 **Install directly from Orca Cloud:** https://cloud.orcaslicer.com/p/5ad6ec2107fe
 
 ---
 
