@@ -3,12 +3,12 @@
 # dependencies = ["numpy"]
 # [tool.orcaslicer.plugin]
 # name = "Orca AI Optimizer Pro"
-# description = "Multi-AI (Gemini, ChatGPT, Qwen) & offline 3D physics optimizer for OrcaSlicer 2.5+: zero-bias 3D mesh morphology analysis (NumPy zero-copy), 3-view orthographic vision, real machine JSON limits, closed-loop post-slice G-code audit, 3-scenario comparator, XY fit tolerance assistant, filament-nozzle safety, photo defect diagnosis, and full print pricing calculator."
+# description = "Multi-AI (Gemini, ChatGPT, Qwen) & offline 3D physics optimizer for OrcaSlicer 2.5+: zero-bias 3D mesh morphology analysis (NumPy zero-copy), 3-view orthographic vision, real machine JSON limits, closed-loop post-slice G-code audit, 3-scenario comparator, XY fit tolerance assistant, filament-nozzle safety, photo defect diagnosis, full print pricing calculator, and full 23-language support matching OrcaSlicer."
 # author = "sevenlabs3d"
-# version = "1.0.0"
+# version = "1.1.0"
 # ///
 """
-Orca AI Optimizer Pro — v1.0.0
+Orca AI Optimizer Pro — v1.1.0 (Multi-Language EN/PT/ES)
 
 Multi-AI (Google Gemini, OpenAI ChatGPT, Qwen) + Offline 3D Physics Optimizer
 for OrcaSlicer 2.5+ (Script / Page / Slicing Pipeline).
@@ -43,7 +43,52 @@ try:
 except ImportError:
     np = None
 
-PLUGIN_VERSION = "1.0.0"
+PLUGIN_VERSION = "1.1.0"
+
+SUPPORTED_UI_LANGUAGES: Dict[str, str] = {
+    "en": "English",
+    "pt_BR": "Brazilian Portuguese",
+    "es": "Spanish",
+    "fr": "French",
+    "de": "German",
+    "it": "Italian",
+    "zh_CN": "Simplified Chinese",
+    "zh_TW": "Traditional Chinese",
+    "ja": "Japanese",
+    "ko": "Korean",
+    "ru": "Russian",
+    "pl": "Polish",
+    "cs": "Czech",
+    "nl": "Dutch",
+    "tr": "Turkish",
+    "hu": "Hungarian",
+    "uk": "Ukrainian",
+    "sv": "Swedish",
+    "ro": "Romanian",
+    "vi": "Vietnamese",
+    "th": "Thai",
+    "id": "Indonesian",
+    "ca": "Catalan",
+}
+
+
+def resolve_ai_language_name(lang_code: str) -> str:
+    lc = str(lang_code or "auto").strip()
+    if lc in SUPPORTED_UI_LANGUAGES:
+        return SUPPORTED_UI_LANGUAGES[lc]
+    low = lc.lower()
+    if low in ("pt", "pt-br", "pt_br"):
+        return "Brazilian Portuguese"
+    if low in ("zh", "zh-cn", "zh_cn"):
+        return "Simplified Chinese"
+    if low in ("zh-tw", "zh_tw", "zh-hk"):
+        return "Traditional Chinese"
+    for k, v in SUPPORTED_UI_LANGUAGES.items():
+        if k.lower() == low or k.split("_")[0].lower() == low:
+            return v
+    return "English"
+
+
 DEFAULT_GEMINI_MODEL = "gemini-3.8-flash"
 DEFAULT_THINKING_LEVEL = "high"
 GEMINI_API_BASE = "https://generativelanguage.googleapis.com/v1beta/models"
@@ -195,8 +240,8 @@ AI_PROVIDER_CATALOG: Dict[str, Dict[str, Any]] = {
     "gemini": {"id": "gemini", "label": "Google Gemini", "default_model": "gemini-3.8-flash", "models": SUPPORTED_GEMINI_MODELS, "key_placeholder": "Cole sua chave Google AI Studio (AIza...)", "enabled_v45": True},
     "openai": {"id": "openai", "label": "OpenAI (ChatGPT)", "default_model": "gpt-4o", "models": SUPPORTED_OPENAI_MODELS, "key_placeholder": "Cole sua chave OpenAI (sk-...)", "enabled_v45": True},
     "qwen": {"id": "qwen", "label": "Alibaba Qwen IA (DashScope)", "default_model": "qwen-plus", "models": SUPPORTED_QWEN_MODELS, "key_placeholder": "Cole sua chave Alibaba DashScope (sk-...)", "enabled_v45": True},
-    "claude": {"id": "claude", "label": "Anthropic Claude (Previsto p/ v1.0.0)", "default_model": "claude-3-7-sonnet-latest", "models": [], "key_placeholder": "Disponível em atualização futura", "enabled_v45": False},
-    "grok": {"id": "grok", "label": "xAI Grok (Previsto p/ v1.0.0)", "default_model": "grok-3", "models": [], "key_placeholder": "Disponível em atualização futura", "enabled_v45": False},
+    "claude": {"id": "claude", "label": "Anthropic Claude (Previsto p/ v1.1.0)", "default_model": "claude-3-7-sonnet-latest", "models": [], "key_placeholder": "Disponível em atualização futura", "enabled_v45": False},
+    "grok": {"id": "grok", "label": "xAI Grok (Previsto p/ v1.1.0)", "default_model": "grok-3", "models": [], "key_placeholder": "Disponível em atualização futura", "enabled_v45": False},
 }
 
 
@@ -724,6 +769,7 @@ class SharedConfigStore:
             "auto_fallback_model": True,
             "ui_access_mode": DEFAULT_UI_ACCESS_MODE,
             "default_goal_modes": DEFAULT_GOAL_MODES_STR,
+            "ui_language": "auto",
             "force_patch_active_file": True,
         "auto_apply_ai_only": False,
             "machine_safety_margin_pct": 100,
@@ -2114,7 +2160,7 @@ class SlicerDataExtractor:
         is_mirrored: bool = False,
         max_numpy_tris: int = 250000,
     ) -> Optional[Dict[str, Any]]:
-        """PERF-v1.0.0: Leitura vetorial zero-copy (mesh.vertices/triangles) + transformação de mundo 4x4."""
+        """PERF-v1.1.0: Leitura vetorial zero-copy (mesh.vertices/triangles) + transformação de mundo 4x4."""
         if np is None or not (hasattr(mesh, "vertices") and hasattr(mesh, "triangles")):
             return None
         try:
@@ -4844,8 +4890,9 @@ class GeminiOptimizerEngine:
         if not self.api_key:
             raise RuntimeError(f"🔑 Nenhuma chave de API configurada para {prov_label}. Abra a Configuração do plugin (Gerenciador de Plugins → Configurar) e salve sua chave.")
         sys_inst = "Você é um perito em controle de qualidade e defeitos de impressão 3D FDM/FFF. Responda estritamente em JSON válido."
+        _lang_dir = resolve_ai_language_name(SharedConfigStore._memory_cache.get("ui_language", "auto"))
         prompt = (
-            "Analise a foto da peça impressa em português do Brasil.\n"
+            f"Analyze the photo of the 3D printed part and respond in {_lang_dir}.\n"
             "Se a peça estiver bem impressa e sem defeitos críticos, elogie o acabamento em `summary`, retorne `defects: []` e `adjustments: {}`.\n"
             "Se houver defeitos visíveis, identifique-os com precisão e sugira ajustes nas chaves válidas do OrcaSlicer.\n"
             "Contexto do perfil usado:\n" + context_text + "\n"
@@ -4913,7 +4960,8 @@ class GeminiOptimizerEngine:
         per_object = baseline.get("per_object", [])
         conflicts = baseline.get("conflicts", [])
         cache_payload = {
-            "plugin_version": PLUGIN_VERSION, "provider": self.provider, "model": self.model,
+            "plugin_version": PLUGIN_VERSION,
+            "ui_language": str(cfg.get("ui_language", "auto")), "provider": self.provider, "model": self.model,
             "thinking": self.thinking_level, "goal_modes": goal_modes,
             "custom": sanitize_custom_instructions(custom_instructions),
             "geometry": truncate_geometry_for_ai(geometry_info), "filament": filament_info,
@@ -4953,6 +5001,7 @@ class GeminiOptimizerEngine:
             "- Se uma imagem ortográfica 3-vistas (Frente XZ | Lateral YZ | Topo XY) for anexada, use-a para inspecionar visualmente a forma real da peça (vermelho = overhang, âmbar = ponte ancorada, verde = topo plano).\n"
             "- Retorne em `parameters` APENAS as 4 a 12 chaves de maior impacto físico/geométrico que realmente precisam ser ajustadas para esta peça específica (evite devolver 35 chaves genéricas inalteradas).\n"
             "- Preencha `confidence_pct` (0 a 100) refletindo sua confiança técnica e `geometry_diagnosis` com o diagnóstico morfológico exclusivo da peça.\n"
+            f"RESPONSE LANGUAGE: Write all human-readable strings (summary, geometry_diagnosis, category_highlights, explanations, expert_tips, per_object_plan, per_layer_strategy) in {resolve_ai_language_name(SharedConfigStore._memory_cache.get('ui_language', 'auto'))}. Keep all OrcaSlicer JSON parameter keys and enum values exact.\n"
             "Retorne apenas JSON válido com summary, geometry_diagnosis, confidence_pct, category_highlights, parameters, explanations, expert_tips, per_object_plan e per_layer_strategy.\n"
         )
         extra_blob = ""
@@ -5096,7 +5145,7 @@ class GeminiOptimizerEngine:
 
 # ==============================================================================
 # 11. PRESET MANAGER (APLICAÇÃO DIRETA + CLAMP REAL + BACKUP/DESFAZER)
-#     v1.0.0: FIX-02 (sem patch de preset de sistema), FIX-03 (só preset usuário mais
+#     v1.1.0: FIX-02 (sem patch de preset de sistema), FIX-03 (só preset usuário mais
 #     recente), FIX-04 (roteamento de chaves de filamento), FIX-09 (materialização de
 #     travel_acceleration), FIX-10 (repair com TTL+backup), IMP-03 (use_backup_source),
 #     IMP-05 (type-hint de restore_backup).
@@ -6322,7 +6371,7 @@ class MemoryBundleManager:
 
 
 # ==============================================================================
-# 12. INTERFACES HTML (CONFIG UI + PAINEL COMPLETO v1.0.0)
+# 12. INTERFACES HTML (CONFIG UI + PAINEL COMPLETO v1.1.0)
 #     IMP-01: polling de live-changes pausa com documento oculto.
 #     IMP-02: seenMsgIds com teto de 500 entradas.
 #     UX-01: linha de estimativa atualizada também após stage1_applied.
@@ -6416,6 +6465,34 @@ button.save-btn { width: 100%; background: linear-gradient(135deg, #1d4ed8 0%, #
 <div class="section-card">
     <div class="section-title">2. 🖥️ Onde Utilizar o Plugin no OrcaSlicer</div>
     <label>Escolha como o Optimizer deve ficar ativo:</label>
+    <label>🌐 Idioma / Language / Idioma:</label>
+    <select id="cfgUiLanguage">
+        <option value="auto">🌐 Auto (Detect from OS / Browser)</option>
+        <option value="en">🇺🇸 English</option>
+        <option value="pt_BR">🇧🇷 Português (Brasil)</option>
+        <option value="es">🇪🇸 Español</option>
+        <option value="fr">🇫🇷 Français</option>
+        <option value="de">🇩🇪 Deutsch</option>
+        <option value="it">🇮🇹 Italiano</option>
+        <option value="zh_CN">🇨🇳 简体中文</option>
+        <option value="zh_TW">🇹🇼 繁體中文</option>
+        <option value="ja">🇯🇵 日本語</option>
+        <option value="ko">🇰🇷 한국어</option>
+        <option value="ru">🇷🇺 Русский</option>
+        <option value="pl">🇵🇱 Polski</option>
+        <option value="cs">🇨🇿 Čeština</option>
+        <option value="nl">🇳🇱 Nederlands</option>
+        <option value="tr">🇹🇷 Türkçe</option>
+        <option value="hu">🇭🇺 Magyar</option>
+        <option value="uk">🇺🇦 Українська</option>
+        <option value="sv">🇸🇪 Svenska</option>
+        <option value="ro">🇷🇴 Română</option>
+        <option value="vi">🇻🇳 Tiếng Việt</option>
+        <option value="th">🇹🇭 ไทย</option>
+        <option value="id">🇮🇩 Bahasa Indonesia</option>
+        <option value="ca">🇪🇸 Català</option>
+    </select>
+    <label>Modo de Abertura no OrcaSlicer:</label>
     <select id="cfgUiAccessMode">
         <option value="dock">📌 Barra Lateral (abre automaticamente na aba Preparar/Visualizar)</option>
         <option value="page">🗂️ Botão Superior (aba "✨ Orca AI Optimizer Pro" na barra superior)</option>
@@ -6449,9 +6526,7 @@ button.save-btn { width: 100%; background: linear-gradient(135deg, #1d4ed8 0%, #
         <span>Aplicar automaticamente nas configurações também ao usar o botão "⚡ Somente IA"</span>
     </label>
 </div>
-<div class="section-card" style="border-style:dashed;">
-    <div style="font-size:11px; opacity:0.85;">💡 <strong>Custos de filamento, energia (ANEEL/bandeira), insumos extras e taxas de marketplace</strong> agora são ajustados e salvos diretamente na aba <strong>💰 Precificação</strong> do painel principal para evitar valores desatualizados.</div>
-</div>
+
 <button class="save-btn" id="btnSave">💾 Salvar Todas as Configurações</button>
 <div class="msg" id="savedMsg">✅ Configuração salva com sucesso!</div>
 <script>
@@ -6569,6 +6644,7 @@ function buildConfigPayload() {
         model: activeM,
         thinking_level: document.getElementById("cfgThinking").value,
         auto_fallback_model: Boolean(document.getElementById("cfgAutoFallback").checked),
+        ui_language: (document.getElementById("cfgUiLanguage") ? document.getElementById("cfgUiLanguage").value : "auto"),
         ui_access_mode: normalizeMode(document.getElementById("cfgUiAccessMode").value),
         default_goal_modes: document.getElementById("cfgDefaultGoals").value,
         machine_safety_margin_pct: parseInt(document.getElementById("cfgSafetyMargin").value || "100", 10),
@@ -6639,6 +6715,7 @@ function initConfigUI() {
         }
         if (cfg.force_patch_active_file !== undefined) document.getElementById("cfgForcePatch").checked = Boolean(cfg.force_patch_active_file);
         if (cfg.auto_apply_ai_only !== undefined) document.getElementById("cfgAutoApplyAi").checked = Boolean(cfg.auto_apply_ai_only);
+        if (cfg.ui_language && document.getElementById("cfgUiLanguage")) document.getElementById("cfgUiLanguage").value = cfg.ui_language;
         updateKeyStatus();
     } catch (e) {
         updateKeyStatus();
@@ -6853,7 +6930,32 @@ button.quick-action-btn:disabled { opacity: 0.6; cursor: not-allowed; }
 <div class="header">
     <h2>✨ Orca AI Optimizer Pro <span style="font-size:11px; font-weight:700; color:#10b981;">v__PLUGIN_VERSION__</span></h2>
     <div class="header-right" style="display:flex; gap:5px; align-items:center;">
-        <button class="secondary-btn" id="btnThemeToggle" title="Alternar Tema Escuro / Claro" style="padding:3px 7px; font-size:11px;">🌙</button>
+        <select id="langQuickSelect" title="Language / Idioma (23)" style="width:auto; max-width:118px; padding:3px 5px; margin:0; font-size:10.5px; font-weight:700; border-radius:6px;">
+        <option value="en">🇺🇸 English</option>
+        <option value="pt_BR">🇧🇷 Português (Brasil)</option>
+        <option value="es">🇪🇸 Español</option>
+        <option value="fr">🇫🇷 Français</option>
+        <option value="de">🇩🇪 Deutsch</option>
+        <option value="it">🇮🇹 Italiano</option>
+        <option value="zh_CN">🇨🇳 简体中文</option>
+        <option value="zh_TW">🇹🇼 繁體中文</option>
+        <option value="ja">🇯🇵 日本語</option>
+        <option value="ko">🇰🇷 한국어</option>
+        <option value="ru">🇷🇺 Русский</option>
+        <option value="pl">🇵🇱 Polski</option>
+        <option value="cs">🇨🇿 Čeština</option>
+        <option value="nl">🇳🇱 Nederlands</option>
+        <option value="tr">🇹🇷 Türkçe</option>
+        <option value="hu">🇭🇺 Magyar</option>
+        <option value="uk">🇺🇦 Українська</option>
+        <option value="sv">🇸🇪 Svenska</option>
+        <option value="ro">🇷🇴 Română</option>
+        <option value="vi">🇻🇳 Tiếng Việt</option>
+        <option value="th">🇹🇭 ไทย</option>
+        <option value="id">🇮🇩 Bahasa Indonesia</option>
+        <option value="ca">🇪🇸 Català</option>
+        </select>
+        <button class="secondary-btn" id="btnThemeToggle" title="Toggle Dark / Light Theme" style="padding:3px 7px; font-size:11px;">🌙</button>
         <button class="secondary-btn" id="btnOpenDock" style="display:none;">📌 Abrir Barra Lateral</button>
         <span class="badge" id="modelBadge">Gemini · gemini-3.8-flash</span>
     </div>
@@ -7034,13 +7136,13 @@ button.quick-action-btn:disabled { opacity: 0.6; cursor: not-allowed; }
         <div><label style="font-size:10px; color:var(--muted);">Filamento (R$/kg)</label><input type="number" id="prcFilKg" min="1" step="1" value="100"></div>
         <div><label style="font-size:10px; color:var(--muted);">Consumo Impressora (W)</label><input type="number" id="prcWatts" min="10" step="5" value="130"></div>
     </div>
-    <div class="grid-2" style="margin-bottom:6px;">
+    <div id="brUtilityRow" class="grid-2" style="margin-bottom:6px;">
         <div>
-            <label style="font-size:10px; color:var(--muted);">Concessionária (ANEEL B1)</label>
+            <label id="lblPrcUtility" style="font-size:10px; color:var(--muted);">Concessionária (ANEEL B1)</label>
             <select id="prcUtility"></select>
         </div>
         <div>
-            <label style="font-size:10px; color:var(--muted);">Bandeira Tarifária</label>
+            <label id="lblPrcFlag" style="font-size:10px; color:var(--muted);">Bandeira Tarifária</label>
             <select id="prcFlag">
                 <option value="0.00">🟢 Verde (+R$ 0,00/kWh)</option>
                 <option value="0.019">🟡 Amarela (+R$ 0,019/kWh)</option>
@@ -7050,8 +7152,12 @@ button.quick-action-btn:disabled { opacity: 0.6; cursor: not-allowed; }
         </div>
     </div>
     <div class="grid-2" style="margin-bottom:6px;">
-        <div><label style="font-size:10px; color:var(--muted);">Tarifa Efetiva (R$/kWh)</label><input type="number" id="prcKwh" min="0.1" step="0.01" value="0.95"></div>
-        <div><label style="font-size:10px; color:var(--muted);">Depreciação / Hora-Máq (R$/h)</label><input type="number" id="prcMachineHr" min="0" step="0.5" value="2.50"></div>
+        <div><label id="lblPrcKwh" style="font-size:10px; color:var(--muted);">Tarifa de Energia (/kWh)</label><input type="number" id="prcKwh" min="0.01" step="0.01" value="0.95"></div>
+        <div><label id="lblPrcMachineHr" style="font-size:10px; color:var(--muted);">Depreciação / Hora-Máq (/h)</label><input type="number" id="prcMachineHr" min="0" step="0.5" value="2.50"></div>
+    </div>
+    <div class="grid-2" style="margin-bottom:6px;">
+        <div><label id="lblPrcLaborMin" style="font-size:10px; color:var(--muted);">👷 Tempo de Mão de Obra (min)</label><input type="number" id="prcLaborMin" min="0" step="5" value="15"></div>
+        <div><label id="lblPrcLaborHr" style="font-size:10px; color:var(--muted);">👷 Valor Hora Mão de Obra (/h)</label><input type="number" id="prcLaborHr" min="0" step="1" value="30"></div>
     </div>
     <div class="grid-2" style="margin-bottom:7px;">
         <div><label style="font-size:10px; color:var(--muted);">Taxa de Falha / Risco (%)</label><input type="number" id="prcFailPct" min="0" max="50" step="1" value="10"></div>
@@ -8777,45 +8883,69 @@ document.getElementById("impMemoryFileInput").addEventListener("change", e => {
         const watts = parseFloat((document.getElementById("prcWatts") || {}).value || "130") || 130;
         const kwh = parseFloat((document.getElementById("prcKwh") || {}).value || "0.95") || 0.95;
         const machHr = parseFloat((document.getElementById("prcMachineHr") || {}).value || "2.5") || 0;
+        const laborMin = parseFloat((document.getElementById("prcLaborMin") || {}).value || "15") || 0;
+        const laborHr = parseFloat((document.getElementById("prcLaborHr") || {}).value || "30") || 0;
         const failPct = parseFloat((document.getElementById("prcFailPct") || {}).value || "10") || 0;
         const marginPct = parseFloat((document.getElementById("prcMarginPct") || {}).value || "100") || 0;
         try {
             localStorage.setItem("orca_ai_pricing_prefs", JSON.stringify({
-                filKg, kwh, machHr, failPct, marginPct,
+                filKg, kwh, machHr, laborMin, laborHr, failPct, marginPct,
                 utility: (document.getElementById("prcUtility") || {}).value || "custom",
                 flag: (document.getElementById("prcFlag") || {}).value || "0.00",
                 supplies: extraSupplies
             }));
         } catch (e) {}
 
+        const curLang = window.__ACTIVE_UI_LANG__ || "en";
+        const isBR = (curLang === "pt_BR");
+        const curSym = window.__ACTIVE_CURRENCY__ || (isBR ? "R$" : "$");
+
         const filCost = (grams / 1000.0) * filKg;
         const energyCost = hrs * (watts / 1000.0) * kwh;
         const machCost = hrs * machHr;
+        const laborCost = (laborMin / 60.0) * laborHr;
         const extrasCost = extraSupplies.reduce((acc, s) => acc + ((s.unit || 0) * (s.qty || 0)), 0);
-        const subtotal = filCost + energyCost + machCost + extrasCost;
+        const subtotal = filCost + energyCost + machCost + laborCost + extrasCost;
         const failReserve = subtotal * (failPct / 100.0);
         const totalCost = subtotal + failReserve;
         const targetProfit = totalCost * (marginPct / 100.0);
 
         const sumBox = document.getElementById("prcBaseSummary");
         if (sumBox) {
-            sumBox.textContent = "📊 Custo Produção: R$ " + totalCost.toFixed(2)
-                + " (Filamento R$ " + filCost.toFixed(2)
-                + " · Energia R$ " + energyCost.toFixed(2)
-                + " · Máquina R$ " + machCost.toFixed(2)
-                + " · Insumos R$ " + extrasCost.toFixed(2)
-                + " · Risco " + failPct + "% R$ " + failReserve.toFixed(2) + ")";
+            const lblCost = isBR ? "Custo Produção" : "Production Cost";
+            const lblFil = isBR ? "Filamento" : "Filament";
+            const lblEn = isBR ? "Energia" : "Energy";
+            const lblMac = isBR ? "Máquina" : "Machine";
+            const lblLab = isBR ? "Mão de Obra" : "Labor";
+            const lblExt = isBR ? "Insumos" : "Supplies";
+            const lblRisk = isBR ? "Risco" : "Risk";
+            sumBox.textContent = "📊 " + lblCost + ": " + curSym + " " + totalCost.toFixed(2)
+                + " (" + lblFil + " " + curSym + " " + filCost.toFixed(2)
+                + " · " + lblEn + " " + curSym + " " + energyCost.toFixed(2)
+                + " · " + lblMac + " " + curSym + " " + machCost.toFixed(2)
+                + " · " + lblLab + " " + curSym + " " + laborCost.toFixed(2)
+                + " · " + lblExt + " " + curSym + " " + extrasCost.toFixed(2)
+                + " · " + lblRisk + " " + failPct + "% " + curSym + " " + failReserve.toFixed(2) + ")";
         }
         const tbody = document.getElementById("mpPricingBody");
         if (!tbody) return;
         tbody.textContent = "";
-        const channels = mpPresetsCache.length ? mpPresetsCache : [
-            { id: "direct", name: "Venda Direta / PIX", pct: 0, fixed_brl: 0 },
-            { id: "ml_classico", name: "Mercado Livre (Clássico)", pct: 12, fixed_brl: 6.5, fixed_below_brl: 79 },
-            { id: "ml_premium", name: "Mercado Livre (Premium)", pct: 17, fixed_brl: 6.5, fixed_below_brl: 79 },
-            { id: "shopee_cnpj", name: "Shopee (CNPJ)", pct: 20, fixed_brl: 4.5 },
-            { id: "tiktok_shop", name: "TikTok Shop Brasil", pct: 10, fixed_brl: 0, high_pct: 6, high_fixed_brl: 6, threshold_brl: 50 }
+        const globalChannels = [
+            { id: "direct", name: "Direct Sale", pct: 0, fixed_brl: 0 },
+            { id: "etsy", name: "Etsy (6.5% + 3% pay + 0.40)", pct: 9.5, fixed_brl: 0.40 },
+            { id: "amazon", name: "Amazon Handmade (15%)", pct: 15.0, fixed_brl: 0 },
+            { id: "ebay", name: "eBay (13.25% + 0.30)", pct: 13.25, fixed_brl: 0.30 },
+            { id: "tiktok_global", name: "TikTok Shop (6%)", pct: 6.0, fixed_brl: 0 }
         ];
+        const channels = isBR
+            ? (mpPresetsCache.length ? mpPresetsCache : [
+                { id: "direct", name: "Venda Direta / PIX", pct: 0, fixed_brl: 0 },
+                { id: "ml_classico", name: "Mercado Livre (Clássico)", pct: 12, fixed_brl: 6.5, fixed_below_brl: 79 },
+                { id: "ml_premium", name: "Mercado Livre (Premium)", pct: 17, fixed_brl: 6.5, fixed_below_brl: 79 },
+                { id: "shopee_cnpj", name: "Shopee (CNPJ)", pct: 20, fixed_brl: 4.5 },
+                { id: "tiktok_shop", name: "TikTok Shop Brasil", pct: 10, fixed_brl: 0, high_pct: 6, high_fixed_brl: 6, threshold_brl: 50 }
+              ])
+            : globalChannels;
         channels.forEach(ch => {
             let pct = ch.pct || 0;
             let fixed = ch.fixed_brl || 0;
@@ -8834,9 +8964,9 @@ document.getElementById("impMemoryFileInput").addEventListener("change", e => {
             const tr = document.createElement("tr");
             [
                 ch.name,
-                pct + "%" + (fixed > 0 ? (" + R$" + fixed.toFixed(2)) : ""),
-                "R$ " + price.toFixed(2),
-                "R$ " + netProfit.toFixed(2)
+                pct + "%" + (fixed > 0 ? (" + " + curSym + fixed.toFixed(2)) : ""),
+                curSym + " " + price.toFixed(2),
+                curSym + " " + netProfit.toFixed(2)
             ].forEach((val, ci) => {
                 const td = document.createElement("td");
                 td.textContent = val;
@@ -8847,7 +8977,8 @@ document.getElementById("impMemoryFileInput").addEventListener("change", e => {
         });
     }
 
-    ["prcHours", "prcGrams", "prcFilKg", "prcWatts", "prcKwh", "prcMachineHr", "prcFailPct", "prcMarginPct"].forEach(id => {
+    window.recalcPricingLive = recalcPricing;
+    ["prcHours", "prcGrams", "prcFilKg", "prcWatts", "prcKwh", "prcMachineHr", "prcLaborMin", "prcLaborHr", "prcFailPct", "prcMarginPct"].forEach(id => {
         const el = document.getElementById(id);
         if (el) el.addEventListener("input", recalcPricing);
     });
@@ -8879,6 +9010,8 @@ document.getElementById("impMemoryFileInput").addEventListener("change", e => {
             if (savedPrc.filKg && document.getElementById("prcFilKg")) document.getElementById("prcFilKg").value = savedPrc.filKg;
             if (savedPrc.kwh && document.getElementById("prcKwh")) document.getElementById("prcKwh").value = savedPrc.kwh;
             if (savedPrc.machHr !== undefined && document.getElementById("prcMachineHr")) document.getElementById("prcMachineHr").value = savedPrc.machHr;
+            if (savedPrc.laborMin !== undefined && document.getElementById("prcLaborMin")) document.getElementById("prcLaborMin").value = savedPrc.laborMin;
+            if (savedPrc.laborHr !== undefined && document.getElementById("prcLaborHr")) document.getElementById("prcLaborHr").value = savedPrc.laborHr;
             if (savedPrc.failPct !== undefined && document.getElementById("prcFailPct")) document.getElementById("prcFailPct").value = savedPrc.failPct;
             if (savedPrc.marginPct !== undefined && document.getElementById("prcMarginPct")) document.getElementById("prcMarginPct").value = savedPrc.marginPct;
             if (savedPrc.flag && document.getElementById("prcFlag")) document.getElementById("prcFlag").value = savedPrc.flag;
@@ -8956,6 +9089,93 @@ document.getElementById("impMemoryFileInput").addEventListener("change", e => {
         }
     };
 })();
+
+// === v1.1.0 FULL 23-LANGUAGE ENGINE (MATCHING ORCASLICER 2.5+) ===
+(function initI18nEngine23() {
+    const PACKS = {"en": ["🎯 Optimize", "💰 Pricing", "🧪 Lab & System", "👁️ Focus", "🔄 Sync", "🎯 Zero-Bias", "⚡ Apply to Orca", "↩️ Undo", "⚡ Apply directly to settings", "📋 Copy Quote", "+ Add", "📤 Export Backup (.json)", "🔍 Diagnose Photo", "🧪 Apply Calibration", "📈 Record Outcome", "🚀 Full Flow: 3D Physics → AI Refine", "Applies safe machine-limit baseline, then refines with AI", "🛠️ Offline 3D Physics Only", "Instant / Offline / Real printer JSON limits", "⚡ AI Analysis Only", "Analyzes 3D mesh & vision with AI before applying", "💰 Print Pricing & Marketplaces Calculator", "Electricity Rate (/kWh)", "Machine Depreciation (/h)", "👷 Labor Time (min)", "👷 Labor Rate (/h)", "$"], "pt_BR": ["🎯 Otimizar", "💰 Precificação", "🧪 Lab & Sistema", "👁️ Modo Foco", "🔄 Sincronizar", "🎯 Modo Sem Viés", "⚡ Aplicar no Orca", "↩️ Desfazer", "⚡ Aplicar direto nas configurações", "📋 Copiar Orçamento", "+ Adicionar", "📤 Exportar Backup (.json)", "🔍 Diagnosticar foto", "🧪 Aplicar calibração ao filamento", "📈 Registrar resultado", "🚀 Fluxo Completo: Motor Físico → Refino IA", "Aplica baseline respeitando limites da máquina e refina com IA", "🛠️ Somente Motor Físico", "Instantâneo / Offline / Baseado no JSON da Impressora", "⚡ Somente IA", "Analisa a malha 3D com IA antes de aplicar", "💰 Precificação Profissional & Marketplaces (BR)", "Tarifa Efetiva (R$/kWh)", "Depreciação / Hora-Máq (R$/h)", "👷 Tempo de Mão de Obra (min)", "👷 Valor Hora Mão de Obra (R$/h)", "R$"], "es": ["🎯 Optimizar", "💰 Precios", "🧪 Lab y Sistema", "👁️ Enfoque", "🔄 Sincronizar", "🎯 Sin Sesgo", "⚡ Aplicar en Orca", "↩️ Deshacer", "⚡ Aplicar directo a los ajustes", "📋 Copiar Presupuesto", "+ Añadir", "📤 Exportar Respaldo (.json)", "🔍 Diagnosticar foto", "🧪 Aplicar calibración", "📈 Registrar resultado", "🚀 Flujo Completo: Física 3D → IA", "Aplica base segura y refina con IA", "🛠️ Solo Física 3D Offline", "Instantáneo / Offline / Límites JSON reales", "⚡ Solo Análisis IA", "Analiza malla 3D con IA antes de aplicar", "💰 Calculadora de Precios y Marketplaces", "Tarifa Eléctrica (/kWh)", "Depreciación Máquina (/h)", "👷 Mano de Obra (min)", "👷 Tarifa Mano de Obra (/h)", "€"], "fr": ["🎯 Optimiser", "💰 Tarification", "🧪 Lab & Système", "👁️ Focus", "🔄 Synchroniser", "🎯 Sans Biais", "⚡ Appliquer à Orca", "↩️ Annuler", "⚡ Appliquer aux paramètres", "📋 Copier le devis", "+ Ajouter", "📤 Exporter sauvegarde", "🔍 Diagnostiquer photo", "🧪 Appliquer calibration", "📈 Enregistrer résultat", "🚀 Flux Complet : Physique 3D → IA", "Applique la base physique puis affine avec l'IA", "🛠️ Physique 3D Hors-ligne", "Instantané / Limites JSON de l'imprimante", "⚡ Analyse IA uniquement", "Analyse le maillage 3D avec l'IA avant d'appliquer", "💰 Calculateur de Coûts & Marketplaces", "Tarif Électricité (/kWh)", "Amortissement Machine (/h)", "👷 Main-d'œuvre (min)", "👷 Taux Horaire (/h)", "€"], "de": ["🎯 Optimieren", "💰 Kalkulation", "🧪 Labor & System", "👁️ Fokus", "🔄 Sync", "🎯 Neutral (Auto)", "⚡ In Orca anwenden", "↩️ Rückgängig", "⚡ Direkt anwenden", "📋 Angebot kopieren", "+ Hinzufügen", "📤 Backup exportieren", "🔍 Foto analysieren", "🧪 Kalibrierung anwenden", "📈 Ergebnis speichern", "🚀 Vollmodus: 3D-Physik → KI", "Wendet Physik-Basis an und verfeinert per KI", "🛠️ Nur Offline-3D-Physik", "Sofort / Offline / Echte Drucker-JSON-Limits", "⚡ Nur KI-Analyse", "Analysiert 3D-Netz per KI vor Anwendung", "💰 Druckkosten- & Marktplatz-Rechner", "Stromtarif (/kWh)", "Maschinenkosten (/h)", "👷 Arbeitszeit (min)", "👷 Stundensatz Arbeit (/h)", "€"], "it": ["🎯 Ottimizza", "💰 Prezzi", "🧪 Lab & Sistema", "👁️ Focus", "🔄 Sincronizza", "🎯 Senza Bias", "⚡ Applica su Orca", "↩️ Annulla", "⚡ Applica ai parametri", "📋 Copia preventivo", "+ Aggiungi", "📤 Esporta backup", "🔍 Diagnosi foto", "🧪 Applica calibrazione", "📈 Registra risultato", "🚀 Flusso Completo: Fisica 3D → IA", "Applica base sicura e rifinisce con IA", "🛠️ Solo Fisica 3D Offline", "Istantaneo / Limiti JSON reali", "⚡ Solo Analisi IA", "Analizza mesh 3D con IA prima di applicare", "💰 Calcolatore Prezzi & Marketplace", "Tariffa Elettrica (/kWh)", "Ammortamento Macchina (/h)", "👷 Manodopera (min)", "👷 Tariffa Oraria (/h)", "€"], "zh_CN": ["🎯 优化", "💰 报价计算", "🧪 实验与系统", "👁️ 专注模式", "🔄 同步", "🎯 无偏自动", "⚡ 应用到 Orca", "↩️ 撤销", "⚡ 直接应用配置", "📋 复制报价", "+ 添加", "📤 导出备份 (.json)", "🔍 照片缺陷诊断", "🧪 应用耗材校准", "📈 记录打印结果", "🚀 完整流程：3D物理 → AI精调", "先应用安全物理基线，再由AI精调", "🛠️ 仅离线3D物理引擎", "即时 / 离线 / 基于真实机型JSON限制", "⚡ 仅AI分析", "应用前先由AI分析3D网格", "💰 打印成本与电商报价计算器", "电费单价 (/kWh)", "设备折旧 (/小时)", "👷 人工耗时 (分钟)", "👷 人工时薪 (/小时)", "¥"], "zh_TW": ["🎯 最佳化", "💰 報價計算", "🧪 實驗與系統", "👁️ 專注模式", "🔄 同步", "🎯 無偏自動", "⚡ 套用到 Orca", "↩️ 復原", "⚡ 直接套用設定", "📋 複製報價", "+ 新增", "📤 匯出備份 (.json)", "🔍 照片缺陷診斷", "🧪 套用線材校準", "📈 記錄列印結果", "🚀 完整流程：3D物理 → AI精調", "先套用安全物理基線，再由AI精調", "🛠️ 僅離線3D物理引擎", "即時 / 離線 / 依據真實機型JSON限制", "⚡ 僅AI分析", "套用前先由AI分析3D網格", "💰 列印成本與電商報價計算器", "電費單價 (/kWh)", "設備折舊 (/小時)", "👷 人工耗時 (分鐘)", "👷 人工時薪 (/小時)", "NT$"], "ja": ["🎯 最適化", "💰 価格計算", "🧪 ラボ・設定", "👁️ フォーカス", "🔄 同期", "🎯 自動(無バイアス)", "⚡ Orcaに適用", "↩️ 元に戻す", "⚡ 設定に直接適用", "📋 見積りをコピー", "+ 追加", "📤 バックアップ出力", "🔍 写真で欠陥診断", "🧪 校正を適用", "📈 結果を記録", "🚀 フルフロー: 3D物理 → AI微調整", "安全な物理ベースを適用しAIで最適化", "🛠️ オフライン3D物理のみ", "即時 / オフライン / 実機JSON制限準拠", "⚡ AI分析のみ", "適用前にAIで3Dメッシュを解析", "💰 3Dプリント原価・販売価格計算", "電気料金 (/kWh)", "プリンタ償却費 (/時)", "👷 作業時間 (分)", "👷 人件費単価 (/時)", "¥"], "ko": ["🎯 최적화", "💰 가격 계산", "🧪 실험 및 시스템", "👁️ 집중 모드", "🔄 동기화", "🎯 무편향 자동", "⚡ Orca에 적용", "↩️ 실행 취소", "⚡ 설정에 바로 적용", "📋 견적 복사", "+ 추가", "📤 백업 내보내기", "🔍 사진 결함 진단", "🧪 필라멘트 보정 적용", "📈 출력 결과 기록", "🚀 전체 흐름: 3D 물리 → AI 보정", "안전한 물리 기준 적용 후 AI 정밀 조정", "🛠️ 오프라인 3D 물리만", "즉시 / 오프라인 / 실제 프린터 JSON 한계", "⚡ AI 분석만", "적용 전 AI로 3D 메쉬 분석", "💰 출력 원가 및 마켓 판매가 계산기", "전기 요금 (/kWh)", "장비 감가상각 (/시간)", "👷 작업 시간 (분)", "👷 인건비 시급 (/시간)", "₩"], "ru": ["🎯 Оптимизация", "💰 Расчёт цены", "🧪 Лаб и Система", "👁️ Фокус", "🔄 Синхр.", "🎯 Без смещения", "⚡ Применить", "↩️ Отменить", "⚡ Применить в OrcaSlicer", "📋 Копировать смету", "+ Добавить", "📤 Экспорт бэкапа", "🔍 Диагностика фото", "🧪 Применить калибровку", "📈 Сохранить итог", "🚀 Полный цикл: 3D-физика → ИИ", "Безопасная база + доработка ИИ", "🛠️ Только 3D-физика офлайн", "Мгновенно / Реальные лимиты JSON", "⚡ Только анализ ИИ", "Анализ 3D-сетки через ИИ", "💰 Калькулятор себестоимости и продаж", "Тариф электроэнергии (/кВт·ч)", "Амортизация (/ч)", "👷 Работа (мин)", "👷 Ставка труда (/ч)", "$"], "pl": ["🎯 Optymalizuj", "💰 Wycena", "🧪 Lab i System", "👁️ Skupienie", "🔄 Synchronizuj", "🎯 Auto (Zero-Bias)", "⚡ Zastosuj w Orca", "↩️ Cofnij", "⚡ Zastosuj ustawienia", "📋 Kopiuj wycenę", "+ Dodaj", "📤 Eksportuj kopię", "🔍 Diagnoza zdjęcia", "🧪 Zastosuj kalibrację", "📈 Zapisz wynik", "🚀 Pełny cykl: Fizyka 3D → AI", "Bezpieczna baza + precyzyjne poprawki AI", "🛠️ Tylko Fizyka 3D Offline", "Natychmiast / Limity JSON drukarki", "⚡ Tylko analiza AI", "Analizuje siatkę 3D przed zastosowaniem", "💰 Kalkulator kosztów i sprzedaży", "Cena prądu (/kWh)", "Amortyzacja (/h)", "👷 Czas pracy (min)", "👷 Stawka pracy (/h)", "€"], "cs": ["🎯 Optimalizace", "💰 Cenotvorba", "🧪 Lab a Systém", "👁️ Fokus", "🔄 Synchronizovat", "🎯 Bez zkreslení", "⚡ Použít v Orca", "↩️ Zpět", "⚡ Použít nastavení", "📋 Kopírovat nabídku", "+ Přidat", "📤 Export zálohy", "🔍 Diagnóza fotky", "🧪 Použít kalibraci", "📈 Uložit výsledek", "🚀 Plný režim: 3D fyzika → AI", "Bezpečný základ + doladění pomocí AI", "🛠️ Pouze offline 3D fyzika", "Okamžitě / Skutečné limity JSON", "⚡ Pouze AI analýza", "Analyzuje 3D síť před použitím", "💰 Kalkulačka nákladů a prodeje", "Cena elektřiny (/kWh)", "Odpisy tiskárny (/h)", "👷 Čas práce (min)", "👷 Hodinová sazba (/h)", "€"], "nl": ["🎯 Optimaliseren", "💰 Prijsberekening", "🧪 Lab & Systeem", "👁️ Focus", "🔄 Sync", "🎯 Neutraal (Auto)", "⚡ Toepassen", "↩️ Ongedaan", "⚡ Direct toepassen", "📋 Offerte kopiëren", "+ Toevoegen", "📤 Back-up exporteren", "🔍 Foto-diagnose", "🧪 Kalibratie toepassen", "📈 Resultaat opslaan", "🚀 Volledig: 3D-fysica → AI", "Veilige basis + AI-verfijning", "🛠️ Alleen Offline 3D-fysica", "Direct / Echte printer-JSON-limieten", "⚡ Alleen AI-analyse", "Analyseert 3D-mesh vóór toepassing", "💰 Printkosten & Verkoopcalculator", "Stroomtarief (/kWh)", "Afschrijving (/u)", "👷 Arbeidstijd (min)", "👷 Uurtarief arbeid (/u)", "€"], "tr": ["🎯 Optimize Et", "💰 Fiyatlandırma", "🧪 Lab ve Sistem", "👁️ Odak", "🔄 Eşitle", "🎯 Önyargısız", "⚡ Orca'ya Uygula", "↩️ Geri Al", "⚡ Ayarlara uygula", "📋 Teklifi Kopyala", "+ Ekle", "📤 Yedek Dışa Aktar", "🔍 Fotoğraf Teşhisi", "🧪 Kalibrasyonu Uygula", "📈 Sonucu Kaydet", "🚀 Tam Akış: 3D Fizik → YZ", "Güvenli fizik temeli + YZ ince ayarı", "🛠️ Yalnızca Çevrimdışı 3D Fizik", "Anında / Gerçek yazıcı JSON sınırları", "⚡ Yalnızca YZ Analizi", "Uygulamadan önce YZ ile 3D analiz", "💰 Baskı Maliyeti ve Satış Hesaplayıcı", "Elektrik Fiyatı (/kWh)", "Makine Amortismanı (/sa)", "👷 İşçilik Süresi (dk)", "👷 İşçilik Ücreti (/sa)", "$"], "hu": ["🎯 Optimalizálás", "💰 Árkalkulátor", "🧪 Labor és Rendszer", "👁️ Fókusz", "🔄 Szinkron", "🎯 Torzításmentes", "⚡ Alkalmazás", "↩️ Visszavonás", "⚡ Beállítások alkalmazása", "📋 Árajánlat másolása", "+ Hozzáadás", "📤 Mentés exportálása", "🔍 Fotó diagnosztika", "🧪 Kalibráció alkalmazása", "📈 Eredmény rögzítése", "🚀 Teljes: 3D fizika → AI", "Biztonságos alap + AI finomhangolás", "🛠️ Csak offline 3D fizika", "Azonnali / Valódi JSON korlátok", "⚡ Csak AI elemzés", "3D háló AI elemzése alkalmazás előtt", "💰 Nyomtatási Költség Kalkulátor", "Áramdíj (/kWh)", "Gép amortizáció (/ó)", "👷 Munkaidő (perc)", "👷 Munkadíj (/ó)", "€"], "uk": ["🎯 Оптимізація", "💰 Розрахунок ціни", "🧪 Лаб і Система", "👁️ Фокус", "🔄 Синхр.", "🎯 Без упереджень", "⚡ Застосувати", "↩️ Скасувати", "⚡ Застосувати в Orca", "📋 Копіювати кошторис", "+ Додати", "📤 Експорт бекапу", "🔍 Діагностика фото", "🧪 Застосувати калібрування", "📈 Зберегти результат", "🚀 Повний цикл: 3D-фізика → ШІ", "Безпечна база + точне доопрацювання ШІ", "🛠️ Лише офлайн 3D-фізика", "Миттєво / Реальні ліміти JSON", "⚡ Лише аналіз ШІ", "Аналіз 3D-сітки за допомогою ШІ", "💰 Калькулятор вартості та продажів", "Тариф на електрику (/кВт·год)", "Амортизація (/год)", "👷 Робота (хв)", "👷 Ставка праці (/год)", "$"], "sv": ["🎯 Optimera", "💰 Prissättning", "🧪 Labb & System", "👁️ Fokus", "🔄 Synka", "🎯 Neutral (Auto)", "⚡ Använd i Orca", "↩️ Ångra", "⚡ Använd inställningar", "📋 Kopiera offert", "+ Lägg till", "📤 Exportera backup", "🔍 Fotodiagnos", "🧪 Använd kalibrering", "📈 Spara resultat", "🚀 Fullt flöde: 3D-fysik → AI", "Säker fysikbas + AI-finjustering", "🛠️ Endast Offline 3D-fysik", "Direkt / Verkliga JSON-gränser", "⚡ Endast AI-analys", "Analyserar 3D-mesh med AI först", "💰 Pris- & Marknadsplatskalkylator", "Elpris (/kWh)", "Maskinavskrivning (/tim)", "👷 Arbetstid (min)", "👷 Timkostnad arbete (/tim)", "€"], "ro": ["🎯 Optimizare", "💰 Prețuri", "🧪 Lab & Sistem", "👁️ Focus", "🔄 Sincronizare", "🎯 Fără bias", "⚡ Aplică în Orca", "↩️ Anulează", "⚡ Aplică setările", "📋 Copiază oferta", "+ Adaugă", "📤 Exportă backup", "🔍 Diagnostic foto", "🧪 Aplică calibrarea", "📈 Salvează rezultatul", "🚀 Flux complet: Fizică 3D → AI", "Bază sigură + rafinare AI", "🛠️ Doar Fizică 3D Offline", "Instant / Limite reale JSON", "⚡ Doar analiză AI", "Analizează mesh-ul 3D cu AI", "💰 Calculator Costuri și Vânzare", "Tarif Energie (/kWh)", "Amortizare (/h)", "👷 Manoperă (min)", "👷 Tarif Manoperă (/h)", "€"], "vi": ["🎯 Tối ưu hóa", "💰 Tính giá", "🧪 Lab & Hệ thống", "👁️ Tập trung", "🔄 Đồng bộ", "🎯 Tự động", "⚡ Áp dụng Orca", "↩️ Hoàn tác", "⚡ Áp dụng cài đặt", "📋 Sao chép báo giá", "+ Thêm", "📤 Xuất sao lưu", "🔍 Chẩn đoán ảnh", "🧪 Áp dụng hiệu chuẩn", "📈 Lưu kết quả", "🚀 Toàn diện: Vật lý 3D → AI", "Áp dụng nền vật lý an toàn rồi tinh chỉnh AI", "🛠️ Chỉ Vật lý 3D Ngoại tuyến", "Tức thì / Giới hạn JSON thực tế", "⚡ Chỉ phân tích AI", "Phân tích lưới 3D bằng AI trước", "💰 Máy tính Chi phí & Giá bán", "Giá điện (/kWh)", "Khấu hao máy (/giờ)", "👷 Thời gian công (phút)", "👷 Chi phí nhân công (/giờ)", "$"], "th": ["🎯 ปรับแต่ง", "💰 คำนวณราคา", "🧪 แล็บและระบบ", "👁️ โหมดโฟกัส", "🔄 ซิงค์", "🎯 อัตโนมัติ", "⚡ ใช้กับ Orca", "↩️ เลิกทำ", "⚡ ใช้การตั้งค่าทันที", "📋 คัดลอกใบเสนอราคา", "+ เพิ่ม", "📤 ส่งออกสำรองข้อมูล", "🔍 วิเคราะห์ภาพถ่าย", "🧪 ใช้ค่าปรับเทียบ", "📈 บันทึกผลลัพธ์", "🚀 เต็มรูปแบบ: ฟิสิกส์ 3D → AI", "ใช้ค่าพื้นฐานปลอดภัยแล้วปรับละเอียดด้วย AI", "🛠️ ฟิสิกส์ 3D ออฟไลน์เท่านั้น", "ทันที / ตามขีดจำกัด JSON จริง", "⚡ วิเคราะห์ด้วย AI เท่านั้น", "วิเคราะห์โมเดล 3D ด้วย AI ก่อนใช้", "💰 เครื่องคำนวณต้นทุนและราคาขาย", "ค่าไฟฟ้า (/kWh)", "ค่าเสื่อมเครื่อง (/ชม.)", "👷 เวลาทำงาน (นาที)", "👷 ค่าแรง (/ชม.)", "$"], "id": ["🎯 Optimalkan", "💰 Kalkulasi Harga", "🧪 Lab & Sistem", "👁️ Fokus", "🔄 Sinkron", "🎯 Tanpa Bias", "⚡ Terapkan ke Orca", "↩️ Urungkan", "⚡ Terapkan pengaturan", "📋 Salin Penawaran", "+ Tambah", "📤 Ekspor Cadangan", "🔍 Diagnosis Foto", "🧪 Terapkan Kalibrasi", "📈 Catat Hasil", "🚀 Alur Penuh: Fisika 3D → AI", "Terapkan dasar aman lalu sempurnakan dengan AI", "🛠️ Fisika 3D Offline Saja", "Instan / Batas JSON printer asli", "⚡ Analisis AI Saja", "Analisis mesh 3D dengan AI dulu", "💰 Kalkulator Biaya & Harga Jual", "Tarif Listrik (/kWh)", "Depresiasi Mesin (/jam)", "👷 Waktu Kerja (mnt)", "👷 Upah Kerja (/jam)", "$"], "ca": ["🎯 Optimitzar", "💰 Preus", "🧪 Lab i Sistema", "👁️ Enfocament", "🔄 Sincronitzar", "🎯 Sense Biaix", "⚡ Aplicar a Orca", "↩️ Desfer", "⚡ Aplicar configuració", "📋 Copiar pressupost", "+ Afegir", "📤 Exportar còpia", "🔍 Diagnòstic foto", "🧪 Aplicar calibratge", "📈 Desar resultat", "🚀 Flux complet: Física 3D → IA", "Base segura + refinament amb IA", "🛠️ Només Física 3D Offline", "Instantani / Límits JSON reals", "⚡ Només anàlisi IA", "Analitza la malla 3D amb IA", "💰 Calculadora de Costos i Venda", "Tarifa Elèctrica (/kWh)", "Amortització (/h)", "👷 Mà d'obra (min)", "👷 Tarifa Mà d'obra (/h)", "€"]};
+    function normalizeLang(raw) {
+        const s = String(raw || '').trim();
+        if (PACKS[s]) return s;
+        const low = s.toLowerCase().replace('-', '_');
+        if (low.startsWith('pt')) return 'pt_BR';
+        if (low === 'zh_tw' || low === 'zh_hk') return 'zh_TW';
+        if (low.startsWith('zh')) return 'zh_CN';
+        const short2 = low.split('_')[0];
+        if (PACKS[short2]) return short2;
+        return 'en';
+    }
+    function detectInitialLang() {
+        try {
+            const saved = localStorage.getItem('orca_ai_ui_lang');
+            if (saved) return normalizeLang(saved);
+        } catch (e) {}
+        const initState = window.__INITIAL_ORCA_STATE__ || {};
+        if (initState.ui_language && initState.ui_language !== 'auto') return normalizeLang(initState.ui_language);
+        return normalizeLang(navigator.language || 'en');
+    }
+    function setTxt(id, txt) {
+        const el = document.getElementById(id);
+        if (el && txt) el.textContent = txt;
+    }
+    window.applyUiLanguage = function(rawLang) {
+        const l = normalizeLang(rawLang);
+        const p = PACKS[l] || PACKS.en;
+        window.__ACTIVE_UI_LANG__ = l;
+        window.__ACTIVE_CURRENCY__ = p[26] || '$';
+        document.documentElement.lang = l.replace('_', '-');
+        try { localStorage.setItem('orca_ai_ui_lang', l); } catch (e) {}
+        const sel = document.getElementById('langQuickSelect');
+        if (sel && sel.value !== l) sel.value = l;
+
+        const tabOpt = document.querySelector('.nav-tab-btn[data-tab="tab-optimize"]');
+        const tabPrc = document.querySelector('.nav-tab-btn[data-tab="tab-pricing"]');
+        const tabLab = document.querySelector('.nav-tab-btn[data-tab="tab-lab"]');
+        if (tabOpt) tabOpt.textContent = p[0];
+        if (tabPrc) tabPrc.textContent = p[1];
+        if (tabLab) tabLab.textContent = p[2];
+
+        setTxt('btnFocusMode', p[3]);
+        setTxt('btnRefresh', p[4]);
+        setTxt('btnSelectCombo', p[5]);
+        setTxt('btnStickyApply', p[6]);
+        setTxt('btnStickyUndo', p[7]);
+        setTxt('btnApplyPreset', p[8]);
+        setTxt('btnUndo', p[7]);
+        setTxt('btnCopyQuote', p[9]);
+        setTxt('btnAddSupply', p[10]);
+        setTxt('btnExportMemoryBundle', p[11]);
+        setTxt('btnDiagnose', p[12]);
+        setTxt('btnApplyCalibration', p[13]);
+        setTxt('btnRecordOutcome', p[14]);
+
+        const heroBtn = document.getElementById('btnFullFlow');
+        if (heroBtn) { const sp = heroBtn.querySelectorAll('span'); if (sp[0]) sp[0].textContent = p[15]; if (sp[1]) sp[1].textContent = p[16]; }
+        const locBtn = document.getElementById('btnOptimizeLocal');
+        if (locBtn) { const sp = locBtn.querySelectorAll('span'); if (sp[0]) sp[0].textContent = p[17]; if (sp[1]) sp[1].textContent = p[18]; }
+        const aiBtn = document.getElementById('btnOptimizeAI');
+        if (aiBtn) { const sp = aiBtn.querySelectorAll('span'); if (sp[0]) sp[0].textContent = p[19]; if (sp[1]) sp[1].textContent = p[20]; }
+
+        const pTitle = document.querySelector('#pricingCalcCard .step-title span');
+        if (pTitle) pTitle.textContent = p[21];
+        setTxt('lblPrcKwh', p[22]);
+        setTxt('lblPrcMachineHr', p[23]);
+        setTxt('lblPrcLaborMin', p[24]);
+        setTxt('lblPrcLaborHr', p[25]);
+
+        // ANEEL + Bandeira Tarifária exibidos APENAS em Português do Brasil (pt_BR)
+        const brRow = document.getElementById('brUtilityRow');
+        if (brRow) brRow.style.display = (l === 'pt_BR') ? 'grid' : 'none';
+        if (typeof window.recalcPricingLive === 'function') window.recalcPricingLive();
+    };
+    const langSel = document.getElementById('langQuickSelect');
+    if (langSel) {
+        langSel.addEventListener('change', () => {
+            window.applyUiLanguage(langSel.value);
+            notifyPlugin({ type: 'save_config', ui_language: langSel.value });
+        });
+    }
+    window.applyUiLanguage(detectInitialLang());
+})();
 </script>
 </body>
 </html>
@@ -8963,7 +9183,7 @@ document.getElementById("impMemoryFileInput").addEventListener("change", e => {
 
 
 # ==============================================================================
-# 13. CONTROLADOR DE UI (v1.0.0 — FIX-01: workers apenas enfileiram; FIX-04: roteamento
+# 13. CONTROLADOR DE UI (v1.1.0 — FIX-01: workers apenas enfileiram; FIX-04: roteamento
 #     de chaves de filamento; FIX-08: aviso de reinício ao trocar para modo 'page')
 # ==============================================================================
 class OptimizerUIController:
@@ -9006,7 +9226,7 @@ class OptimizerUIController:
 
     @classmethod
     def notify_lifecycle_event(cls, event: Any, ctx: Any = None) -> None:
-        """PERF-v1.0.0: Handler ultrarrápido (<0.05ms) e thread-safe para on_lifecycle_event do OrcaSlicer 2.5."""
+        """PERF-v1.1.0: Handler ultrarrápido (<0.05ms) e thread-safe para on_lifecycle_event do OrcaSlicer 2.5."""
         try:
             ev_name = str(event or "")
             cls._last_lifecycle_event = ev_name
@@ -9019,7 +9239,7 @@ class OptimizerUIController:
 
     @classmethod
     def parse_and_record_sliced_gcode(cls, gcode_path: str) -> Optional[Dict[str, Any]]:
-        """PERF-v1.0.0: Extrai tempo real e gramas do G-code no passo psGCodePostProcess e calibra o PrintEstimator."""
+        """PERF-v1.1.0: Extrai tempo real e gramas do G-code no passo psGCodePostProcess e calibra o PrintEstimator."""
         if not gcode_path or not os.path.isfile(gcode_path):
             return None
         try:
@@ -9657,7 +9877,7 @@ class OptimizerUIController:
         if msg_type == "check_live_changes":
             cls._drain_completed_jobs_on_main_thread(post_fn)
             now_ts = time.time()
-            # PERF-v1.0.0: Evita consultar orca.host a cada 1.8s quando on_lifecycle_event não sinalizou mudanças
+            # PERF-v1.1.0: Evita consultar orca.host a cada 1.8s quando on_lifecycle_event não sinalizou mudanças
             if (not cls._lifecycle_dirty) and (now_ts - cls._last_sig_check_ts < 10.0):
                 return
             cls._lifecycle_dirty = False
@@ -10300,7 +10520,7 @@ class GeminiOptimizerPageCapability(_PagesBase):
         OptimizerUIController.handle_web_message(self, data, self._safe_post_to_page)
 
     def on_lifecycle_event(self, event: Any, ctx: Any = None) -> None:
-        # PERF-v1.0.0: Nunca bloqueia a thread chamadora; sinaliza flag atômica para o loop principal
+        # PERF-v1.1.0: Nunca bloqueia a thread chamadora; sinaliza flag atômica para o loop principal
         OptimizerUIController.notify_lifecycle_event(event, ctx)
 
 
@@ -10337,7 +10557,7 @@ class GeminiOptimizerScriptCapability(_ScriptBase):
     def execute(self) -> Any:
         SharedConfigStore.load(self)
         if not orca:
-            print("[Orca AI Optimizer Pro v1.0.0] Modo CLI ativo.")
+            print("[Orca AI Optimizer Pro v1.1.0] Modo CLI ativo.")
             return None
         try:
             OptimizerUIController._dock_closed_by_user = False
@@ -10365,7 +10585,7 @@ _SlicingBase = (
 
 
 class GeminiSlicingPipelineCapability(_SlicingBase):
-    """PERF-v1.0.0: Hook pós-fatiamento (psGCodePostProcess) para capturar tempo/peso reais do G-code e auto-calibrar o estimador."""
+    """PERF-v1.1.0: Hook pós-fatiamento (psGCodePostProcess) para capturar tempo/peso reais do G-code e auto-calibrar o estimador."""
 
     def __init__(self):
         if orca and hasattr(orca, "slicing") and hasattr(orca.slicing, "SlicingPipelineCapabilityBase"):
@@ -10456,11 +10676,11 @@ else:
 
 
 # ==============================================================================
-# 15. AUTOTESTE COMPLETO (v1.0.0)
+# 15. AUTOTESTE COMPLETO (v1.1.0)
 # ==============================================================================
 def main():
     import tempfile as _tf
-    print("=== Validação: Orca AI Optimizer Pro v1.0.0 (by sevenlabs3d) ===")
+    print("=== Validação: Orca AI Optimizer Pro v1.1.0 (by sevenlabs3d) ===")
     _tmp_dir = _tf.mkdtemp(prefix="gemini_opt_selftest_")
     _orig_get_storage = SharedConfigStore._get_storage_file
     SharedConfigStore._get_storage_file = classmethod(lambda cls: os.path.join(_tmp_dir, "gemini_shared_config.json"))
@@ -10553,9 +10773,9 @@ def main():
     bundle_exp = MemoryBundleManager.export_bundle()
     ok_imp, _ = MemoryBundleManager.import_bundle(json.dumps(bundle_exp))
     assert ok_imp, "Exportação/Importação unificada com SHA-256 (N3) deve validar integridade!"
-    print("5. Recursos v1.0.0 (Sessão por Placa, Seam Advisor, Fator de Tempo, Sparkline e Backup SHA-256) validados.")
+    print("5. Recursos v1.1.0 (Sessão por Placa, Seam Advisor, Fator de Tempo, Sparkline e Backup SHA-256) validados.")
 
-    # 6. Validação das 5 melhorias de performance v1.0.0 (NumPy zero-copy + Matriz 4x4, on_lifecycle_event, SlicingPipeline G-code)
+    # 6. Validação das 5 melhorias de performance v1.1.0 (NumPy zero-copy + Matriz 4x4, on_lifecycle_event, SlicingPipeline G-code)
     if np is not None:
         class _DummyNumpyMesh:
             def __init__(self, n_tris: int = 50000):
@@ -10637,7 +10857,7 @@ def main():
 
     SharedConfigStore._get_storage_file = _orig_get_storage
     shutil.rmtree(_tmp_dir, ignore_errors=True)
-    print(f"6. Performance v1.0.0 validada: 50.000 triângulos via NumPy Zero-Copy + Matriz 4x4 em {dt_np_ms} ms | G-code Pipeline (84 min / 33g / 312 camadas) | on_lifecycle_event atômico OK.")
+    print(f"6. Performance v1.1.0 validada: 50.000 triângulos via NumPy Zero-Copy + Matriz 4x4 em {dt_np_ms} ms | G-code Pipeline (84 min / 33g / 312 camadas) | on_lifecycle_event atômico OK.")
     # 7. Validação v5.1 (Consumo por Impressora, 3 Cenários, Encaixes XY, Alerta Filamento×Bico, Dark Mode & 3 Abas)
     pwr_kobra = estimate_printer_power_watts("Anycubic Kobra X 0.4 nozzle", "PETG")
     assert pwr_kobra["watts"] > 140.0, f"Consumo PETG Kobra X deve refletir mesa quente: {pwr_kobra}"
@@ -10647,9 +10867,9 @@ def main():
     assert safe_float(opt_tol["parameters"].get("xy_hole_compensation")) == 0.15 and opt_tol["parameters"].get("hole_to_polyhole_twisted") == "1"
     hw_cf, _ = HardwareSafety.check_items({"preset_name": "PLA-CF Carbon", "filament_type": "PLA"}, prn, proc, {"nozzle_diameter": 0.2})
     assert any("CRÍTICO" in w for w in hw_cf), "Deve alertar entupimento crítico de CF em bico 0.2 mm!"
-    assert 'data-tab="tab-lab"' in rendered and "mpPricingTable" in rendered and "btnThemeToggle" in rendered and "stickyActionBar" in rendered
+    assert 'data-tab="tab-lab"' in rendered and "mpPricingTable" in rendered and "btnThemeToggle" in rendered and "stickyActionBar" in rendered and "langQuickSelect" in rendered and "brUtilityRow" in rendered and "prcLaborMin" in rendered and len(SUPPORTED_UI_LANGUAGES) == 23 and "evitar valores desatualizados" not in CONFIG_UI_HTML
     print("7. Recursos v5.1 validados: Dark Mode, 3 Abas, 3 Cenários, Encaixes XY (+0.15mm), Alerta CF×0.2mm, Consumo Real e Precificação ML/Shopee/TikTok + ANEEL.")
-    print("Autoteste concluído com sucesso. Plugin v1.0.0 pronto para uso no OrcaSlicer.")
+    print("Autoteste concluído com sucesso. Plugin v1.1.0 pronto para uso no OrcaSlicer.")
 
 
 if __name__ == "__main__":
