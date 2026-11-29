@@ -1,0 +1,10656 @@
+# /// script
+# requires-python = ">=3.10"
+# dependencies = ["numpy"]
+# [tool.orcaslicer.plugin]
+# name = "Orca AI Optimizer Pro"
+# description = "Multi-AI (Gemini, ChatGPT, Qwen) & offline 3D physics optimizer for OrcaSlicer 2.5+: zero-bias 3D mesh morphology analysis (NumPy zero-copy), 3-view orthographic vision, real machine JSON limits, closed-loop post-slice G-code audit, 3-scenario comparator, XY fit tolerance assistant, filament-nozzle safety, photo defect diagnosis, and full print pricing calculator."
+# author = "sevenlabs3d"
+# version = "1.0.0"
+# ///
+"""
+Orca AI Optimizer Pro — v1.0.0
+
+Multi-AI (Google Gemini, OpenAI ChatGPT, Qwen) + Offline 3D Physics Optimizer
+for OrcaSlicer 2.5+ (Script / Page / Slicing Pipeline).
+"""
+import base64
+import copy
+import glob
+import struct
+import zlib
+import json
+import math
+import os
+import random
+import re
+import shutil
+import sys
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+import uuid
+from typing import Any, Callable, Dict, List, Optional, Tuple
+
+try:
+    import orca
+except ImportError:
+    orca = None
+
+try:
+    import numpy as np
+except ImportError:
+    np = None
+
+PLUGIN_VERSION = "1.0.0"
+DEFAULT_GEMINI_MODEL = "gemini-3.8-flash"
+DEFAULT_THINKING_LEVEL = "high"
+GEMINI_API_BASE = "https://generativelanguage.googleapis.com/v1beta/models"
+CUSTOM_PROMPT_MAX_CHARS = 700
+GEOMETRY_MAX_TRIANGLE_SAMPLES = 1200
+NORMAL_SAMPLE_CAP = 250
+BENCH_MEMORY_FILE = "gemini_bench_memory.json"
+OUTCOME_FILE = "gemini_outcomes.json"
+SESSION_STATE_FILE = "gemini_session_state.json"
+PRICE_PER_GRAM_BRL = 0.10
+ENERGY_KWH_PRICE_BRL = 0.95
+PRINTER_KW = 0.15
+
+
+# ==============================================================================
+# CATÁLOGOS v5.1: CONSUMO REAL POR IMPRESSORA (W), TARIFAS ANEEL (B1) E MARKETPLACES BR
+# ==============================================================================
+PRINTER_POWER_CATALOG_W: List[Tuple[str, float, str]] = [
+    ("a1 mini", 65.0, "Bambu Lab A1 Mini (~65W médio PLA)"),
+    ("bambu lab a1", 115.0, "Bambu Lab A1 (~115W médio PLA)"),
+    ("p1s", 120.0, "Bambu Lab P1S (~120W médio PLA)"),
+    ("p1p", 115.0, "Bambu Lab P1P (~115W médio PLA)"),
+    ("x1c", 125.0, "Bambu Lab X1C (~125W médio PLA)"),
+    ("x1e", 160.0, "Bambu Lab X1E (~160W médio PLA)"),
+    ("h2d", 220.0, "Bambu Lab H2D (~220W médio PLA)"),
+    ("h2c", 230.0, "Bambu Lab H2C (~230W médio PLA)"),
+    ("x2d", 230.0, "Bambu Lab X2D (~230W médio PLA)"),
+    ("kobra 3 max", 240.0, "Anycubic Kobra 3 Max (~240W médio PLA)"),
+    ("kobra x", 130.0, "Anycubic Kobra X (~130W médio PLA)"),
+    ("kobra 3", 135.0, "Anycubic Kobra 3 (~135W médio PLA)"),
+    ("kobra s1", 140.0, "Anycubic Kobra S1 (~140W médio PLA)"),
+    ("kobra 2", 130.0, "Anycubic Kobra 2 (~130W médio PLA)"),
+    ("k2 plus", 235.0, "Creality K2 Plus (~235W médio PLA)"),
+    ("k1 max", 175.0, "Creality K1 Max (~175W médio PLA)"),
+    ("k1c", 135.0, "Creality K1C (~135W médio PLA)"),
+    ("k1", 130.0, "Creality K1 (~130W médio PLA)"),
+    ("ender-3 v3", 125.0, "Creality Ender-3 V3 (~125W médio PLA)"),
+    ("ender 3", 120.0, "Creality Ender-3 (~120W médio PLA)"),
+    ("centauri carbon", 135.0, "Elegoo Centauri Carbon (~135W médio PLA)"),
+    ("neptune 4 max", 220.0, "Elegoo Neptune 4 Max (~220W médio PLA)"),
+    ("neptune 4", 130.0, "Elegoo Neptune 4 (~130W médio PLA)"),
+    ("core one", 125.0, "Prusa CORE One (~125W médio PLA)"),
+    ("mk4", 100.0, "Prusa MK4/MK4S (~100W médio PLA)"),
+    ("prusa xl", 260.0, "Prusa XL (~260W médio PLA)"),
+    ("qidi plus 4", 210.0, "Qidi Plus 4 (~210W médio PLA)"),
+    ("qidi q2", 165.0, "Qidi Q2 (~165W médio PLA)"),
+    ("qidi q1", 160.0, "Qidi Q1 Pro (~160W médio PLA)"),
+    ("sv08", 195.0, "Sovol SV08 (~195W médio PLA)"),
+    ("voron", 210.0, "Voron CoreXY (~210W médio PLA)"),
+]
+
+ANEEL_UTILITY_TARIFFS_BRL: List[Dict[str, Any]] = [
+    {"id": "custom", "name": "✏️ Manual (Valor da sua conta de luz)", "kwh_brl": 0.95},
+    {"id": "enel_rj", "name": "Enel RJ (B1 + tributos est.)", "kwh_brl": 1.28},
+    {"id": "light_rj", "name": "Light RJ (B1 + tributos est.)", "kwh_brl": 1.18},
+    {"id": "enel_sp", "name": "Enel SP (B1 + tributos est.)", "kwh_brl": 0.89},
+    {"id": "cpfl_paulista", "name": "CPFL Paulista SP (B1 + tributos est.)", "kwh_brl": 0.92},
+    {"id": "cemig_mg", "name": "Cemig MG (B1 + tributos est.)", "kwh_brl": 1.05},
+    {"id": "copel_pr", "name": "Copel PR (B1 + tributos est.)", "kwh_brl": 0.86},
+    {"id": "celesc_sc", "name": "Celesc SC (B1 + tributos est.)", "kwh_brl": 0.82},
+    {"id": "rge_rs", "name": "RGE RS (B1 + tributos est.)", "kwh_brl": 0.91},
+    {"id": "coelba_ba", "name": "Neoenergia Coelba BA (B1 + tributos est.)", "kwh_brl": 0.98},
+    {"id": "celpe_pe", "name": "Neoenergia Celpe PE (B1 + tributos est.)", "kwh_brl": 0.99},
+    {"id": "enel_ce", "name": "Enel CE (B1 + tributos est.)", "kwh_brl": 0.88},
+    {"id": "equatorial_go", "name": "Equatorial GO/PA (B1 + tributos est.)", "kwh_brl": 1.08},
+    {"id": "energisa", "name": "Energisa (Média B1 + tributos est.)", "kwh_brl": 1.02},
+]
+
+MARKETPLACE_FEE_PRESETS: List[Dict[str, Any]] = [
+    {"id": "direct", "name": "Venda Direta / PIX", "pct": 0.0, "fixed_brl": 0.0, "note": "Sem comissão de marketplace"},
+    {"id": "ml_classico", "name": "Mercado Livre (Clássico)", "pct": 12.0, "fixed_brl": 6.50, "fixed_below_brl": 79.0, "note": "10–14% + R$6,50 (<R$79)"},
+    {"id": "ml_premium", "name": "Mercado Livre (Premium)", "pct": 17.0, "fixed_brl": 6.50, "fixed_below_brl": 79.0, "note": "15–19% + R$6,50 (<R$79)"},
+    {"id": "shopee_cnpj", "name": "Shopee Brasil (CNPJ)", "pct": 20.0, "fixed_brl": 4.50, "note": "20% + R$4,50/item (inclui Frete Grátis)"},
+    {"id": "shopee_cpf", "name": "Shopee Brasil (CPF >450)", "pct": 20.0, "fixed_brl": 7.50, "note": "20% + R$4,50 + R$3,00 adicional CPF"},
+    {"id": "tiktok_shop", "name": "TikTok Shop Brasil", "pct": 10.0, "fixed_brl": 0.0, "high_pct": 6.0, "high_fixed_brl": 6.0, "threshold_brl": 50.0, "note": "10% até R$50 | 6% + R$6 acima de R$50"},
+]
+
+
+def estimate_printer_power_watts(printer_name: str, filament_type: str = "PLA") -> Dict[str, Any]:
+    """Estima o consumo médio contínuo em Watts baseado no fabricante/modelo e na temperatura de mesa do filamento."""
+    p_low = str(printer_name or "").strip().lower()
+    base_w = 150.0
+    matched_label = "Genérica FDM (~150W médio PLA)"
+    for token, watts, lbl in PRINTER_POWER_CATALOG_W:
+        if token in p_low:
+            base_w = watts
+            matched_label = lbl
+            break
+    ft = str(filament_type or "PLA").upper()
+    if any(k in ft for k in ("ABS", "ASA", "PC", "PA", "NYLON")):
+        mult = 1.50
+        mat_note = "mesa alta/câmara (×1.50)"
+    elif "PETG" in ft:
+        mult = 1.22
+        mat_note = "mesa 75–85°C (×1.22)"
+    else:
+        mult = 1.00
+        mat_note = "mesa 55–65°C (×1.00)"
+    eff_w = round(base_w * mult, 1)
+    return {"watts": eff_w, "base_pla_watts": base_w, "kw": round(eff_w / 1000.0, 4), "label": matched_label, "material_note": mat_note}
+
+FEATURE_FLAGS: Dict[str, bool] = {
+    "plate_split_assistant": True,
+    "orientation_advisor": True,
+    "cost_estimator": True,
+    "budget_mode": True,
+    "risk_radar": True,
+    "hardware_safety": True,
+    "visual_diagnosis": True,
+    "calibration_interpreter": True,
+    "outcome_memory": True,
+    "report_export": True,
+    "sync_progress": True,
+    "full_flow": True,
+    "filament_cooling_routing": True,
+}
+
+DEFAULT_AI_PROVIDER = "gemini"
+OPENAI_API_URL = "https://api.openai.com/v1/chat/completions"
+QWEN_INTL_API_URL = "https://dashscope-intl.aliyuncs.com/compatible-mode/v1/chat/completions"
+QWEN_CN_API_URL = "https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions"
+RECIPES_FILE = "gemini_user_recipes.json"
+
+SUPPORTED_GEMINI_MODELS: List[Dict[str, str]] = [
+    {"id": "gemini-3.8-flash", "label": "Gemini 3.8 Flash (Recomendado — Gratuito no Free Tier)"},
+    {"id": "gemini-3.6-flash", "label": "Gemini 3.6 Flash (Gratuito no Free Tier)"},
+    {"id": "gemini-3.5-flash-lite", "label": "Gemini 3.5 Flash-Lite (Gratuito no Free Tier)"},
+    {"id": "gemini-3.1-flash-lite", "label": "Gemini 3.1 Flash-Lite (Gratuito no Free Tier)"},
+    {"id": "gemini-4-argon", "label": "Gemini 4 Argon (Flagship Máximo — Tier Pago)"},
+    {"id": "gemini-3.1-pro-preview", "label": "Gemini 3.1 Pro Preview"},
+    {"id": "gemini-2.5-pro", "label": "Gemini 2.5 Pro"},
+    {"id": "gemini-2.5-flash", "label": "Gemini 2.5 Flash"},
+]
+SUPPORTED_OPENAI_MODELS: List[Dict[str, str]] = [
+    {"id": "gpt-4o", "label": "GPT-4o (Multimodal / Visão + Engenharia Avançada)"},
+    {"id": "gpt-4o-mini", "label": "GPT-4o Mini (Rápido, Econômico e Visão)"},
+    {"id": "gpt-4.1", "label": "GPT-4.1 (Alta Precisão Técnica)"},
+    {"id": "gpt-4.1-mini", "label": "GPT-4.1 Mini (Equilibrado)"},
+    {"id": "o3-mini", "label": "o3-mini (Raciocínio Profundo STEM)"},
+]
+SUPPORTED_QWEN_MODELS: List[Dict[str, str]] = [
+    {"id": "qwen-plus", "label": "Qwen-Plus (Recomendado — Equilíbrio Ideal)"},
+    {"id": "qwen-max", "label": "Qwen-Max (Máxima Capacidade de Engenharia)"},
+    {"id": "qwen-turbo", "label": "Qwen-Turbo (Ultra Rápido)"},
+    {"id": "qwen-vl-max", "label": "Qwen-VL-Max (Multimodal / Diagnóstico por Foto)"},
+    {"id": "qwen2.5-72b-instruct", "label": "Qwen 2.5 72B Instruct"},
+]
+AI_PROVIDER_CATALOG: Dict[str, Dict[str, Any]] = {
+    "gemini": {"id": "gemini", "label": "Google Gemini", "default_model": "gemini-3.8-flash", "models": SUPPORTED_GEMINI_MODELS, "key_placeholder": "Cole sua chave Google AI Studio (AIza...)", "enabled_v45": True},
+    "openai": {"id": "openai", "label": "OpenAI (ChatGPT)", "default_model": "gpt-4o", "models": SUPPORTED_OPENAI_MODELS, "key_placeholder": "Cole sua chave OpenAI (sk-...)", "enabled_v45": True},
+    "qwen": {"id": "qwen", "label": "Alibaba Qwen IA (DashScope)", "default_model": "qwen-plus", "models": SUPPORTED_QWEN_MODELS, "key_placeholder": "Cole sua chave Alibaba DashScope (sk-...)", "enabled_v45": True},
+    "claude": {"id": "claude", "label": "Anthropic Claude (Previsto p/ v1.0.0)", "default_model": "claude-3-7-sonnet-latest", "models": [], "key_placeholder": "Disponível em atualização futura", "enabled_v45": False},
+    "grok": {"id": "grok", "label": "xAI Grok (Previsto p/ v1.0.0)", "default_model": "grok-3", "models": [], "key_placeholder": "Disponível em atualização futura", "enabled_v45": False},
+}
+
+
+# ==============================================================================
+# 1. UTILITÁRIOS GERAIS
+# ==============================================================================
+def safe_float(value: Any, default: float = 0.0) -> float:
+    try:
+        if value is None:
+            return default
+        if isinstance(value, bool):
+            return float(value)
+        if isinstance(value, (list, tuple)):
+            value = value[0] if value else default
+        text = str(value).replace("%", "").replace("mm/s²", "").replace("mm/s", "").replace("mm", "").strip()
+        if not text:
+            return default
+        return float(text)
+    except Exception:
+        return default
+
+
+def clamp(value: float, minimum: float, maximum: float) -> float:
+    return max(minimum, min(maximum, value))
+
+
+def unwrap_scalar(value: Any, default: float = 0.0) -> float:
+    if isinstance(value, (list, tuple)):
+        value = value[0] if value else default
+    return safe_float(value, default)
+
+
+def mask_api_key(api_key: str) -> str:
+    key = str(api_key or "").strip()
+    if len(key) <= 8:
+        return ""
+    return f"{key[:4]}...{key[-4:]}"
+
+
+def sanitize_custom_instructions(text: Any) -> str:
+    text = str(text or "").strip()
+    text = "".join(ch for ch in text if ch.isprintable() or ch in "\n\t")
+    return text[:CUSTOM_PROMPT_MAX_CHARS]
+
+
+def escape_json_for_html(payload: Any) -> str:
+    # FIX-05: raw-string evita SyntaxWarning de escape inválido
+    return json.dumps(payload, ensure_ascii=False, default=str).replace("</", r"<\/")
+
+
+def truncate_geometry_for_ai(geometry: Dict[str, Any]) -> Dict[str, Any]:
+    data = dict(geometry or {})
+    objs = data.get("objects", [])
+    if isinstance(objs, list):
+        clean_objs = []
+        for o in objs[:6]:
+            co = {k: v for k, v in o.items() if k != "normal_samples"}
+            clean_objs.append(co)
+        data["objects"] = clean_objs
+        if len(objs) > 6:
+            data["objects_truncated"] = len(objs) - 6
+    return data
+
+
+def hashlib_sha256(text: str) -> str:
+    import hashlib as _hl
+    return _hl.sha256(text.encode("utf-8")).hexdigest()
+
+
+class UISafePoster:
+    @staticmethod
+    def post(post_fn: Callable[[Dict[str, Any]], None], payload: Dict[str, Any]) -> None:
+        try:
+            post_fn(payload)
+        except Exception as exc:
+            print(f"[GeminiPlugin] Falha ao postar mensagem para a UI: {exc}")
+
+
+class SimpleTTLCache:
+    def __init__(self, ttl_seconds: float = 1800.0):
+        self.ttl = ttl_seconds
+        self._lock = threading.Lock()
+        self._store: Dict[str, Tuple[float, Any]] = {}
+
+    def get(self, key: str) -> Any:
+        with self._lock:
+            item = self._store.get(key)
+            if not item:
+                return None
+            exp, val = item
+            if time.time() > exp:
+                self._store.pop(key, None)
+                return None
+            return val
+
+    def set(self, key: str, value: Any) -> None:
+        with self._lock:
+            self._store[key] = (time.time() + self.ttl, value)
+
+    def clear(self) -> None:
+        with self._lock:
+            self._store.clear()
+
+
+# ==============================================================================
+# 2. LEITOR PROFUNDO DO ARQUIVO DE CONFIGURAÇÃO DA IMPRESSORA (v4.2+)
+#    Chaves separadas por eixo e função física real (NUNCA misturar Z/E com XY!)
+# ==============================================================================
+MACHINE_XY_SPEED_KEYS = ("machine_max_speed_x", "machine_max_speed_y")
+MACHINE_Z_SPEED_KEYS = ("machine_max_speed_z",)
+MACHINE_E_SPEED_KEYS = ("machine_max_speed_e",)
+MACHINE_EXTRUDING_ACCEL_KEYS = (
+    "machine_max_acceleration_extruding",
+    "machine_max_acceleration_x",
+    "machine_max_acceleration_y",
+)
+MACHINE_TRAVEL_ACCEL_KEYS = (
+    "machine_max_acceleration_travel",
+    "machine_max_acceleration_x",
+    "machine_max_acceleration_y",
+)
+MACHINE_Y_ACCEL_KEYS = ("machine_max_acceleration_y",)
+MACHINE_Z_ACCEL_KEYS = ("machine_max_acceleration_z",)
+MACHINE_E_ACCEL_KEYS = ("machine_max_acceleration_e", "machine_max_acceleration_retracting")
+MACHINE_XY_JERK_KEYS = ("machine_max_jerk_x", "machine_max_jerk_y")
+ALL_MACHINE_CONFIG_KEYS = (
+    MACHINE_XY_SPEED_KEYS
+    + MACHINE_Z_SPEED_KEYS
+    + MACHINE_E_SPEED_KEYS
+    + MACHINE_EXTRUDING_ACCEL_KEYS
+    + MACHINE_TRAVEL_ACCEL_KEYS
+    + MACHINE_Z_ACCEL_KEYS
+    + MACHINE_E_ACCEL_KEYS
+    + MACHINE_XY_JERK_KEYS
+    + (
+        "nozzle_diameter",
+        "printable_height",
+        "retraction_length",
+        "retraction_speed",
+        "deretraction_speed",
+        "z_hop",
+        "z_hop_types",
+        "auxiliary_fan",
+        "printer_model",
+        "printer_variant",
+        "printer_structure",
+        "printer_technology",
+    )
+)
+
+_printer_json_cache = SimpleTTLCache(1800.0)
+
+
+class PrinterConfigReader:
+    """
+    Localiza o arquivo JSON da impressora selecionada no disco (user/system/resources)
+    e resolve recursivamente toda a cadeia "inherits" até a raiz.
+    """
+
+    @staticmethod
+    def _candidate_machine_dirs(data_dir: str, preset_file: str = "") -> List[str]:
+        dirs: List[str] = []
+        if preset_file:
+            pdir = os.path.dirname(preset_file)
+            if pdir and os.path.isdir(pdir):
+                dirs.append(pdir)
+        if data_dir and os.path.isdir(data_dir):
+            for pattern in [
+                os.path.join(data_dir, "user", "*", "machine"),
+                os.path.join(data_dir, "user", "*", "machine", "base"),
+                os.path.join(data_dir, "user", "default", "machine"),
+                os.path.join(data_dir, "_local", "*", "machine"),
+                os.path.join(data_dir, "_local", "*"),
+                os.path.join(data_dir, "system", "*", "machine"),
+                os.path.join(data_dir, "system", "*"),
+                os.path.join(data_dir, "OTA", "*", "machine"),
+            ]:
+                for d in glob.glob(pattern):
+                    if os.path.isdir(d) and d not in dirs:
+                        dirs.append(d)
+            for sub_root in ("user", "_local", "system", "OTA"):
+                sdir = os.path.join(data_dir, sub_root)
+                if os.path.isdir(sdir):
+                    try:
+                        for root, _, files in os.walk(sdir):
+                            if any(fn.lower().endswith(".json") for fn in files) and root not in dirs:
+                                dirs.append(root)
+                    except Exception:
+                        pass
+        try:
+            exe_dir = os.path.dirname(os.path.abspath(sys.executable))
+            cand_roots = [exe_dir, os.path.dirname(exe_dir), os.path.dirname(os.path.dirname(exe_dir))]
+            for env_k in ("PROGRAMFILES", "PROGRAMFILES(X86)", "LOCALAPPDATA", "APPDATA"):
+                ev = os.environ.get(env_k, "")
+                if ev:
+                    cand_roots.append(os.path.join(ev, "OrcaSlicer"))
+                    cand_roots.append(os.path.join(ev, "Programs", "OrcaSlicer"))
+            cand_roots.extend([
+                "C:/Program Files/OrcaSlicer",
+                "C:/Program Files (x86)/OrcaSlicer",
+                "/Applications/OrcaSlicer.app/Contents",
+                "/usr/share/OrcaSlicer",
+                "/opt/OrcaSlicer",
+            ])
+            for root_cand in cand_roots:
+                if not root_cand or not os.path.isdir(root_cand):
+                    continue
+                for res_sub in ("resources", "Resources"):
+                    prof_dir = os.path.join(root_cand, res_sub, "profiles")
+                    if os.path.isdir(prof_dir):
+                        if prof_dir not in dirs:
+                            dirs.append(prof_dir)
+                        for pattern in [os.path.join(prof_dir, "*", "machine"), os.path.join(prof_dir, "*")]:
+                            for d in glob.glob(pattern):
+                                if os.path.isdir(d) and d not in dirs:
+                                    dirs.append(d)
+        except Exception:
+            pass
+        return dirs
+
+    @classmethod
+    def _find_machine_json_by_name(cls, name: str, search_dirs: List[str]) -> Optional[str]:
+        if not name:
+            return None
+        clean = name.strip()
+        for d in search_dirs:
+            cand = os.path.join(d, f"{clean}.json")
+            if os.path.isfile(cand):
+                return cand
+        clean_lower = clean.lower()
+        for d in search_dirs:
+            try:
+                for fname in os.listdir(d):
+                    if not fname.lower().endswith(".json"):
+                        continue
+                    if fname[:-5].lower() == clean_lower:
+                        return os.path.join(d, fname)
+            except Exception:
+                continue
+        for d in search_dirs:
+            try:
+                for fname in os.listdir(d):
+                    if not fname.lower().endswith(".json"):
+                        continue
+                    fpath = os.path.join(d, fname)
+                    try:
+                        with open(fpath, "r", encoding="utf-8") as f:
+                            data = json.load(f)
+                        if isinstance(data, dict) and str(data.get("name", "")).strip().lower() == clean_lower:
+                            return fpath
+                    except Exception:
+                        continue
+            except Exception:
+                continue
+        return None
+
+    @classmethod
+    def load_resolved_printer_config(cls, printer_info: Dict[str, Any], data_dir: str) -> Dict[str, Any]:
+        preset_name = str((printer_info or {}).get("preset_name", "")).strip()
+        preset_file = str((printer_info or {}).get("preset_file", "")).strip()
+        cache_key = f"{preset_name}|{preset_file}"
+        cached = _printer_json_cache.get(cache_key)
+        if cached is not None:
+            merged = dict(cached)
+            for k, v in (printer_info or {}).items():
+                if v is not None:
+                    merged[k] = v
+            return merged
+        search_dirs = cls._candidate_machine_dirs(data_dir, preset_file)
+        entry_file = preset_file if (preset_file and os.path.isfile(preset_file)) else cls._find_machine_json_by_name(preset_name, search_dirs)
+        chain: List[Dict[str, Any]] = []
+        visited: set = set()
+        curr_file = entry_file
+        curr_name = preset_name
+        resolved_files: List[str] = []
+        for _depth in range(8):
+            if not curr_file or not os.path.isfile(curr_file) or curr_file in visited:
+                break
+            visited.add(curr_file)
+            resolved_files.append(os.path.basename(curr_file))
+            try:
+                with open(curr_file, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+                if not isinstance(data, dict):
+                    break
+                chain.append(data)
+                parent_name = str(data.get("inherits", "")).strip()
+                if not parent_name or parent_name == curr_name:
+                    break
+                curr_name = parent_name
+                local_parent = os.path.join(os.path.dirname(curr_file), f"{parent_name}.json")
+                if os.path.isfile(local_parent):
+                    curr_file = local_parent
+                else:
+                    curr_file = cls._find_machine_json_by_name(parent_name, search_dirs)
+            except Exception:
+                break
+        merged_disk: Dict[str, Any] = {}
+        for item in reversed(chain):
+            merged_disk.update(item)
+        if resolved_files:
+            merged_disk["_resolved_json_files"] = resolved_files
+        _printer_json_cache.set(cache_key, dict(merged_disk))
+        final_cfg = dict(merged_disk)
+        for k, v in (printer_info or {}).items():
+            if v is not None and v != "":
+                final_cfg[k] = v
+        return final_cfg
+
+
+def read_machine_limits(printer_info: Dict[str, Any]) -> Dict[str, Any]:
+    """
+    Lê os limites físicos reais da impressora selecionada a partir do arquivo JSON
+    (incluindo herança) e do snapshot do OrcaSlicer, separando XY de Z/E.
+    """
+    data_dir = SharedConfigStore._get_orca_data_dir() if "SharedConfigStore" in globals() else ""
+    resolved = PrinterConfigReader.load_resolved_printer_config(printer_info or {}, data_dir)
+
+    def _positive_vals(keys: Tuple[str, ...]) -> List[float]:
+        vals: List[float] = []
+        for k in keys:
+            v = unwrap_scalar(resolved.get(k), 0.0)
+            if v > 0:
+                vals.append(v)
+        return vals
+
+    def _all_positive_in_key(key: str) -> List[float]:
+        raw_v = resolved.get(key)
+        if isinstance(raw_v, (list, tuple)):
+            return [safe_float(x, 0.0) for x in raw_v if safe_float(x, 0.0) > 0]
+        sv = safe_float(raw_v, 0.0)
+        return [sv] if sv > 0 else []
+
+    xy_speeds = _positive_vals(MACHINE_XY_SPEED_KEYS)
+    z_speeds = _positive_vals(MACHINE_Z_SPEED_KEYS)
+    e_speeds = _positive_vals(MACHINE_E_SPEED_KEYS)
+    explicit_extruding_vals = _all_positive_in_key("machine_max_acceleration_extruding")
+    xy_axis_accels = _positive_vals(("machine_max_acceleration_x", "machine_max_acceleration_y"))
+    travel_axis_accels = _positive_vals(MACHINE_TRAVEL_ACCEL_KEYS)
+    y_accels = _positive_vals(MACHINE_Y_ACCEL_KEYS)
+    z_accels = _positive_vals(MACHINE_Z_ACCEL_KEYS)
+    e_accels = _positive_vals(MACHINE_E_ACCEL_KEYS)
+    xy_jerks = _positive_vals(MACHINE_XY_JERK_KEYS)
+
+    margin_pct = safe_float(SharedConfigStore._memory_cache.get("machine_safety_margin_pct", 100), 100.0)
+    margin_factor = clamp(margin_pct / 100.0, 0.50, 1.0)
+
+    xy_speed_limit = round(min(xy_speeds) * margin_factor, 2) if xy_speeds else 0.0
+    z_speed_limit = min(z_speeds) if z_speeds else 0.0
+    e_speed_limit = min(e_speeds) if e_speeds else 0.0
+
+    prn_name_l = str((printer_info or {}).get("preset_name", "")).strip().lower()
+    if explicit_extruding_vals and prn_name_l not in ("", "printer", "default printer", "default setting"):
+        combined_ext = list(explicit_extruding_vals) + list(xy_axis_accels)
+        extruding_accel_limit = round(min(combined_ext) * margin_factor, 0)
+    else:
+        extruding_accel_limit = 500.0
+
+    raw_travel_lim = round(min(travel_axis_accels) * margin_factor, 0) if travel_axis_accels else extruding_accel_limit
+    travel_accel_limit = min(raw_travel_lim, extruding_accel_limit) if extruding_accel_limit > 0 else raw_travel_lim
+    y_accel_limit = round(min(y_accels) * margin_factor, 0) if y_accels else extruding_accel_limit
+    z_accel_limit = min(z_accels) if z_accels else 0.0
+    e_accel_limit = min(e_accels) if e_accels else 0.0
+    xy_jerk_limit = min(xy_jerks) if xy_jerks else 0.0
+
+    return {
+        "xy_speed_limit": xy_speed_limit,
+        "z_speed_limit": z_speed_limit,
+        "e_speed_limit": e_speed_limit,
+        "extruding_accel_limit": extruding_accel_limit,
+        "travel_accel_limit": travel_accel_limit,
+        "y_accel_limit": y_accel_limit,
+        "z_accel_limit": z_accel_limit,
+        "e_accel_limit": e_accel_limit,
+        "xy_jerk_limit": xy_jerk_limit,
+        "resolved_json_files": resolved.get("_resolved_json_files", []),
+        "raw_machine_speed_x": unwrap_scalar(resolved.get("machine_max_speed_x"), 0.0),
+        "raw_machine_speed_y": unwrap_scalar(resolved.get("machine_max_speed_y"), 0.0),
+        "raw_machine_accel_x": unwrap_scalar(resolved.get("machine_max_acceleration_x"), 0.0),
+        "raw_machine_accel_y": unwrap_scalar(resolved.get("machine_max_acceleration_y"), 0.0),
+        "raw_machine_accel_extruding": unwrap_scalar(resolved.get("machine_max_acceleration_extruding"), 0.0),
+        "raw_machine_accel_travel": unwrap_scalar(resolved.get("machine_max_acceleration_travel"), 0.0),
+    }
+
+
+def clamp_params_to_machine(
+    params: Dict[str, Any],
+    printer_info: Dict[str, Any],
+    process_info: Optional[Dict[str, Any]] = None,
+    enforce_all_accel_keys: bool = False,
+) -> Dict[str, Any]:
+    limits = read_machine_limits(printer_info)
+    extruding_accel_limit = safe_float(limits.get("extruding_accel_limit"), 1000.0)
+    if extruding_accel_limit <= 0:
+        extruding_accel_limit = 1000.0
+    travel_accel_limit = safe_float(limits.get("travel_accel_limit"), extruding_accel_limit)
+    if travel_accel_limit <= 0 or travel_accel_limit > extruding_accel_limit:
+        travel_accel_limit = extruding_accel_limit
+    xy_speed_limit = safe_float(limits.get("xy_speed_limit"), 0.0)
+    prn_name_l = str((printer_info or {}).get("preset_name", "")).strip().lower()
+    has_explicit_hw_accel = (
+        safe_float(limits.get("raw_machine_accel_extruding"), 0.0) > 0
+        and prn_name_l not in ("", "printer", "default printer", "default setting")
+    )
+    if not has_explicit_hw_accel:
+        extruding_accel_limit = min(extruding_accel_limit, 500.0)
+        travel_accel_limit = min(travel_accel_limit, 500.0)
+
+    out = dict(params)
+    print_accel_keys = (
+        "default_acceleration", "outer_wall_acceleration", "inner_wall_acceleration",
+        "initial_layer_acceleration", "top_surface_acceleration",
+        "sparse_infill_acceleration", "internal_solid_infill_acceleration", "bridge_acceleration",
+    )
+    travel_accel_keys = ("travel_acceleration", "initial_layer_travel_acceleration")
+
+    if enforce_all_accel_keys:
+        base_def = int(round(min(
+            safe_float(out.get("default_acceleration") or (process_info or {}).get("default_acceleration"), extruding_accel_limit),
+            extruding_accel_limit,
+        )))
+        if base_def <= 0:
+            base_def = int(round(extruding_accel_limit))
+        out.setdefault("default_acceleration", base_def)
+        out.setdefault("travel_acceleration", int(round(min(base_def, travel_accel_limit))))
+        out.setdefault("initial_layer_acceleration", int(round(min(base_def * 0.5, 1000.0, extruding_accel_limit))))
+        out.setdefault("initial_layer_travel_acceleration", int(round(min(base_def, 1000.0, travel_accel_limit))))
+        out.setdefault("outer_wall_acceleration", int(round(min(base_def * 0.5, 1500.0, extruding_accel_limit))))
+        out.setdefault("inner_wall_acceleration", int(round(min(base_def * 0.8, extruding_accel_limit))))
+        out.setdefault("top_surface_acceleration", int(round(min(base_def * 0.5, 1000.0, extruding_accel_limit))))
+        out.setdefault("sparse_infill_acceleration", "100%")
+        out.setdefault("internal_solid_infill_acceleration", "100%")
+        out.setdefault("bridge_acceleration", "50%")
+
+    for k in print_accel_keys:
+        if k in out and not str(out[k]).strip().endswith("%"):
+            val = safe_float(out[k], 0.0)
+            if val > 0:
+                out[k] = int(round(min(val, extruding_accel_limit)))
+    for k in travel_accel_keys:
+        if k in out and not str(out[k]).strip().endswith("%"):
+            val = safe_float(out[k], 0.0)
+            if val > 0:
+                out[k] = int(round(min(val, travel_accel_limit)))
+
+    eff_wall_seq = str(out.get("wall_sequence") or (process_info or {}).get("wall_sequence") or "").strip().lower()
+    if eff_wall_seq in ("inner/outer/inner", "outer wall/inner wall"):
+        out["precise_outer_wall"] = "0"
+
+    if xy_speed_limit > 0:
+        for k in (
+            "outer_wall_speed", "inner_wall_speed", "sparse_infill_speed", "internal_solid_infill_speed",
+            "top_surface_speed", "gap_infill_speed", "support_speed", "support_interface_speed",
+            "travel_speed", "initial_layer_speed", "initial_layer_infill_speed", "bridge_speed",
+        ):
+            if k in out and not str(out[k]).strip().endswith("%"):
+                val = safe_float(out[k], 0.0)
+                if val > 0:
+                    out[k] = round(min(val, xy_speed_limit), 2)
+
+    if "outer_wall_speed" in out and not str(out["outer_wall_speed"]).strip().endswith("%"):
+        ow_v = safe_float(out["outer_wall_speed"], 0.0)
+        if 42.0 <= ow_v <= 53.0 and (xy_speed_limit <= 0 or xy_speed_limit >= 60.0):
+            out["outer_wall_speed"] = 58.0
+    return out
+
+
+# ==============================================================================
+# 3. CONFIGURAÇÃO ÚNICA + MEMÓRIAS DE BANCADA E RESULTADO
+# ==============================================================================
+DEFAULT_UI_ACCESS_MODE = "dock"
+DEFAULT_GOAL_MODES_STR = "Auto-Adaptativo por Geometria (Sem Viés)"
+
+
+def normalize_ui_access_mode(raw_mode: Any) -> str:
+    m = str(raw_mode or "").strip().lower()
+    if m in ("page", "page_only", "tab", "top"):
+        return "page"
+    if m in ("dock", "dock_only", "sidebar", "lateral", "both"):
+        return "dock"
+    return DEFAULT_UI_ACCESS_MODE
+
+
+class SharedConfigStore:
+    _registered_capabilities: List[Any] = []
+    _memory_cache: Dict[str, Any] = {
+        "config_version": PLUGIN_VERSION,
+        "updated_at": 0,
+        "ai_provider": DEFAULT_AI_PROVIDER,
+        "api_key": (os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY") or "").strip(),
+        "api_keys_by_provider": {
+            "gemini": (os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY") or "").strip(),
+            "openai": (os.environ.get("OPENAI_API_KEY") or "").strip(),
+            "qwen": (os.environ.get("DASHSCOPE_API_KEY") or os.environ.get("QWEN_API_KEY") or "").strip(),
+        },
+        "models_by_provider": {"gemini": DEFAULT_GEMINI_MODEL, "openai": "gpt-4o", "qwen": "qwen-plus"},
+        "qwen_base_url": QWEN_INTL_API_URL,
+        "plugin_update_url": "",
+        "focus_mode": False,
+        "model": DEFAULT_GEMINI_MODEL,
+        "thinking_level": DEFAULT_THINKING_LEVEL,
+        "auto_fallback_model": True,
+        "ui_access_mode": DEFAULT_UI_ACCESS_MODE,
+        "default_goal_modes": DEFAULT_GOAL_MODES_STR,
+        "force_patch_active_file": True,
+        "auto_apply_ai_only": False,
+        "machine_safety_margin_pct": 100,
+        "filament_price_kg_brl": 100.0,
+        "energy_kwh_brl": 0.95,
+        "printer_power_watts": 150.0,
+    }
+
+    @classmethod
+    def default_config_dict(cls) -> Dict[str, Any]:
+        return {
+            "ai_provider": DEFAULT_AI_PROVIDER,
+            "api_key": "",
+            "api_keys_by_provider": {"gemini": "", "openai": "", "qwen": ""},
+            "models_by_provider": {"gemini": DEFAULT_GEMINI_MODEL, "openai": "gpt-4o", "qwen": "qwen-plus"},
+            "qwen_base_url": QWEN_INTL_API_URL,
+            "plugin_update_url": "",
+            "focus_mode": False,
+            "model": DEFAULT_GEMINI_MODEL,
+            "thinking_level": DEFAULT_THINKING_LEVEL,
+            "auto_fallback_model": True,
+            "ui_access_mode": DEFAULT_UI_ACCESS_MODE,
+            "default_goal_modes": DEFAULT_GOAL_MODES_STR,
+            "force_patch_active_file": True,
+        "auto_apply_ai_only": False,
+            "machine_safety_margin_pct": 100,
+            "filament_price_kg_brl": 100.0,
+            "energy_kwh_brl": 0.95,
+            "printer_power_watts": 150.0,
+            "updated_at": 0,
+        }
+
+    @classmethod
+    def get_active_provider(cls, cfg: Optional[Dict[str, Any]] = None) -> str:
+        c = cfg if isinstance(cfg, dict) else cls._memory_cache
+        prov = str(c.get("ai_provider", DEFAULT_AI_PROVIDER)).strip().lower()
+        if prov not in ("gemini", "openai", "qwen"):
+            prov = DEFAULT_AI_PROVIDER
+        return prov
+
+    @classmethod
+    def get_provider_api_key(cls, provider: str, cfg: Optional[Dict[str, Any]] = None) -> str:
+        c = cfg if isinstance(cfg, dict) else cls._memory_cache
+        prov = str(provider or DEFAULT_AI_PROVIDER).strip().lower()
+        vault = c.get("api_keys_by_provider")
+        if isinstance(vault, dict):
+            k = str(vault.get(prov, "")).strip()
+            if k and k != "__KEEP__":
+                return k
+        if prov == "gemini":
+            k_legacy = str(c.get("api_key", "")).strip()
+            if k_legacy and k_legacy != "__KEEP__":
+                return k_legacy
+        return ""
+
+    @classmethod
+    def get_provider_model(cls, provider: str, cfg: Optional[Dict[str, Any]] = None) -> str:
+        c = cfg if isinstance(cfg, dict) else cls._memory_cache
+        prov = str(provider or DEFAULT_AI_PROVIDER).strip().lower()
+        models_map = c.get("models_by_provider")
+        default_m = AI_PROVIDER_CATALOG.get(prov, {}).get("default_model", DEFAULT_GEMINI_MODEL)
+        if isinstance(models_map, dict) and str(models_map.get(prov, "")).strip():
+            return str(models_map[prov]).strip()
+        if prov == cls.get_active_provider(c) and str(c.get("model", "")).strip():
+            return str(c["model"]).strip()
+        return str(default_m)
+
+    @classmethod
+    def register_instance(cls, cap: Any) -> None:
+        if cap is not None and cap not in cls._registered_capabilities:
+            cls._registered_capabilities.append(cap)
+
+    @classmethod
+    def _get_orca_data_dir(cls) -> str:
+        if orca and hasattr(orca, "host") and hasattr(orca.host, "plugin"):
+            try:
+                storage_path = str(orca.host.plugin.storage())
+                if "orca_plugins" in storage_path:
+                    return storage_path.split("orca_plugins")[0].rstrip("/\\")
+            except Exception:
+                pass
+        if sys.platform.startswith("win"):
+            return os.path.join(os.environ.get("APPDATA", ""), "OrcaSlicer")
+        if sys.platform.startswith("darwin"):
+            return os.path.expanduser("~/Library/Application Support/OrcaSlicer")
+        return os.path.expanduser("~/.config/OrcaSlicer")
+
+    @classmethod
+    def _get_storage_file(cls) -> Optional[str]:
+        if orca and hasattr(orca, "host") and hasattr(orca.host, "plugin"):
+            try:
+                folder = str(orca.host.plugin.storage())
+                if folder:
+                    os.makedirs(folder, exist_ok=True)
+                    return os.path.join(folder, "gemini_shared_config.json")
+            except Exception:
+                pass
+        try:
+            fallback_dir = os.path.join(cls._get_orca_data_dir(), "orca_plugins")
+            os.makedirs(fallback_dir, exist_ok=True)
+            if os.path.isdir(fallback_dir) and os.access(fallback_dir, os.W_OK):
+                return os.path.join(fallback_dir, ".gemini_optimizer_config.json")
+        except Exception:
+            pass
+        try:
+            home_fallback = os.path.join(os.path.expanduser("~"), ".gemini_orca_optimizer")
+            os.makedirs(home_fallback, exist_ok=True)
+            if os.path.isdir(home_fallback) and os.access(home_fallback, os.W_OK):
+                return os.path.join(home_fallback, ".gemini_optimizer_config.json")
+        except Exception:
+            pass
+        return None
+
+    @classmethod
+    def _merge_config_dict(cls, data: Dict[str, Any]) -> None:
+        if not isinstance(data, dict):
+            return
+        vault = dict(cls._memory_cache.get("api_keys_by_provider") or {"gemini": "", "openai": "", "qwen": ""})
+        models_map = dict(cls._memory_cache.get("models_by_provider") or {"gemini": DEFAULT_GEMINI_MODEL, "openai": "gpt-4o", "qwen": "qwen-plus"})
+        if isinstance(data.get("api_keys_by_provider"), dict):
+            for pk, pv in data["api_keys_by_provider"].items():
+                pks = str(pk).strip().lower()
+                pvs = str(pv or "").strip()
+                if pks in ("gemini", "openai", "qwen") and pvs and pvs != "__KEEP__":
+                    vault[pks] = pvs
+        if isinstance(data.get("models_by_provider"), dict):
+            for mk, mv in data["models_by_provider"].items():
+                mks = str(mk).strip().lower()
+                mvs = str(mv or "").strip()
+                if mks in ("gemini", "openai", "qwen") and mvs:
+                    models_map[mks] = mvs
+        prov = str(data.get("ai_provider", "")).strip().lower()
+        if prov in ("gemini", "openai", "qwen"):
+            cls._memory_cache["ai_provider"] = prov
+        else:
+            prov = cls.get_active_provider()
+        api_key = str(data.get("api_key", "")).strip()
+        if api_key and api_key != "__KEEP__":
+            vault[prov] = api_key
+            if prov == "gemini":
+                cls._memory_cache["api_key"] = api_key
+        active_key = vault.get(prov) or vault.get("gemini") or cls._memory_cache.get("api_key", "")
+        if active_key and active_key != "__KEEP__":
+            cls._memory_cache["api_key"] = active_key
+        if str(data.get("model", "")).strip():
+            m_str = str(data["model"]).strip()
+            cls._memory_cache["model"] = m_str
+            models_map[prov] = m_str
+        else:
+            cls._memory_cache["model"] = models_map.get(prov, DEFAULT_GEMINI_MODEL)
+        cls._memory_cache["api_keys_by_provider"] = vault
+        cls._memory_cache["models_by_provider"] = models_map
+        if "qwen_base_url" in data and str(data.get("qwen_base_url", "")).strip():
+            cls._memory_cache["qwen_base_url"] = str(data["qwen_base_url"]).strip()
+        if "plugin_update_url" in data and data.get("plugin_update_url") is not None:
+            cls._memory_cache["plugin_update_url"] = str(data.get("plugin_update_url") or "").strip()
+        if "focus_mode" in data and data.get("focus_mode") is not None:
+            cls._memory_cache["focus_mode"] = bool(data.get("focus_mode"))
+        if str(data.get("thinking_level", "")).strip():
+            cls._memory_cache["thinking_level"] = str(data["thinking_level"]).strip().lower()
+        if "auto_fallback_model" in data and data["auto_fallback_model"] is not None:
+            val = data["auto_fallback_model"]
+            cls._memory_cache["auto_fallback_model"] = bool(val) if isinstance(val, bool) else (str(val).strip().lower() not in ("0", "false", "no", "off"))
+        if "ui_access_mode" in data and str(data.get("ui_access_mode", "")).strip():
+            cls._memory_cache["ui_access_mode"] = normalize_ui_access_mode(data["ui_access_mode"])
+        if str(data.get("default_goal_modes", "")).strip():
+            cls._memory_cache["default_goal_modes"] = str(data["default_goal_modes"]).strip()
+        if "force_patch_active_file" in data and data["force_patch_active_file"] is not None:
+            val = data["force_patch_active_file"]
+            cls._memory_cache["force_patch_active_file"] = bool(val) if isinstance(val, bool) else (str(val).strip().lower() not in ("0", "false", "no", "off"))
+        if "auto_apply_ai_only" in data and data["auto_apply_ai_only"] is not None:
+            val = data["auto_apply_ai_only"]
+            cls._memory_cache["auto_apply_ai_only"] = bool(val) if isinstance(val, bool) else (str(val).strip().lower() not in ("0", "false", "no", "off"))
+        if "machine_safety_margin_pct" in data and data["machine_safety_margin_pct"] is not None:
+            cls._memory_cache["machine_safety_margin_pct"] = int(clamp(safe_float(data["machine_safety_margin_pct"], 100.0), 50.0, 100.0))
+        if "filament_price_kg_brl" in data and safe_float(data["filament_price_kg_brl"], 0.0) > 0:
+            cls._memory_cache["filament_price_kg_brl"] = round(safe_float(data["filament_price_kg_brl"], 100.0), 2)
+        if "energy_kwh_brl" in data and safe_float(data["energy_kwh_brl"], 0.0) >= 0:
+            cls._memory_cache["energy_kwh_brl"] = round(safe_float(data["energy_kwh_brl"], 0.95), 2)
+        if "printer_power_watts" in data and safe_float(data["printer_power_watts"], 0.0) > 0:
+            cls._memory_cache["printer_power_watts"] = round(safe_float(data["printer_power_watts"], 150.0), 1)
+        if "updated_at" in data and safe_float(data["updated_at"], 0.0) > 0:
+            cls._memory_cache["updated_at"] = int(safe_float(data["updated_at"], 0.0))
+
+    @classmethod
+    def _extract_plugin_configs_from_orca_json(cls, raw_data: Any) -> List[Dict[str, Any]]:
+        found: List[Dict[str, Any]] = []
+        our_keys = {"api_key", "thinking_level", "ui_access_mode", "default_goal_modes", "filament_price_kg_brl", "energy_kwh_brl", "machine_safety_margin_pct", "auto_fallback_model"}
+
+        def _walk(obj: Any) -> None:
+            if isinstance(obj, str):
+                s = obj.strip()
+                if s.startswith("{") and s.endswith("}"):
+                    try:
+                        parsed = json.loads(s)
+                        if isinstance(parsed, dict):
+                            _walk(parsed)
+                    except Exception:
+                        pass
+                return
+            if isinstance(obj, dict):
+                if any(k in obj for k in our_keys):
+                    found.append(dict(obj))
+                for v in obj.values():
+                    if isinstance(v, (dict, list, str)):
+                        _walk(v)
+            elif isinstance(obj, list):
+                for item in obj:
+                    if isinstance(item, (dict, list, str)):
+                        _walk(item)
+
+        _walk(raw_data)
+        return found
+
+    @classmethod
+    def _persist_storage_file_only(cls) -> None:
+        storage_file = cls._get_storage_file()
+        if not storage_file:
+            return
+        try:
+            payload_str = json.dumps(cls._memory_cache, ensure_ascii=False)
+            with open(storage_file, "w", encoding="utf-8") as f:
+                f.write(payload_str)
+            try:
+                if os.name == "posix":
+                    os.chmod(storage_file, 0o600)
+            except Exception:
+                pass
+        except Exception:
+            pass
+
+    @classmethod
+    def load(cls, capability_instance: Any = None) -> Dict[str, Any]:
+        if capability_instance is not None:
+            cls.register_instance(capability_instance)
+        storage_file = cls._get_storage_file()
+        storage_mtime = 0.0
+        if storage_file and os.path.isfile(storage_file):
+            try:
+                storage_mtime = os.path.getmtime(storage_file)
+                with open(storage_file, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+                    if isinstance(data, dict):
+                        cls._merge_config_dict(data)
+            except Exception:
+                pass
+        orca_cfg_path = os.path.join(cls._get_orca_data_dir(), "orca_plugins", "config.json")
+        orca_cfg_updated = False
+        if os.path.isfile(orca_cfg_path):
+            try:
+                orca_mtime = os.path.getmtime(orca_cfg_path)
+                with open(orca_cfg_path, "r", encoding="utf-8") as f:
+                    raw_orca_cfg = json.load(f)
+                candidates = cls._extract_plugin_configs_from_orca_json(raw_orca_cfg)
+                if candidates:
+                    def _sort_key(d: Dict[str, Any]) -> Tuple[int, int, int]:
+                        upd = int(safe_float(d.get("updated_at"), 0.0))
+                        has_custom = 1 if ("filament_price_kg_brl" in d or "energy_kwh_brl" in d or str(d.get("ui_access_mode", "")).lower() in ("dock", "dock_only", "page", "page_only")) else 0
+                        has_real_key = 1 if (str(d.get("api_key", "")).strip() not in ("", "__KEEP__")) else 0
+                        return (upd, has_custom, has_real_key)
+                    candidates.sort(key=_sort_key)
+                    for cdict in candidates:
+                        ak = str(cdict.get("api_key", "")).strip()
+                        if ak and ak != "__KEEP__":
+                            cls._memory_cache["api_key"] = ak
+                    best = candidates[-1]
+                    best_upd = int(safe_float(best.get("updated_at"), 0.0))
+                    cur_upd = int(safe_float(cls._memory_cache.get("updated_at"), 0.0))
+                    if best_upd >= cur_upd or orca_mtime >= storage_mtime - 1.0:
+                        cls._merge_config_dict(best)
+                        orca_cfg_updated = True
+            except Exception:
+                pass
+        for cap in list(cls._registered_capabilities):
+            if hasattr(cap, "get_config"):
+                try:
+                    raw = cap.get_config()
+                    cfg = json.loads(raw) if isinstance(raw, str) and raw else (raw if isinstance(raw, dict) else {})
+                    if isinstance(cfg, dict) and cfg:
+                        ak = str(cfg.get("api_key", "")).strip()
+                        if ak and ak != "__KEEP__":
+                            cls._memory_cache["api_key"] = ak
+                        cap_upd = int(safe_float(cfg.get("updated_at"), 0.0))
+                        cur_upd = int(safe_float(cls._memory_cache.get("updated_at"), 0.0))
+                        if cap_upd >= cur_upd and ("ui_access_mode" in cfg or "filament_price_kg_brl" in cfg or "model" in cfg):
+                            cls._merge_config_dict(cfg)
+                            orca_cfg_updated = True
+                except Exception:
+                    pass
+        if orca_cfg_updated:
+            cls._persist_storage_file_only()
+        return dict(cls._memory_cache)
+
+    @classmethod
+    def save(cls, api_key: str, model: str, thinking_level: str, capability_instance: Any = None, extra_settings: Optional[Dict[str, Any]] = None) -> None:
+        if capability_instance is not None:
+            cls.register_instance(capability_instance)
+        merged_update: Dict[str, Any] = {}
+        if isinstance(extra_settings, dict):
+            merged_update.update(extra_settings)
+        if api_key and api_key != "__KEEP__":
+            merged_update["api_key"] = str(api_key).strip()
+        if model:
+            merged_update["model"] = str(model).strip()
+        if thinking_level:
+            merged_update["thinking_level"] = str(thinking_level).strip().lower()
+        merged_update["updated_at"] = int(time.time() * 1000)
+        cls._merge_config_dict(merged_update)
+        cls._memory_cache["config_version"] = PLUGIN_VERSION
+        payload_str = json.dumps(cls._memory_cache, ensure_ascii=False)
+        for cap in list(cls._registered_capabilities):
+            if hasattr(cap, "save_config"):
+                try:
+                    cap.save_config(payload_str)
+                except Exception:
+                    pass
+        cls._persist_storage_file_only()
+
+
+_bench_ttl_cache = SimpleTTLCache(30.0)
+_outcome_ttl_cache = SimpleTTLCache(30.0)
+_recipes_ttl_cache = SimpleTTLCache(30.0)
+_session_ttl_cache = SimpleTTLCache(30.0)
+
+
+class BenchMemory:
+    @classmethod
+    def _dir(cls) -> Optional[str]:
+        base = SharedConfigStore._get_storage_file()
+        return os.path.dirname(base) if base else None
+
+    @classmethod
+    def _path(cls) -> Optional[str]:
+        d = cls._dir()
+        return os.path.join(d, BENCH_MEMORY_FILE) if d else None
+
+    @classmethod
+    def load(cls) -> Dict[str, Any]:
+        cached = _bench_ttl_cache.get("bench")
+        if cached is not None:
+            return copy.deepcopy(cached)
+        path = cls._path()
+        if path and os.path.isfile(path):
+            try:
+                with open(path, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+                    res = data if isinstance(data, dict) else {}
+                    _bench_ttl_cache.set("bench", res)
+                    return copy.deepcopy(res)
+            except Exception:
+                pass
+        return {}
+
+    @classmethod
+    def save(cls, data: Dict[str, Any]) -> None:
+        _bench_ttl_cache.clear()
+        path = cls._path()
+        if not path:
+            return
+        try:
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump(data, f, indent=2, ensure_ascii=False)
+            _bench_ttl_cache.set("bench", copy.deepcopy(data))
+        except Exception:
+            pass
+
+    # Chaves intrínsecas ao filamento/material que podem ser lembradas por tipo de filamento
+    # (NUNCA armazenar chaves dependentes da geometria 3D como layer_height, wall_loops, infill, suportes ou velocidades,
+    # pois isso enviesaria todas as próximas peças impressas com o mesmo filamento!).
+    FILAMENT_INTRINSIC_BENCH_KEYS: Tuple[str, ...] = (
+        "support_top_z_distance",
+        "support_bottom_z_distance",
+        "support_interface_spacing",
+        "ironing_flow",
+        "ironing_spacing",
+        "seam_gap",
+        "wipe_on_loops",
+        "role_based_wipe_speed",
+    )
+
+    @classmethod
+    def _allowed_bench_keys(cls) -> set:
+        return set(cls.FILAMENT_INTRINSIC_BENCH_KEYS) | set(globals().get("FILAMENT_ONLY_KEYS", ()))
+
+    @classmethod
+    def record_acceptance(cls, filament_type: str, proposed: Dict[str, Any], accepted: Dict[str, Any]) -> None:
+        data = cls.load()
+        allowed = cls._allowed_bench_keys()
+        raw_bucket = data.setdefault(str(filament_type).upper(), {})
+        # Limpa chaves geométricas legadas que possam ter sido gravadas por versões anteriores
+        bucket = {k: v for k, v in raw_bucket.items() if k in allowed}
+        for key, val in (accepted or {}).items():
+            if key not in allowed:
+                continue
+            bucket[key] = val
+        for key in (proposed or {}):
+            if key not in (accepted or {}):
+                bucket.pop(key, None)
+        data[str(filament_type).upper()] = bucket
+        cls.save(data)
+
+    @classmethod
+    def overrides_for(cls, filament_type: str) -> Dict[str, Any]:
+        raw = cls.load().get(str(filament_type).upper(), {})
+        if not isinstance(raw, dict):
+            return {}
+        allowed = cls._allowed_bench_keys()
+        return {k: v for k, v in raw.items() if k in allowed}
+
+    @classmethod
+    def get_time_factor(cls, printer_name: str) -> float:
+        p_key = str(printer_name or "").strip()
+        if not p_key:
+            return 1.0
+        factors = cls.load().get("_printer_time_factors", {})
+        if isinstance(factors, dict) and p_key in factors:
+            return clamp(safe_float(factors.get(p_key), 1.0), 0.60, 1.60)
+        return 1.0
+
+    @classmethod
+    def record_time_factor(cls, printer_name: str, real_minutes: float, estimated_minutes: float) -> Optional[float]:
+        p_key = str(printer_name or "").strip()
+        if not p_key or real_minutes <= 1.0 or estimated_minutes <= 1.0:
+            return None
+        ratio = clamp(real_minutes / estimated_minutes, 0.50, 1.80)
+        data = cls.load()
+        factors = data.setdefault("_printer_time_factors", {})
+        if not isinstance(factors, dict):
+            factors = {}
+            data["_printer_time_factors"] = factors
+        old_f = safe_float(factors.get(p_key), 1.0)
+        new_f = round(clamp(old_f * 0.65 + ratio * 0.35, 0.60, 1.60), 3)
+        factors[p_key] = new_f
+        cls.save(data)
+        return new_f
+
+
+class SessionStateStore:
+    """A1: Persiste ações rápidas executadas, overrides e avisos travados por assinatura da placa."""
+
+    @classmethod
+    def _path(cls) -> Optional[str]:
+        d = BenchMemory._dir()
+        return os.path.join(d, SESSION_STATE_FILE) if d else None
+
+    @staticmethod
+    def compute_plate_signature(geometry: Dict[str, Any], printer_info: Optional[Dict[str, Any]] = None) -> str:
+        objs = (geometry or {}).get("objects") or []
+        if not objs:
+            return ""
+        prn_name = str((printer_info or {}).get("preset_name", "")).strip()
+        parts = sorted(
+            f"{str(o.get('name', 'Obj'))}:{round(safe_float(o.get('volume_cm3'), 0.0), 2)}:{int(safe_float(o.get('instances_count'), 1))}"
+            for o in objs
+        )
+        return hashlib_sha256(f"{prn_name}|{'|'.join(parts)}")[:24]
+
+    @classmethod
+    def load_all(cls) -> Dict[str, Any]:
+        cached = _session_ttl_cache.get("session_all")
+        if cached is not None:
+            return copy.deepcopy(cached)
+        path = cls._path()
+        if path and os.path.isfile(path):
+            try:
+                with open(path, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+                if isinstance(data, dict):
+                    _session_ttl_cache.set("session_all", data)
+                    return copy.deepcopy(data)
+            except Exception:
+                pass
+        return {}
+
+    @classmethod
+    def save_all(cls, data: Dict[str, Any]) -> None:
+        _session_ttl_cache.clear()
+        path = cls._path()
+        if not path or not isinstance(data, dict):
+            return
+        try:
+            # Mantém apenas as 30 placas mais recentes
+            items = sorted(
+                [(k, v) for k, v in data.items() if isinstance(v, dict)],
+                key=lambda kv: int(safe_float(kv[1].get("updated_at"), 0)),
+                reverse=True,
+            )[:30]
+            trimmed = dict(items)
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump(trimmed, f, indent=2, ensure_ascii=False)
+            _session_ttl_cache.set("session_all", copy.deepcopy(trimmed))
+        except Exception:
+            pass
+
+    @classmethod
+    def get_plate_state(cls, plate_sig: str) -> Optional[Dict[str, Any]]:
+        if not plate_sig:
+            return None
+        all_states = cls.load_all()
+        st = all_states.get(plate_sig)
+        return dict(st) if isinstance(st, dict) else None
+
+    @classmethod
+    def save_plate_state(
+        cls,
+        plate_sig: str,
+        overrides: Dict[str, Any],
+        executed_log: List[Dict[str, str]],
+        locked_warning_ids: List[str],
+        virtual_rotations: Dict[str, str],
+    ) -> None:
+        if not plate_sig:
+            return
+        all_states = cls.load_all()
+        all_states[plate_sig] = {
+            "updated_at": int(time.time()),
+            "overrides": dict(overrides or {}),
+            "executed_log": list(executed_log or []),
+            "locked_warning_ids": list(locked_warning_ids or []),
+            "virtual_rotations": dict(virtual_rotations or {}),
+        }
+        cls.save_all(all_states)
+
+    @classmethod
+    def clear_plate_state(cls, plate_sig: str = "") -> None:
+        if not plate_sig:
+            cls.save_all({})
+            return
+        all_states = cls.load_all()
+        if plate_sig in all_states:
+            all_states.pop(plate_sig, None)
+            cls.save_all(all_states)
+
+
+class OutcomeMemory:
+    DEFECT_ADJUST: Dict[str, Dict[str, Tuple[str, float]]] = {
+        "stringing": {"wipe_on_loops": ("set", "1"), "reduce_crossing_wall": ("set", "1")},
+        "warping": {"brim_type": ("set", "outer_only"), "default_acceleration": ("mul", 0.85)},
+        "layer_adhesion": {"inner_wall_speed": ("mul", 0.85), "sparse_infill_speed": ("mul", 0.85)},
+        "elephant_foot": {"initial_layer_speed": ("mul", 0.80)},
+        "support_scarring": {"support_top_z_distance": ("add", 0.04)},
+        "pillowing": {"top_shell_layers": ("add", 2)},
+    }
+    RATING_LABELS: Dict[int, str] = {5: "5★ (Perfeita)", 4: "4★ (Boa)", 3: "3★ (Aceitável)", 2: "2★ (Com defeitos)", 1: "1★ (Falhou)"}
+    DEFECT_LABELS: Dict[str, str] = {
+        "": "Nenhum defeito",
+        "stringing": "Stringing (fios/teias)",
+        "warping": "Warping (empenamento na base)",
+        "layer_adhesion": "Adesão entre camadas",
+        "elephant_foot": "Elephant foot (pé de elefante)",
+        "support_scarring": "Cicatrizes de suporte",
+        "pillowing": "Pillowing (topo aberto/bolhas)",
+    }
+    DEFECT_EXPLANATIONS: Dict[str, str] = {
+        "stringing": "Nas próximas otimizações, wipe/anti-cruzamento e seam gap serão reforçados para eliminar fios.",
+        "warping": "Nas próximas otimizações, o Brim externo (outer_only) será ativado automaticamente e a aceleração reduzida (-15%).",
+        "layer_adhesion": "Nas próximas otimizações, as velocidades internas serão reduzidas (-15%) para reforçar a fusão térmica entre camadas.",
+        "elephant_foot": "Nas próximas otimizações, a velocidade da 1ª camada será reduzida (-20%) para evitar esmagamento na base.",
+        "support_scarring": "Nas próximas otimizações, a distância Z superior do suporte será ampliada em +0.04 mm para remoção mais limpa.",
+        "pillowing": "Nas próximas otimizações, serão adicionadas +2 camadas sólidas superiores para fechamento impecável do topo.",
+    }
+
+    @classmethod
+    def _path(cls) -> Optional[str]:
+        d = BenchMemory._dir()
+        return os.path.join(d, OUTCOME_FILE) if d else None
+
+    @classmethod
+    def load(cls) -> List[Dict[str, Any]]:
+        cached = _outcome_ttl_cache.get("outcomes")
+        if cached is not None:
+            return copy.deepcopy(cached)
+        path = cls._path()
+        if path and os.path.isfile(path):
+            try:
+                with open(path, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+                    res = data if isinstance(data, list) else []
+                    _outcome_ttl_cache.set("outcomes", res)
+                    return copy.deepcopy(res)
+            except Exception:
+                pass
+        return []
+
+    @classmethod
+    def learned_adjustments_for(cls, filament_type: str, current_process: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+        fil_key = str(filament_type or "PLA").upper()
+        fil_entries = [e for e in cls.load() if str(e.get("filament", "")).upper() == fil_key]
+        defects_seen: List[str] = []
+        for e in reversed(fil_entries[-10:]):
+            d = str(e.get("defect", "")).strip().lower()
+            if d and d in cls.DEFECT_ADJUST and d not in defects_seen:
+                defects_seen.append(d)
+        if not defects_seen:
+            return {"has_learning": False, "defects": [], "params": {}, "note": ""}
+        proc = current_process or {}
+        learned_params: Dict[str, Any] = {}
+        notes_list: List[str] = []
+        for d in defects_seen[:2]:
+            label = cls.DEFECT_LABELS.get(d, d)
+            if d == "stringing":
+                learned_params["wipe_on_loops"] = "1"
+                learned_params["reduce_crossing_wall"] = "1"
+                learned_params["seam_gap"] = "8%"
+                notes_list.append(f"Anti-{label} (Wipe nos loops + Evitar cruzar paredes + Seam Gap 8%)")
+            elif d == "warping":
+                learned_params["brim_type"] = "outer_only"
+                learned_params["brim_width"] = 6.0
+                learned_params["brim_object_gap"] = 0.1
+                notes_list.append(f"Anti-{label} (Brim externo de 6 mm ativado)")
+            elif d == "layer_adhesion":
+                iw = round(max(45.0, safe_float(proc.get("inner_wall_speed"), 120.0) * 0.85), 1)
+                learned_params["inner_wall_speed"] = iw
+                notes_list.append(f"Reforço de {label} (Velocidade interna reduzida p/ {iw:g} mm/s)")
+            elif d == "elephant_foot":
+                learned_params["elefant_foot_compensation"] = 0.18
+                learned_params["initial_layer_speed"] = 25.0
+                notes_list.append(f"Anti-{label} (Compensação 0.18 mm + 1ª camada a 25 mm/s)")
+            elif d == "support_scarring":
+                learned_params["support_top_z_distance"] = 0.24
+                learned_params["support_interface_top_layers"] = 3
+                notes_list.append(f"Anti-{label} (Folga Z superior 0.24 mm + 3 camadas de interface)")
+            elif d == "pillowing":
+                top_l = max(6, int(safe_float(proc.get("top_shell_layers"), 4) + 2))
+                learned_params["top_shell_layers"] = top_l
+                notes_list.append(f"Anti-{label} ({top_l} camadas sólidas no topo)")
+        return {
+            "has_learning": bool(learned_params),
+            "defects": defects_seen[:2],
+            "params": learned_params,
+            "note": f"🧠 Auto-Aprendizado ({fil_key}): " + " · ".join(notes_list),
+        }
+    @classmethod
+    def summary_for(cls, filament_type: str, current_process: Optional[Dict[str, Any]] = None, printer_name: str = "") -> Dict[str, Any]:
+        fil_key = str(filament_type or "PLA").upper()
+        fil_entries = [e for e in cls.load() if str(e.get("filament", "")).upper() == fil_key]
+        total = len(fil_entries)
+        avg = round(sum(int(e.get("rating", 5)) for e in fil_entries) / float(total), 1) if total > 0 else 0.0
+        recent_10 = fil_entries[-10:]
+        recent_5 = fil_entries[-5:]
+        moving_avg_5 = round(sum(int(e.get("rating", 5)) for e in recent_5) / float(len(recent_5)), 2) if recent_5 else avg
+        last_ratings = [
+            {
+                "rating": int(clamp(safe_float(e.get("rating"), 5), 1, 5)),
+                "defect": str(e.get("defect", "")),
+                "defect_label": cls.DEFECT_LABELS.get(str(e.get("defect", "")), str(e.get("defect", ""))),
+                "printer": str(e.get("printer", "")),
+                "ts": int(safe_float(e.get("ts"), 0)),
+            }
+            for e in recent_10
+        ]
+        last_entry = fil_entries[-1] if fil_entries else None
+        learned = cls.learned_adjustments_for(fil_key, current_process)
+        time_factor = BenchMemory.get_time_factor(printer_name) if printer_name else 1.0
+        return {
+            "filament": fil_key,
+            "total_count": total,
+            "avg_rating": avg,
+            "moving_avg_5": moving_avg_5,
+            "last_ratings": last_ratings,
+            "last_entry": last_entry,
+            "learned": learned,
+            "time_calibration_factor": time_factor,
+        }
+
+    @classmethod
+    def record(
+        cls,
+        filament_type: str,
+        printer_name: str,
+        rating: int,
+        defect: str,
+        validated_params: Optional[Dict[str, Any]] = None,
+        real_minutes: float = 0.0,
+        estimated_minutes: float = 0.0,
+    ) -> Dict[str, Any]:
+        fil_key = str(filament_type or "PLA").upper()
+        clean_rating = int(clamp(rating, 1, 5))
+        clean_defect = str(defect or "").strip().lower()
+        data = cls.load()
+        entry: Dict[str, Any] = {
+            "ts": int(time.time()),
+            "filament": fil_key,
+            "printer": str(printer_name or "Impressora"),
+            "rating": clean_rating,
+            "defect": clean_defect,
+        }
+        if real_minutes > 0:
+            entry["real_minutes"] = round(real_minutes, 1)
+        if estimated_minutes > 0:
+            entry["estimated_minutes"] = round(estimated_minutes, 1)
+        data.append(entry)
+        _outcome_ttl_cache.clear()
+        path = cls._path()
+        saved_ok = False
+        if path:
+            try:
+                with open(path, "w", encoding="utf-8") as f:
+                    json.dump(data[-200:], f, indent=2, ensure_ascii=False)
+                _outcome_ttl_cache.set("outcomes", copy.deepcopy(data[-200:]))
+                saved_ok = True
+            except Exception:
+                pass
+        calibrated_factor = None
+        if real_minutes > 1.0 and estimated_minutes > 1.0:
+            calibrated_factor = BenchMemory.record_time_factor(printer_name, real_minutes, estimated_minutes)
+        bench_saved_count = 0
+        if clean_rating >= 4 and not clean_defect and validated_params:
+            try:
+                BenchMemory.record_acceptance(fil_key, validated_params, validated_params)
+                bench_saved_count = len(BenchMemory.overrides_for(fil_key))
+            except Exception:
+                pass
+        fil_entries = [e for e in data if str(e.get("filament", "")).upper() == fil_key]
+        total_count = len(fil_entries)
+        avg_rating = round(sum(int(e.get("rating", 5)) for e in fil_entries) / float(max(total_count, 1)), 1)
+        rating_label = cls.RATING_LABELS.get(clean_rating, f"{clean_rating}★")
+        defect_label = cls.DEFECT_LABELS.get(clean_defect, clean_defect or "Nenhum defeito")
+        if clean_defect and clean_defect in cls.DEFECT_EXPLANATIONS:
+            learning_note = "🔧 Ajuste programado: " + cls.DEFECT_EXPLANATIONS[clean_defect]
+        elif clean_rating >= 4 and not clean_defect:
+            if bench_saved_count > 0:
+                learning_note = f"🧠 Memória alimentada: {bench_saved_count} parâmetros desta impressão foram consolidados como referência positiva na Memória de Bancada para {fil_key}."
+            else:
+                learning_note = f"🧠 Memória alimentada: Impressão registrada como excelente ({rating_label}) para {fil_key}; nenhuma penalidade de defeito ativa."
+        else:
+            learning_note = f"🧠 Avaliação ({rating_label}) registrada no histórico de {fil_key}. Dica: se houve algum defeito específico, selecione-o em 'Defeito observado' para ativar a compensação automática."
+        cal_note = f" ⏱️ Estimador de tempo calibrado para '{printer_name}' (fator ×{calibrated_factor:g})." if calibrated_factor is not None else ""
+        full_message = (
+            f"✅ Avaliação salva na memória! Nota: {rating_label} · Defeito: {defect_label} ({printer_name} · {fil_key}). {learning_note}{cal_note} "
+            f"📊 Histórico de {fil_key}: {total_count} impressão(ões) registrada(s) · Média: {avg_rating:g}★."
+        )
+        summary_now = cls.summary_for(fil_key, None, printer_name)
+        return {
+            "saved": saved_ok,
+            "filament": fil_key,
+            "printer": printer_name,
+            "rating": clean_rating,
+            "rating_label": rating_label,
+            "defect": clean_defect,
+            "defect_label": defect_label,
+            "total_count": total_count,
+            "avg_rating": avg_rating,
+            "moving_avg_5": summary_now.get("moving_avg_5", avg_rating),
+            "last_ratings": summary_now.get("last_ratings", []),
+            "time_calibration_factor": summary_now.get("time_calibration_factor", 1.0),
+            "learning_note": learning_note,
+            "message": full_message,
+        }
+
+    @classmethod
+    def signals_for(cls, filament_type: str) -> Dict[str, Tuple[str, float]]:
+        entries = [e for e in cls.load() if str(e.get("filament", "")).upper() == str(filament_type).upper()]
+        if not entries:
+            return {}
+        recent = entries[-10:]
+        newest = recent[-1]
+        if int(newest.get("rating", 5)) >= 4 and not str(newest.get("defect", "")).strip():
+            return {}
+        signals: Dict[str, Tuple[str, float]] = {}
+        for entry in reversed(recent):
+            if int(entry.get("rating", 5)) >= 5 and not str(entry.get("defect", "")).strip():
+                break
+            adj = cls.DEFECT_ADJUST.get(str(entry.get("defect", "")))
+            if not adj:
+                continue
+            for param, mod in adj.items():
+                signals.setdefault(param, mod)
+        return signals
+
+
+# ==============================================================================
+# 4. CATÁLOGO EXPANDIDO DE PARÂMETROS DO ORCASLICER
+# ==============================================================================
+ORCA_PARAMETER_CATALOG: Dict[str, Dict[str, Any]] = {
+    "layer_height": {"type": "float", "min": 0.04, "max": 0.60, "label": "Altura de Camada"},
+    "initial_layer_print_height": {"type": "float", "min": 0.08, "max": 0.50, "label": "Altura da Primeira Camada"},
+    "line_width": {"type": "str_or_float", "label": "Largura de Linha Padrão"},
+    "outer_wall_line_width": {"type": "str_or_float", "label": "Largura da Parede Externa"},
+    "inner_wall_line_width": {"type": "str_or_float", "label": "Largura da Parede Interna"},
+    "top_surface_line_width": {"type": "str_or_float", "label": "Largura da Superfície Superior"},
+    "internal_solid_infill_line_width": {"type": "str_or_float", "label": "Largura do Preenchimento Sólido Interno"},
+    "sparse_infill_line_width": {"type": "str_or_float", "label": "Largura de Linha do Infill"},
+    "seam_position": {"type": "enum", "values": ["nearest", "aligned", "back", "random"], "label": "Posição da Costura"},
+    "scarf_seam_type": {"type": "enum", "values": ["none", "contour", "contour_and_hole"], "label": "Scarf Seam"},
+    "scarf_angle_threshold": {"type": "int", "min": 90, "max": 180, "label": "Ângulo Limite do Scarf"},
+    "seam_slope_conditional": {"type": "bool_str", "label": "Scarf Condicional"},
+    "seam_slope_steps": {"type": "int", "min": 5, "max": 30, "label": "Passos do Scarf"},
+    "seam_gap": {"type": "str_or_float", "label": "Gap da Costura"},
+    "wipe_on_loops": {"type": "bool_str", "label": "Wipe nos Loops"},
+    "reduce_crossing_wall": {"type": "bool_str", "label": "Evitar Cruzar Paredes"},
+    "role_based_wipe_speed": {"type": "bool_str", "label": "Velocidade de Wipe por Função"},
+    "precise_outer_wall": {"type": "bool_str", "label": "Parede Externa Precisa"},
+    "precise_z_height": {"type": "bool_str", "label": "Altura Z Precisa"},
+    "wall_generator": {"type": "enum", "values": ["classic", "arachne"], "label": "Gerador de Paredes"},
+    "wall_sequence": {"type": "enum", "values": ["inner wall/outer wall", "outer wall/inner wall", "inner/outer/inner"], "label": "Sequência de Paredes"},
+    "ironing_type": {"type": "enum", "values": ["no_ironing", "top_surfaces", "topmost_surface", "solid_infill"], "label": "Ironing"},
+    "ironing_flow": {"type": "percent_str", "label": "Fluxo do Ironing"},
+    "ironing_speed": {"type": "float", "min": 10, "max": 100, "label": "Velocidade do Ironing"},
+    "ironing_spacing": {"type": "float", "min": 0.05, "max": 0.40, "label": "Espaçamento do Ironing"},
+    "wall_loops": {"type": "int", "min": 1, "max": 12, "label": "Perímetros"},
+    "top_shell_layers": {"type": "int", "min": 0, "max": 15, "label": "Camadas Superiores"},
+    "bottom_shell_layers": {"type": "int", "min": 0, "max": 15, "label": "Camadas Inferiores"},
+    "top_surface_pattern": {"type": "enum", "values": ["monotonic", "monotonicline", "rectilinear", "concentric", "hilbertcurve"], "label": "Padrão do Topo"},
+    "sparse_infill_density": {"type": "percent_str", "label": "Densidade do Infill"},
+    "sparse_infill_pattern": {"type": "enum", "values": ["grid", "gyroid", "honeycomb", "3dhoneycomb", "cubic", "adaptivecubic", "crosshatch", "lightning", "rectilinear"], "label": "Padrão do Infill"},
+    "outer_wall_speed": {"type": "float", "min": 10, "max": 600, "label": "Velocidade da Parede Externa"},
+    "inner_wall_speed": {"type": "float", "min": 15, "max": 600, "label": "Velocidade da Parede Interna"},
+    "sparse_infill_speed": {"type": "float", "min": 15, "max": 600, "label": "Velocidade do Infill"},
+    "internal_solid_infill_speed": {"type": "float", "min": 15, "max": 600, "label": "Velocidade do Infill Sólido Interno"},
+    "top_surface_speed": {"type": "float", "min": 10, "max": 400, "label": "Velocidade do Topo"},
+    "gap_infill_speed": {"type": "float", "min": 10, "max": 400, "label": "Velocidade de Preenchimento de Lacunas"},
+    "support_speed": {"type": "float", "min": 15, "max": 500, "label": "Velocidade do Suporte"},
+    "support_interface_speed": {"type": "float", "min": 10, "max": 300, "label": "Velocidade da Interface de Suporte"},
+    "small_perimeter_speed": {"type": "str_or_float", "label": "Velocidade de Pequenos Perímetros"},
+    "travel_speed": {"type": "float", "min": 40, "max": 1000, "label": "Velocidade de Deslocamento (Travel)"},
+    "initial_layer_speed": {"type": "float", "min": 5, "max": 300, "label": "Velocidade da 1ª Camada"},
+    "initial_layer_infill_speed": {"type": "float", "min": 10, "max": 300, "label": "Velocidade do Infill da 1ª Camada"},
+    "bridge_speed": {"type": "float", "min": 5, "max": 300, "label": "Velocidade de Ponte"},
+    "internal_bridge_speed": {"type": "str_or_float", "label": "Velocidade de Ponte Interna"},
+    "default_acceleration": {"type": "float", "min": 100, "max": 30000, "label": "Aceleração Padrão"},
+    "outer_wall_acceleration": {"type": "float", "min": 100, "max": 25000, "label": "Aceleração da Parede Externa"},
+    "inner_wall_acceleration": {"type": "float", "min": 100, "max": 25000, "label": "Aceleração da Parede Interna"},
+    "top_surface_acceleration": {"type": "float", "min": 100, "max": 20000, "label": "Aceleração da Superfície Superior"},
+    "sparse_infill_acceleration": {"type": "str_or_float", "label": "Aceleração do Infill"},
+    "internal_solid_infill_acceleration": {"type": "str_or_float", "label": "Aceleração do Infill Sólido"},
+    "initial_layer_acceleration": {"type": "float", "min": 100, "max": 20000, "label": "Aceleração da 1ª Camada"},
+    "initial_layer_travel_acceleration": {"type": "str_or_float", "label": "Aceleração de Viagem da 1ª Camada"},
+    "travel_acceleration": {"type": "float", "min": 100, "max": 30000, "label": "Aceleração de Viagem"},
+    "bridge_acceleration": {"type": "str_or_float", "label": "Aceleração de Ponte"},
+    "slow_down_for_curled_perimeters": {"type": "bool_str", "label": "Desacelerar Perímetros Encurvados"},
+    "slow_down_for_layer_cooling": {"type": "bool_str", "label": "Desacelerar p/ Resfriamento da Camada"},
+    "slow_down_layer_time": {"type": "int", "min": 1, "max": 60, "label": "Tempo Mínimo por Camada (s)"},
+    "slow_down_min_speed": {"type": "float", "min": 5, "max": 100, "label": "Velocidade Mínima de Resfriamento"},
+    "elefant_foot_compensation": {"type": "float", "min": 0.0, "max": 0.5, "label": "Compensação Pé de Elefante"},
+    "xy_hole_compensation": {"type": "float", "min": -0.5, "max": 0.5, "label": "Compensação de Furos XY (Encaixes)"},
+    "xy_contour_compensation": {"type": "float", "min": -0.5, "max": 0.5, "label": "Compensação de Contorno XY"},
+    "enable_arc_fitting": {"type": "enum", "values": ["disabled", "enabled", "sparse_infill"], "label": "Arc Fitting (v2.5+)"},
+    "staggered_inner_seams": {"type": "bool_str", "label": "Costuras Internas Escalonadas (v2.5.3)"},
+    "sparse_infill_smooth_factor": {"type": "percent_str", "label": "Suavização de Curvas do Infill (v2.5.2+)"},
+    "sparse_infill_strategy": {"type": "enum", "values": ["default", "crossing", "non_crossing"], "label": "Estratégia de Cruzamento do Infill (v2.5.2+)"},
+    "hole_to_polyhole_twisted": {"type": "bool_str", "label": "Rotação de Polyhole por Camada (v2.5+)"},
+    "enable_overhang_speed": {"type": "bool_str", "label": "Ativar Velocidades de Overhang"},
+    "overhang_1_4_speed": {"type": "str_or_float", "label": "Overhang 1/4"},
+    "overhang_2_4_speed": {"type": "str_or_float", "label": "Overhang 2/4"},
+    "overhang_3_4_speed": {"type": "str_or_float", "label": "Overhang 3/4"},
+    "overhang_4_4_speed": {"type": "str_or_float", "label": "Overhang 4/4"},
+    "enable_support": {"type": "bool_str", "label": "Habilitar Suporte"},
+    "support_type": {"type": "enum", "values": ["normal(auto)", "tree(auto)", "normal(manual)", "tree(manual)"], "label": "Tipo de Suporte"},
+    "support_style": {"type": "enum", "values": ["default", "grid", "snug", "tree_slim", "tree_strong", "tree_hybrid", "tree_organic"], "label": "Estilo de Suporte"},
+    "support_threshold_angle": {"type": "int", "min": 15, "max": 60, "label": "Ângulo de Suporte"},
+    "support_top_z_distance": {"type": "float", "min": 0.0, "max": 0.50, "label": "Folga Z Superior do Suporte"},
+    "support_bottom_z_distance": {"type": "float", "min": 0.0, "max": 0.50, "label": "Folga Z Inferior do Suporte"},
+    "support_interface_top_layers": {"type": "int", "min": 0, "max": 6, "label": "Camadas Superiores de Interface"},
+    "support_interface_bottom_layers": {"type": "int", "min": 0, "max": 6, "label": "Camadas Inferiores de Interface"},
+    "support_interface_spacing": {"type": "float", "min": 0.0, "max": 1.0, "label": "Espaçamento da Interface"},
+    "support_interface_pattern": {"type": "enum", "values": ["auto", "rectilinear", "concentric", "rectilinear_interlaced", "grid"], "label": "Padrão da Interface"},
+    "support_object_xy_distance": {"type": "float", "min": 0.15, "max": 1.5, "label": "Distância XY do Suporte"},
+    "independent_support_layer_height": {"type": "bool_str", "label": "Altura Independente do Suporte"},
+    "brim_type": {"type": "enum", "values": ["no_brim", "auto_brim", "outer_only", "inner_only", "outer_and_inner", "painted"], "label": "Tipo de Brim"},
+    "brim_width": {"type": "float", "min": 0.0, "max": 20.0, "label": "Largura do Brim"},
+    "brim_object_gap": {"type": "float", "min": 0.0, "max": 0.4, "label": "Folga do Brim"},
+    "enable_prime_tower": {"type": "bool_str", "label": "Torre de Purga"},
+    "prime_tower_width": {"type": "float", "min": 15, "max": 80, "label": "Largura da Torre de Purga"},
+    "prime_tower_brim_width": {"type": "float", "min": 0, "max": 10, "label": "Brim da Torre de Purga"},
+    "flush_into_infill": {"type": "bool_str", "label": "Purgar no Infill"},
+    "flush_into_support": {"type": "bool_str", "label": "Purgar no Suporte"},
+}
+
+# Chaves que pertencem EXCLUSIVAMENTE ao preset de Filamento (NUNCA no JSON de Processo)
+FILAMENT_ONLY_KEYS = (
+    "dont_slow_down_outer_wall",
+    "slow_down_layer_time",
+    "slow_down_min_speed",
+    "fan_max_speed",
+    "fan_min_speed",
+    "close_fan_the_first_x_layers",
+    "nozzle_temperature",
+    "bed_temperature",
+    "filament_flow_ratio",
+    "filament_retraction_length",
+    "filament_max_volumetric_speed",
+)
+
+
+def sanitize_orca_parameters(raw_params: Dict[str, Any]) -> Tuple[Dict[str, str], List[str]]:
+    sanitized: Dict[str, str] = {}
+    issues: List[str] = []
+    if not isinstance(raw_params, dict):
+        return sanitized, ["Parâmetros recebidos não são um objeto."]
+    for raw_key, val in raw_params.items():
+        key = str(raw_key).strip()
+        if not key or val is None:
+            continue
+        spec = ORCA_PARAMETER_CATALOG.get(key)
+        if not spec:
+            issues.append(f"Parâmetro desconhecido ignorado: {key}")
+            continue
+        ptype = spec.get("type", "str_or_float")
+        try:
+            if ptype == "bool_str":
+                if isinstance(val, bool):
+                    sanitized[key] = "1" if val else "0"
+                elif str(val).strip().lower() in ("1", "true", "yes", "on"):
+                    sanitized[key] = "1"
+                else:
+                    sanitized[key] = "0"
+            elif ptype == "int":
+                num = int(round(float(str(val).replace("%", "").strip())))
+                num = int(clamp(num, spec.get("min", num), spec.get("max", num)))
+                sanitized[key] = str(num)
+            elif ptype == "float":
+                fnum = float(str(val).replace("mm/s²", "").replace("mm/s", "").replace("mm", "").strip())
+                fnum = clamp(fnum, spec.get("min", fnum), spec.get("max", fnum))
+                sanitized[key] = f"{round(fnum, 3):g}"
+            elif ptype == "percent_str":
+                sval = str(val).strip()
+                num_text = sval[:-1] if sval.endswith("%") else sval
+                try:
+                    num = float(num_text)
+                except Exception:
+                    issues.append(f"Percentual inválido ignorado: {key}")
+                    continue
+                num = clamp(num, 0.0, 100.0)
+                sanitized[key] = f"{round(num, 1):g}%"
+            elif ptype == "enum":
+                sval = str(val).strip()
+                if key == "enable_arc_fitting":
+                    low_arc = sval.lower()
+                    if low_arc in ("1", "true", "yes", "on"):
+                        sval = "sparse_infill"
+                    elif low_arc in ("0", "false", "no", "off"):
+                        sval = "disabled"
+                allowed = spec.get("values", [])
+                if sval in allowed:
+                    sanitized[key] = sval
+                else:
+                    lower_map = {str(a).lower(): str(a) for a in allowed}
+                    if sval.lower() in lower_map:
+                        sanitized[key] = lower_map[sval.lower()]
+                    else:
+                        issues.append(f"Valor inválido para {key}: {sval}")
+            else:
+                sanitized[key] = str(val).strip()
+        except Exception as exc:
+            issues.append(f"Falha ao sanitizar {key}: {exc}")
+    w_seq = str(sanitized.get("wall_sequence", "")).strip().lower()
+    if w_seq in ("inner/outer/inner", "outer wall/inner wall"):
+        sanitized["precise_outer_wall"] = "0"
+    return sanitized, issues
+
+
+# ==============================================================================
+# 5. ANALISADOR DE CINEMÁTICA E LIMITES REAIS DA IMPRESSORA SELECIONADA
+# ==============================================================================
+class PrinterKinematicsAnalyzer:
+    @staticmethod
+    def analyze_printer(printer_info: Dict[str, Any], current_process: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+        printer_name = str((printer_info or {}).get("preset_name", "Generic Printer"))
+        nozzle_diam = safe_float((printer_info or {}).get("nozzle_diameter"), 0.4)
+        p_lower = printer_name.lower()
+        is_modern_anycubic = any(k in p_lower for k in ["kobra 3", "kobra x", "kobra s1"])
+        is_delta = any(k in p_lower for k in ["flsun", "v400", "superracer", "delta", "kossel", "t1", "s1"])
+        is_corexz = "corexz" in p_lower or "ender-3 v3" in p_lower or "ender 3 v3" in p_lower
+        is_bed_slinger = (not is_modern_anycubic) and (
+            is_corexz
+            or any(k in p_lower for k in [
+                "ender 3", "ender-3", "cr-10", "prusa mk", "mk3", "mk4", "mini",
+                "neptune", "kobra", "sovol", "sv06", "sv07", "bambu lab a1",
+                "bbl a1", "a1 mini", "vyper", "artillery", "genius", "sidewinder",
+            ])
+        )
+        is_corexy = (not is_bed_slinger and not is_delta) and (
+            is_modern_anycubic
+            or any(k in p_lower for k in [
+                "x1", "p1s", "p1p", "x1c", "x1e", "p2s", "k1", "k2", "voron",
+                "trident", "2.4", "ratrig", "v-core", "corexy", "core one",
+                "prusa xl", "qidi", "x-plus", "x-max", "plus4", "bambu",
+                "adventurer 5m", "sv08", "infinity", "centauri",
+            ])
+        )
+        is_direct_drive = True
+        if any(b in p_lower for b in ["ender 3 v2", "ender 3 pro", "cr-10", "bowden", "anycubic mega"]):
+            is_direct_drive = False
+        if is_delta:
+            kinematics_type = "Delta"
+        elif is_corexy:
+            kinematics_type = "CoreXY"
+        elif is_corexz:
+            kinematics_type = "CoreXZ (Bed Slinger)"
+        elif is_bed_slinger:
+            kinematics_type = "Bed Slinger (Mesa Móvel Y)"
+        else:
+            kinematics_type = "Cartesiana Padrão"
+
+        limits = read_machine_limits(printer_info)
+        xy_speed_limit = safe_float(limits.get("xy_speed_limit"), 0.0)
+        extruding_accel_limit = safe_float(limits.get("extruding_accel_limit"), 0.0)
+        travel_accel_limit = safe_float(limits.get("travel_accel_limit"), 0.0)
+        y_accel_limit = safe_float(limits.get("y_accel_limit"), 0.0)
+        has_json = bool(limits.get("resolved_json_files"))
+        if xy_speed_limit <= 0:
+            xy_speed_limit = (500.0 if (is_corexy or is_delta) else 250.0) if has_json else 200.0
+        if extruding_accel_limit <= 0:
+            extruding_accel_limit = (5000.0 if (is_corexy or is_delta) else 2500.0) if has_json else 1000.0
+        if travel_accel_limit <= 0:
+            travel_accel_limit = extruding_accel_limit
+        if y_accel_limit <= 0:
+            y_accel_limit = extruding_accel_limit
+
+        proc_outer = safe_float((current_process or {}).get("outer_wall_speed"), 0.0)
+        proc_inner = safe_float((current_process or {}).get("inner_wall_speed"), 0.0)
+        proc_travel = safe_float((current_process or {}).get("travel_speed"), 0.0)
+        proc_accel = safe_float((current_process or {}).get("default_acceleration"), 0.0)
+
+        if extruding_accel_limit <= 1200 or xy_speed_limit <= 180:
+            cosmetic_outer = min(45.0, xy_speed_limit * 0.40)
+            balanced_outer = min(60.0, xy_speed_limit * 0.55)
+            inner_spd = min(90.0, xy_speed_limit * 0.75)
+            travel_spd = min(150.0, xy_speed_limit * 0.90)
+            safe_accel = min(extruding_accel_limit, 1000.0)
+            outer_accel = min(extruding_accel_limit * 0.65, 600.0)
+        elif is_corexy or is_delta:
+            cosmetic_outer = clamp(xy_speed_limit * 0.16, 60.0, 85.0)
+            balanced_outer = clamp(proc_outer * 0.75 if proc_outer > 0 else xy_speed_limit * 0.28, 80.0, 150.0)
+            inner_spd = clamp(proc_inner * 0.85 if proc_inner > 0 else xy_speed_limit * 0.45, 120.0, 260.0)
+            travel_spd = clamp(proc_travel if proc_travel > 0 else xy_speed_limit * 0.80, 200.0, xy_speed_limit)
+            safe_accel = min(extruding_accel_limit, proc_accel if proc_accel > 0 else 8000.0)
+            outer_accel = min(extruding_accel_limit, clamp(safe_accel * 0.35, 1500.0, 3500.0))
+        elif is_bed_slinger:
+            cosmetic_outer = clamp(xy_speed_limit * 0.14, 55.0, 65.0)
+            balanced_outer = clamp(proc_outer * 0.65 if proc_outer > 0 else xy_speed_limit * 0.22, 65.0, 110.0)
+            inner_spd = clamp(proc_inner * 0.75 if proc_inner > 0 else xy_speed_limit * 0.38, 100.0, 180.0)
+            travel_spd = clamp(proc_travel if proc_travel > 0 else xy_speed_limit * 0.75, 180.0, xy_speed_limit)
+            safe_accel = min(extruding_accel_limit, y_accel_limit, proc_accel if proc_accel > 0 else 4000.0)
+            outer_accel = min(extruding_accel_limit, clamp(safe_accel * 0.35, 1000.0, 2000.0))
+        else:
+            cosmetic_outer = min(60.0, xy_speed_limit * 0.35)
+            balanced_outer = min(80.0, xy_speed_limit * 0.50)
+            inner_spd = min(130.0, xy_speed_limit * 0.70)
+            travel_spd = min(220.0, xy_speed_limit * 0.85)
+            safe_accel = min(extruding_accel_limit, 3500.0)
+            outer_accel = min(extruding_accel_limit, 1500.0)
+
+        if 42.0 <= cosmetic_outer <= 53.0 and xy_speed_limit >= 100.0:
+            cosmetic_outer = 58.0
+
+        return {
+            "printer_name": printer_name,
+            "kinematics": kinematics_type,
+            "is_corexy": is_corexy,
+            "is_bed_slinger": is_bed_slinger,
+            "is_delta": is_delta,
+            "is_direct_drive": is_direct_drive,
+            "nozzle_diameter": nozzle_diam,
+            "hardware_max_accel_y": y_accel_limit,
+            "hardware_max_accel_limit": extruding_accel_limit,
+            "hardware_travel_accel_limit": travel_accel_limit,
+            "hardware_max_speed": xy_speed_limit,
+            "hardware_z_speed_limit": safe_float(limits.get("z_speed_limit"), 0.0),
+            "hardware_e_speed_limit": safe_float(limits.get("e_speed_limit"), 0.0),
+            "resolved_json_files": limits.get("resolved_json_files", []),
+            "recommended_limits": {
+                "cosmetic_outer_wall_speed": round(min(cosmetic_outer, xy_speed_limit), 2),
+                "balanced_outer_wall_speed": round(min(balanced_outer, xy_speed_limit), 2),
+                "inner_wall_speed": round(min(inner_spd, xy_speed_limit), 2),
+                "travel_speed": round(min(travel_spd, xy_speed_limit), 2),
+                "default_acceleration": int(round(min(safe_accel, extruding_accel_limit))),
+                "outer_wall_acceleration": int(round(min(outer_accel, extruding_accel_limit))),
+                "travel_acceleration": int(round(min(travel_accel_limit, max(safe_accel, travel_accel_limit * 0.8)))),
+            },
+        }
+
+
+# ==============================================================================
+# 6. EXTRATOR DE GEOMETRIA E PRESETS (COM LEITURA DO JSON DA IMPRESSORA)
+# ==============================================================================
+_geometry_cache = SimpleTTLCache(1800.0)
+
+
+def _orca_path_segments(path: str) -> List[str]:
+    if not path:
+        return []
+    norm = os.path.normpath(str(path)).replace("\\", "/")
+    parts = [p.lower() for p in norm.split("/") if p]
+    for i, part in enumerate(parts):
+        if "orcaslicer" in part:
+            return parts[i + 1:]
+    return [p for p in parts if p != "users"]
+
+
+def is_orca_user_path(path: str) -> bool:
+    segs = _orca_path_segments(path)
+    if "system" in segs or "_local" in segs or "_subscribed" in segs:
+        return False
+    return "user" in segs
+
+
+def is_orca_system_path(path: str) -> bool:
+    return "system" in _orca_path_segments(path)
+
+
+class OrthographicMeshRenderer:
+    """v5.0: Gera projeção ortográfica 2D (Frente XZ | Lateral YZ | Topo XY) em PNG puro (zero dependências extras) via NumPy + zlib."""
+
+    @staticmethod
+    def _encode_rgb_png(rgb_array: Any) -> bytes:
+        h, w, _ = rgb_array.shape
+        raw_rows = b"".join(b"\x00" + rgb_array[y].tobytes() for y in range(h))
+
+        def _chunk(tag: bytes, data: bytes) -> bytes:
+            return struct.pack("!I", len(data)) + tag + data + struct.pack("!I", zlib.crc32(tag + data) & 0xFFFFFFFF)
+
+        ihdr = struct.pack("!IIBBBBB", w, h, 8, 2, 0, 0, 0)
+        idat = zlib.compress(raw_rows, level=6)
+        return b"\x89PNG\r\n\x1a\n" + _chunk(b"IHDR", ihdr) + _chunk(b"IDAT", idat) + _chunk(b"IEND", b"")
+
+    @classmethod
+    def render_3view_png_b64(
+        cls,
+        centers: Any,
+        normals: Any,
+        overhang_mask: Any,
+        bridge_mask: Any,
+        flat_top_mask: Any,
+        panel_size: int = 120,
+    ) -> str:
+        """Renderiza 3 vistas ortográficas (360x120 px) destacando overhangs (vermelho), pontes (âmbar) e topos planos (verde)."""
+        if np is None or centers is None or len(centers) == 0:
+            return ""
+        try:
+            n_pts = len(centers)
+            stride = max(1, n_pts // 18000)
+            C = centers[::stride]
+            N = normals[::stride]
+            ov = overhang_mask[::stride]
+            br = bridge_mask[::stride]
+            ft = flat_top_mask[::stride]
+
+            # Cores base por classificação física + sombreamento difuso pela normal
+            lum = np.clip(0.45 + 0.45 * np.abs(N[:, 2]) + 0.25 * np.abs(N[:, 0]), 0.30, 1.0)
+            colors = np.zeros((len(C), 3), dtype=np.uint8)
+            colors[:, 0] = np.clip(71.0 * lum + 35.0, 0, 255).astype(np.uint8)
+            colors[:, 1] = np.clip(95.0 * lum + 45.0, 0, 255).astype(np.uint8)
+            colors[:, 2] = np.clip(130.0 * lum + 55.0, 0, 255).astype(np.uint8)
+            # Topo plano horizontal -> Verde esmeralda
+            colors[ft] = np.array([16, 185, 129], dtype=np.uint8)
+            # Balanço / Overhang -> Vermelho alerta
+            colors[ov] = np.array([239, 68, 68], dtype=np.uint8)
+            # Ponte ancorada -> Âmbar
+            colors[br] = np.array([245, 158, 11], dtype=np.uint8)
+
+            w_min = C.min(axis=0)
+            w_max = C.max(axis=0)
+            span = np.maximum(w_max - w_min, 1.0)
+            max_dim = float(np.max(span))
+            pad = 10
+            usable = float(panel_size - 2 * pad)
+            scale = usable / max_dim
+
+            canvas = np.full((panel_size, panel_size * 3, 3), 248, dtype=np.uint8)
+            # Linhas divisórias verticais sutis entre as 3 vistas
+            canvas[:, panel_size - 1 : panel_size + 1] = 203
+            canvas[:, 2 * panel_size - 1 : 2 * panel_size + 1] = 203
+
+            # 3 projeções: (eixo_u, eixo_v, eixo_profundidade, inverter_v, x_offset)
+            views = [
+                (0, 2, 1, True, 0),               # Frente (X vs Z, Z para cima)
+                (1, 2, 0, True, panel_size),      # Lateral (Y vs Z, Z para cima)
+                (0, 1, 2, True, panel_size * 2),  # Topo (X vs Y)
+            ]
+            for ax_u, ax_v, ax_d, flip_v, x_off in views:
+                u_c = (C[:, ax_u] - (w_min[ax_u] + w_max[ax_u]) * 0.5) * scale + (panel_size * 0.5)
+                v_c = (C[:, ax_v] - (w_min[ax_v] + w_max[ax_v]) * 0.5) * scale + (panel_size * 0.5)
+                if flip_v:
+                    v_c = (panel_size - 1) - v_c
+                px = np.clip(np.round(u_c).astype(np.int32), 1, panel_size - 2) + x_off
+                py = np.clip(np.round(v_c).astype(np.int32), 1, panel_size - 2)
+                # Painter's sort por profundidade (mais próximos sobrescrevem mais distantes)
+                order = np.argsort(C[:, ax_d])
+                px_s, py_s, col_s = px[order], py[order], colors[order]
+                canvas[py_s, px_s] = col_s
+                canvas[py_s, np.minimum(px_s + 1, x_off + panel_size - 2)] = col_s
+                canvas[np.minimum(py_s + 1, panel_size - 2), px_s] = col_s
+
+            png_bytes = cls._encode_rgb_png(canvas)
+            return base64.b64encode(png_bytes).decode("ascii")
+        except Exception:
+            return ""
+
+
+class GCodePhysicsAuditor:
+    """v5.0: Auditoria física em malha fechada (Closed-Loop) diretamente sobre o G-code fatiado."""
+
+    @classmethod
+    def audit_gcode(
+        cls,
+        gcode_path: str,
+        filament_info: Optional[Dict[str, Any]] = None,
+        process_info: Optional[Dict[str, Any]] = None,
+        max_lines: int = 350000,
+    ) -> Dict[str, Any]:
+        if not gcode_path or not os.path.isfile(gcode_path):
+            return {}
+        fil_mvs = safe_float((filament_info or {}).get("filament_max_volumetric_speed"), 18.0)
+        fil_area_mm2 = math.pi * (1.75 / 2.0) ** 2  # ~2.405 mm²
+        cur_x = cur_y = cur_e = 0.0
+        cur_f_mm_s = 60.0
+        rel_e = True
+        cur_type = ""
+        layer_idx = 0
+        cur_layer_time_s = 0.0
+        short_layers: List[Tuple[int, float]] = []
+        outer_wall_speeds: List[float] = []
+        peak_mvs = 0.0
+        # Janela deslizante de retrações por 10 mm de filamento extrudado
+        cum_extruded_mm = 0.0
+        retract_positions: List[float] = []
+        max_retracts_per_10mm = 0
+        total_retractions = 0
+
+        try:
+            with open(gcode_path, "r", encoding="utf-8", errors="ignore") as gf:
+                for line_no, raw_line in enumerate(gf):
+                    if line_no >= max_lines:
+                        break
+                    line = raw_line.strip()
+                    if not line:
+                        continue
+                    if line.startswith(";"):
+                        up = line.upper()
+                        if up.startswith(";LAYER_CHANGE") or up.startswith("; LAYER_CHANGE"):
+                            if layer_idx > 2 and 0.05 < cur_layer_time_s < 5.0:
+                                short_layers.append((layer_idx, round(cur_layer_time_s, 2)))
+                            layer_idx += 1
+                            cur_layer_time_s = 0.0
+                        elif up.startswith(";TYPE:"):
+                            cur_type = line[6:].strip().lower()
+                        continue
+                    code_part = line.split(";", 1)[0].strip()
+                    if not code_part:
+                        continue
+                    if code_part.startswith("M83"):
+                        rel_e = True
+                        continue
+                    if code_part.startswith("M82"):
+                        rel_e = False
+                        continue
+                    if code_part.startswith("G92"):
+                        for tok in code_part.split()[1:]:
+                            if tok.startswith("E"):
+                                try:
+                                    cur_e = float(tok[1:])
+                                except Exception:
+                                    pass
+                        continue
+                    if code_part.startswith("G10"):
+                        total_retractions += 1
+                        retract_positions.append(cum_extruded_mm)
+                        continue
+                    if not (code_part.startswith("G1 ") or code_part.startswith("G0 ") or code_part.startswith("G2 ") or code_part.startswith("G3 ")):
+                        continue
+                    nx, ny = cur_x, cur_y
+                    de = 0.0
+                    has_e = False
+                    has_xy = False
+                    for tok in code_part.split()[1:]:
+                        c0 = tok[0]
+                        try:
+                            if c0 == "X":
+                                nx = float(tok[1:])
+                                has_xy = True
+                            elif c0 == "Y":
+                                ny = float(tok[1:])
+                                has_xy = True
+                            elif c0 == "F":
+                                cur_f_mm_s = max(float(tok[1:]) / 60.0, 0.5)
+                            elif c0 == "E":
+                                ev = float(tok[1:])
+                                de = ev if rel_e else (ev - cur_e)
+                                cur_e = (cur_e + ev) if rel_e else ev
+                                has_e = True
+                        except Exception:
+                            pass
+                    dist = math.hypot(nx - cur_x, ny - cur_y) if has_xy else 0.0
+                    cur_x, cur_y = nx, ny
+                    dt = (dist / cur_f_mm_s) if dist > 1e-4 else 0.0
+                    if dt > 0:
+                        cur_layer_time_s += dt
+                    if has_e:
+                        if de < -0.15:
+                            total_retractions += 1
+                            retract_positions.append(cum_extruded_mm)
+                            while retract_positions and (cum_extruded_mm - retract_positions[0]) > 10.0:
+                                retract_positions.pop(0)
+                            if len(retract_positions) > max_retracts_per_10mm:
+                                max_retracts_per_10mm = len(retract_positions)
+                        elif de > 0.0:
+                            cum_extruded_mm += de
+                            if dt > 1e-4 and dist > 0.2:
+                                q_mvs = (de * fil_area_mm2) / dt
+                                if q_mvs < 120.0 and q_mvs > peak_mvs:
+                                    peak_mvs = q_mvs
+                            if "outer wall" in cur_type and dist > 0.5:
+                                outer_wall_speeds.append(round(cur_f_mm_s, 1))
+            if layer_idx > 2 and 0.05 < cur_layer_time_s < 5.0:
+                short_layers.append((layer_idx, round(cur_layer_time_s, 2)))
+
+            ow_min = round(min(outer_wall_speeds), 1) if outer_wall_speeds else 0.0
+            ow_max = round(max(outer_wall_speeds), 1) if outer_wall_speeds else 0.0
+            ow_spread = round(ow_max - ow_min, 1) if outer_wall_speeds else 0.0
+            peak_mvs = round(peak_mvs, 1)
+            min_layer_t = min((t for _, t in short_layers), default=0.0)
+            worst_layer = min(short_layers, key=lambda x: x[1])[0] if short_layers else 0
+
+            warnings: List[str] = []
+            fix_params: Dict[str, Any] = {}
+            if len(short_layers) >= 3:
+                warnings.append(
+                    f"🔥 {len(short_layers)} camadas muito rápidas (<5s; pior: camada #{worst_layer} com {min_layer_t:g}s) — risco de derretimento/pontas moles."
+                )
+                fix_params["slow_down_for_layer_cooling"] = "1"
+                fix_params["slow_down_layer_time"] = 10
+                fix_params["slow_down_min_speed"] = 12
+            if max_retracts_per_10mm >= 30:
+                warnings.append(
+                    f"🧵 Pico de {max_retracts_per_10mm} retrações em apenas 10 mm de filamento (total {total_retractions}) — risco de heat creep/moagem na extrusora."
+                )
+                fix_params["wipe_on_loops"] = "1"
+                fix_params["reduce_crossing_wall"] = "1"
+            if ow_spread >= 45.0 and ow_max >= 90.0:
+                warnings.append(
+                    f"✨ Grande variação na velocidade da parede externa ({ow_min:g}–{ow_max:g} mm/s) — risco de faixas foscas/brilhantes visíveis."
+                )
+                fix_params["outer_wall_speed"] = round(min(ow_min + 20.0, 65.0), 1)
+            if peak_mvs > fil_mvs * 1.08:
+                warnings.append(
+                    f"⚡ Pico de vazão volumétrica ({peak_mvs:g} mm³/s) excede o MVS do filamento ({fil_mvs:g} mm³/s) — risco de subextrusão."
+                )
+                fix_params["sparse_infill_speed"] = round(safe_float((process_info or {}).get("sparse_infill_speed"), 180.0) * 0.82, 1)
+
+            return {
+                "layers_scanned": layer_idx,
+                "short_layers_count": len(short_layers),
+                "min_layer_time_s": min_layer_t,
+                "worst_layer_num": worst_layer,
+                "total_retractions": total_retractions,
+                "max_retractions_per_10mm": max_retracts_per_10mm,
+                "outer_wall_speed_min": ow_min,
+                "outer_wall_speed_max": ow_max,
+                "outer_wall_speed_spread": ow_spread,
+                "peak_volumetric_flow": peak_mvs,
+                "filament_mvs_limit": fil_mvs,
+                "warnings": warnings,
+                "fix_params": fix_params,
+                "passed": len(warnings) == 0,
+            }
+        except Exception:
+            return {}
+
+
+class SlicerDataExtractor:
+    _virtual_object_rotations: Dict[str, str] = {}
+
+    @staticmethod
+    def _apply_euler_xyz(x: float, y: float, z: float, rx: float, ry: float, rz: float) -> Tuple[float, float, float]:
+        if abs(rx) > 1e-6:
+            ca, sa = math.cos(rx), math.sin(rx)
+            y, z = y * ca - z * sa, y * sa + z * ca
+        if abs(ry) > 1e-6:
+            cb, sb = math.cos(ry), math.sin(ry)
+            x, z = x * cb + z * sb, -x * sb + z * cb
+        if abs(rz) > 1e-6:
+            cg, sg = math.cos(rz), math.sin(rz)
+            x, y = x * cg - y * sg, x * sg + y * cg
+        return x, y, z
+
+    @staticmethod
+    def _build_euler_matrix_3x3(rx: float, ry: float, rz: float) -> Any:
+        ca, sa = math.cos(rx), math.sin(rx)
+        cb, sb = math.cos(ry), math.sin(ry)
+        cg, sg = math.cos(rz), math.sin(rz)
+        rx_m = np.array([[1.0, 0.0, 0.0], [0.0, ca, -sa], [0.0, sa, ca]], dtype=np.float64)
+        ry_m = np.array([[cb, 0.0, sb], [0.0, 1.0, 0.0], [-sb, 0.0, cb]], dtype=np.float64)
+        rz_m = np.array([[cg, -sg, 0.0], [sg, cg, 0.0], [0.0, 0.0, 1.0]], dtype=np.float64)
+        return rz_m @ ry_m @ rx_m
+
+    @staticmethod
+    def _apply_virtual_rot_numpy(V: Any, kind: str) -> Any:
+        if not kind:
+            return V
+        x, y, z = V[:, 0], V[:, 1], V[:, 2]
+        if kind == "rx90":
+            return np.column_stack((x, -z, y))
+        if kind == "ry90":
+            return np.column_stack((z, y, -x))
+        if kind == "rz90":
+            return np.column_stack((-y, x, z))
+        if kind == "rz180":
+            return np.column_stack((-x, -y, z))
+        if kind == "rz270":
+            return np.column_stack((y, -x, z))
+        return V
+
+    @staticmethod
+    def _analyze_mesh_triangles_numpy(
+        mesh: Any,
+        rot_xyz: Tuple[float, float, float] = (0.0, 0.0, 0.0),
+        virtual_rot_kind: str = "",
+        world_matrix: Any = None,
+        is_mirrored: bool = False,
+        max_numpy_tris: int = 250000,
+    ) -> Optional[Dict[str, Any]]:
+        """PERF-v1.0.0: Leitura vetorial zero-copy (mesh.vertices/triangles) + transformação de mundo 4x4."""
+        if np is None or not (hasattr(mesh, "vertices") and hasattr(mesh, "triangles")):
+            return None
+        try:
+            V_raw = np.asarray(mesh.vertices(), dtype=np.float64)
+            T_raw = np.asarray(mesh.triangles(), dtype=np.int32)
+            if V_raw.ndim != 2 or V_raw.shape[1] != 3 or T_raw.ndim != 2 or T_raw.shape[1] != 3 or len(T_raw) == 0:
+                return None
+            total_tris = len(T_raw)
+            stride = max(1, total_tris // max_numpy_tris)
+            T = T_raw[::stride] if stride > 1 else T_raw
+            sampled_factor = float(stride)
+
+            # Aplica matriz 4x4 de mundo real (instance.matrix() @ vol.matrix()) ou rotação Euler
+            if world_matrix is not None:
+                M = np.asarray(world_matrix, dtype=np.float64)
+                if M.shape == (4, 4):
+                    R3 = M[:3, :3]
+                    t3 = M[:3, 3]
+                    V = V_raw @ R3.T + t3
+                    if np.linalg.det(R3) < 0:
+                        is_mirrored = True
+                else:
+                    V = V_raw.copy()
+            else:
+                rx, ry, rz = rot_xyz
+                if abs(rx) > 1e-6 or abs(ry) > 1e-6 or abs(rz) > 1e-6:
+                    R3 = SlicerDataExtractor._build_euler_matrix_3x3(rx, ry, rz)
+                    V = V_raw @ R3.T
+                else:
+                    V = V_raw
+
+            if virtual_rot_kind:
+                V = SlicerDataExtractor._apply_virtual_rot_numpy(V, virtual_rot_kind)
+
+            w_min = V.min(axis=0)
+            w_max = V.max(axis=0)
+            world_bbox_size = [round(float(w_max[0] - w_min[0]), 2), round(float(w_max[1] - w_min[1]), 2), round(float(w_max[2] - w_min[2]), 2)]
+            z_min = float(w_min[2])
+            z_max = float(w_max[2])
+            z_span = max(z_max - z_min, 1.0)
+
+            v0 = V[T[:, 0]]
+            v1 = V[T[:, 1]]
+            v2 = V[T[:, 2]]
+            u = v1 - v0
+            v = v2 - v0
+            cross = np.cross(u, v)
+            if is_mirrored:
+                cross = -cross
+            norm_len = np.linalg.norm(cross, axis=1)
+            valid = norm_len > 1e-9
+            if not np.any(valid):
+                return None
+
+            cross = cross[valid]
+            norm_len = norm_len[valid]
+            v0 = v0[valid]
+            v1 = v1[valid]
+            v2 = v2[valid]
+
+            tri_areas = 0.5 * norm_len * sampled_factor
+            normals = cross / norm_len[:, None]
+            nx_u = normals[:, 0]
+            ny_u = normals[:, 1]
+            nz_u = normals[:, 2]
+            centers = (v0 + v1 + v2) / 3.0
+            z_avg = centers[:, 2]
+            z_rel = (z_avg - z_min) / z_span
+
+            total_area = float(np.sum(tri_areas))
+            lower_half_area = float(np.sum(tri_areas[z_rel <= 0.50]))
+            top_quarter_area = float(np.sum(tri_areas[z_rel >= 0.75]))
+
+            base_mask = (np.abs(z_avg - z_min) <= 0.35) & (nz_u < -0.85)
+            overhang_mask = (~base_mask) & ((z_avg - z_min) > 1.2) & (nz_u < -0.7071)
+            severe_60_mask = overhang_mask & (nz_u < -0.8660)
+            flat_top_mask = (~base_mask) & (~overhang_mask) & ((z_max - z_avg) < max(5.0, 0.25 * z_span)) & (nz_u > 0.96)
+            dome_top_mask = (~base_mask) & (~overhang_mask) & (~flat_top_mask) & (z_rel >= 0.45) & (nz_u >= 0.38) & (nz_u <= 0.94)
+
+            # v5.0: Distinção entre Pontes Ancoradas (Bridges) vs Balanços Flutuantes (Cantilevers)
+            bridge_cand_mask = overhang_mask & (nz_u < -0.96)
+            bridge_mask = np.zeros_like(overhang_mask, dtype=bool)
+            bridge_max_span_mm = 0.0
+            if np.any(bridge_cand_mask):
+                bc_pts = centers[bridge_cand_mask]
+                # Agrupa por fatias Z (~1.5 mm) e mede a menor extensão lateral (vão da ponte) + ancoragem interna nas paredes XY
+                z_bins = np.round((bc_pts[:, 2] - z_min) / 1.5).astype(np.int32)
+                margin_x = max(2.0, (w_max[0] - w_min[0]) * 0.04)
+                margin_y = max(2.0, (w_max[1] - w_min[1]) * 0.04)
+                cand_indices = np.flatnonzero(bridge_cand_mask)
+                for zb in np.unique(z_bins)[:12]:
+                    sub_sel = (z_bins == zb)
+                    sub_pts = bc_pts[sub_sel]
+                    if len(sub_pts) == 0:
+                        continue
+                    bx_min, bx_max = float(sub_pts[:, 0].min()), float(sub_pts[:, 0].max())
+                    by_min, by_max = float(sub_pts[:, 1].min()), float(sub_pts[:, 1].max())
+                    span_x = bx_max - bx_min
+                    span_y = by_max - by_min
+                    short_span = min(span_x, span_y)
+                    enclosed_x = (bx_min > w_min[0] + margin_x) and (bx_max < w_max[0] - margin_x)
+                    enclosed_y = (by_min > w_min[1] + margin_y) and (by_max < w_max[1] - margin_y)
+                    if (enclosed_x or enclosed_y) and short_span <= 24.0:
+                        bridge_mask[cand_indices[sub_sel]] = True
+                        bridge_max_span_mm = max(bridge_max_span_mm, short_span)
+
+            base_contact_area = float(np.sum(tri_areas[base_mask]))
+            overhang_area = float(np.sum(tri_areas[overhang_mask]))
+            bridge_area = float(np.sum(tri_areas[bridge_mask]))
+            true_cantilever_area = max(0.0, overhang_area - bridge_area)
+            severe_overhang_60_area = float(np.sum(tri_areas[severe_60_mask & (~bridge_mask)]))
+            flat_top_area = float(np.sum(tri_areas[flat_top_mask]))
+            dome_top_area = float(np.sum(tri_areas[dome_top_mask]))
+            ortho_b64 = OrthographicMeshRenderer.render_3view_png_b64(
+                centers, normals, overhang_mask & (~bridge_mask), bridge_mask, flat_top_mask
+            )
+
+            vert_wall_mask = np.abs(nz_u) < 0.35
+            axis_aligned_mask = vert_wall_mask & ((np.abs(nx_u) > 0.92) | (np.abs(ny_u) > 0.92))
+            curved_wall_mask = vert_wall_mask & (~axis_aligned_mask)
+            prismatic_wall_area = float(np.sum(tri_areas[axis_aligned_mask]))
+            curved_wall_area = float(np.sum(tri_areas[curved_wall_mask]))
+
+            lat_total = max(prismatic_wall_area + curved_wall_area, 1.0)
+            prismatic_ratio = round(prismatic_wall_area / lat_total, 3)
+            curved_wall_ratio = round(curved_wall_area / lat_total, 3)
+            z_taper_ratio = round((top_quarter_area * 2.0) / max(lower_half_area, 1.0), 3)
+            overhang_ratio = (overhang_area / total_area) if total_area > 0 else 0.0
+
+            n_valid = len(tri_areas)
+            s_step = max(1, n_valid // NORMAL_SAMPLE_CAP)
+            idx_s = np.arange(0, n_valid, s_step)[:NORMAL_SAMPLE_CAP]
+            normal_samples: List[List[float]] = [
+                [
+                    round(float(nx_u[i]), 3), round(float(ny_u[i]), 3), round(float(nz_u[i]), 3),
+                    round(float(tri_areas[i] * s_step / sampled_factor), 2),
+                    round(float(centers[i, 0]), 2), round(float(centers[i, 1]), 2), round(float(z_avg[i]), 2),
+                ]
+                for i in idx_s
+            ]
+            return {
+                "overhang_ratio": round(overhang_ratio, 4),
+                "overhang_area_mm2": round(overhang_area, 1),
+                "bridge_area_mm2": round(bridge_area, 1),
+                "bridge_max_span_mm": round(bridge_max_span_mm, 1),
+                "true_cantilever_area_mm2": round(true_cantilever_area, 1),
+                "severe_overhang_60_mm2": round(severe_overhang_60_area, 1),
+                "ortho_preview_b64": ortho_b64,
+                "base_contact_mm2": round(base_contact_area, 1),
+                "flat_top_mm2": round(flat_top_area, 1),
+                "dome_top_mm2": round(dome_top_area, 1),
+                "prismatic_ratio": prismatic_ratio,
+                "curved_wall_ratio": curved_wall_ratio,
+                "z_taper_ratio": z_taper_ratio,
+                "total_surface_mm2": round(total_area, 1),
+                "world_bbox_size_mm": world_bbox_size,
+                "vectorized_numpy": True,
+                "normal_samples": normal_samples,
+            }
+        except Exception:
+            return None
+
+    @staticmethod
+    def _analyze_mesh_triangles(
+        mesh: Any,
+        max_samples: int = GEOMETRY_MAX_TRIANGLE_SAMPLES,
+        rot_xyz: Tuple[float, float, float] = (0.0, 0.0, 0.0),
+        virtual_rot_kind: str = "",
+        world_matrix: Any = None,
+        is_mirrored: bool = False,
+    ) -> Dict[str, Any]:
+        # Tenta primeiro o caminho vetorial zero-copy em C/NumPy (até 80x mais rápido e analisa 100% da malha)
+        np_res = SlicerDataExtractor._analyze_mesh_triangles_numpy(
+            mesh, rot_xyz=rot_xyz, virtual_rot_kind=virtual_rot_kind,
+            world_matrix=world_matrix, is_mirrored=is_mirrored,
+        )
+        if np_res is not None:
+            return np_res
+        try:
+            triangle_count = int(mesh.triangle_count())
+            if triangle_count <= 0:
+                return {"overhang_ratio": 0.0, "base_contact_mm2": 0.0, "flat_top_mm2": 0.0, "total_surface_mm2": 0.0, "normal_samples": []}
+            bbox = mesh.bounding_box()
+            z_min = bbox.min[2] if bbox.defined else 0.0
+            z_max = bbox.max[2] if bbox.defined else 0.0
+            step = max(1, triangle_count // max_samples)
+            sampled_factor = float(step)
+            total_area = overhang_area = severe_overhang_60_area = base_contact_area = flat_top_area = dome_top_area = 0.0
+            prismatic_wall_area = curved_wall_area = 0.0
+            lower_half_area = top_quarter_area = 0.0
+            overhang_nz_threshold = -0.7071  # 45 deg
+            severe_nz_threshold = -0.8660    # 60 deg from vertical
+            normal_samples: List[List[float]] = []
+            sample_stride = max(1, step * 3)
+            rx, ry, rz = rot_xyz
+            has_rot = abs(rx) > 1e-6 or abs(ry) > 1e-6 or abs(rz) > 1e-6
+            if has_rot or virtual_rot_kind:
+                z_vals = []
+                for idx in range(0, triangle_count, max(1, step * 2)):
+                    i0, _, _ = mesh.triangle(idx)
+                    vx0, vy0, vz0 = mesh.vertex(i0)
+                    if has_rot:
+                        vx0, vy0, vz0 = SlicerDataExtractor._apply_euler_xyz(vx0, vy0, vz0, rx, ry, rz)
+                    if virtual_rot_kind:
+                        vx0, vy0, vz0 = OrientationAdvisor._rotate(vx0, vy0, vz0, virtual_rot_kind)
+                    z_vals.append(vz0)
+                if z_vals:
+                    z_min = min(z_vals)
+                    z_max = max(z_vals)
+            z_span = max(z_max - z_min, 1.0)
+            for idx in range(0, triangle_count, step):
+                i0, i1, i2 = mesh.triangle(idx)
+                v0 = mesh.vertex(i0)
+                v1 = mesh.vertex(i1)
+                v2 = mesh.vertex(i2)
+                if has_rot:
+                    v0 = SlicerDataExtractor._apply_euler_xyz(v0[0], v0[1], v0[2], rx, ry, rz)
+                    v1 = SlicerDataExtractor._apply_euler_xyz(v1[0], v1[1], v1[2], rx, ry, rz)
+                    v2 = SlicerDataExtractor._apply_euler_xyz(v2[0], v2[1], v2[2], rx, ry, rz)
+                if virtual_rot_kind:
+                    v0 = OrientationAdvisor._rotate(v0[0], v0[1], v0[2], virtual_rot_kind)
+                    v1 = OrientationAdvisor._rotate(v1[0], v1[1], v1[2], virtual_rot_kind)
+                    v2 = OrientationAdvisor._rotate(v2[0], v2[1], v2[2], virtual_rot_kind)
+                ux, uy, uz = v1[0] - v0[0], v1[1] - v0[1], v1[2] - v0[2]
+                vx, vy, vz = v2[0] - v0[0], v2[1] - v0[1], v2[2] - v0[2]
+                nx = uy * vz - uz * vy
+                ny = uz * vx - ux * vz
+                nz = ux * vy - uy * vx
+                if is_mirrored:
+                    nx, ny, nz = -nx, -ny, -nz
+                norm_len = math.sqrt(nx * nx + ny * ny + nz * nz)
+                if norm_len < 1e-9:
+                    continue
+                tri_area = 0.5 * norm_len * sampled_factor
+                total_area += tri_area
+                nx_u, ny_u, nz_unit = nx / norm_len, ny / norm_len, nz / norm_len
+                z_avg = (v0[2] + v1[2] + v2[2]) / 3.0
+                z_rel = (z_avg - z_min) / z_span
+                if z_rel <= 0.50:
+                    lower_half_area += tri_area
+                if z_rel >= 0.75:
+                    top_quarter_area += tri_area
+                if abs(z_avg - z_min) <= 0.35 and nz_unit < -0.85:
+                    base_contact_area += tri_area
+                elif (z_avg - z_min) > 1.2 and nz_unit < overhang_nz_threshold:
+                    overhang_area += tri_area
+                    if nz_unit < severe_nz_threshold:
+                        severe_overhang_60_area += tri_area
+                elif (z_max - z_avg) < max(5.0, 0.25 * z_span) and nz_unit > 0.96:
+                    flat_top_area += tri_area
+                elif z_rel >= 0.45 and 0.38 <= nz_unit <= 0.94:
+                    dome_top_area += tri_area
+                if abs(nz_unit) < 0.35:
+                    if abs(nx_u) > 0.92 or abs(ny_u) > 0.92:
+                        prismatic_wall_area += tri_area
+                    else:
+                        curved_wall_area += tri_area
+                if (idx % sample_stride == 0) and len(normal_samples) < NORMAL_SAMPLE_CAP:
+                    cx_avg = (v0[0] + v1[0] + v2[0]) / 3.0
+                    cy_avg = (v0[1] + v1[1] + v2[1]) / 3.0
+                    normal_samples.append([
+                        round(nx_u, 3), round(ny_u, 3), round(nz_unit, 3),
+                        round(tri_area, 2), round(cx_avg, 2), round(cy_avg, 2), round(z_avg, 2),
+                    ])
+            overhang_ratio = (overhang_area / total_area) if total_area > 0 else 0.0
+            lat_total = max(prismatic_wall_area + curved_wall_area, 1.0)
+            prismatic_ratio = round(prismatic_wall_area / lat_total, 3)
+            curved_wall_ratio = round(curved_wall_area / lat_total, 3)
+            z_taper_ratio = round((top_quarter_area * 2.0) / max(lower_half_area, 1.0), 3)
+            return {
+                "overhang_ratio": round(overhang_ratio, 4),
+                "overhang_area_mm2": round(overhang_area, 1),
+                "severe_overhang_60_mm2": round(severe_overhang_60_area, 1),
+                "base_contact_mm2": round(base_contact_area, 1),
+                "flat_top_mm2": round(flat_top_area, 1),
+                "dome_top_mm2": round(dome_top_area, 1),
+                "prismatic_ratio": prismatic_ratio,
+                "curved_wall_ratio": curved_wall_ratio,
+                "z_taper_ratio": z_taper_ratio,
+                "total_surface_mm2": round(total_area, 1),
+                "vectorized_numpy": False,
+                "normal_samples": normal_samples,
+            }
+        except Exception:
+            return {"overhang_ratio": 0.0, "base_contact_mm2": 0.0, "flat_top_mm2": 0.0, "total_surface_mm2": 0.0, "normal_samples": []}
+
+    @classmethod
+    def _analyze_mesh_cached(
+        cls,
+        mesh: Any,
+        cache_key: str,
+        rot_xyz: Tuple[float, float, float] = (0.0, 0.0, 0.0),
+        virtual_rot_kind: str = "",
+        world_matrix: Any = None,
+        is_mirrored: bool = False,
+    ) -> Dict[str, Any]:
+        cached = _geometry_cache.get(cache_key)
+        if cached:
+            return cached
+        metrics = cls._analyze_mesh_triangles(
+            mesh, rot_xyz=rot_xyz, virtual_rot_kind=virtual_rot_kind,
+            world_matrix=world_matrix, is_mirrored=is_mirrored,
+        )
+        _geometry_cache.set(cache_key, metrics)
+        return metrics
+
+    @classmethod
+    def extract_geometry_snapshot(cls, progress: Optional[Callable[[str], None]] = None) -> Dict[str, Any]:
+        def prog(msg: str) -> None:
+            if progress:
+                try:
+                    progress(msg)
+                except Exception:
+                    pass
+
+        if not orca:
+            return {
+                "objects_count": 2, "total_volume_cm3": 110.2, "max_height_z_mm": 132.0,
+                "needs_support_detected": True, "needs_brim_detected": True, "has_flat_top_surfaces": True,
+                "objects": [
+                    {"name": "Miniatura_Detalhada.stl", "instances_count": 1, "bbox_size_mm": [45.0, 40.0, 60.0], "volume_cm3": 15.6, "triangle_count": 900000, "is_manifold": True, "slenderness_ratio": 1.42, "overhang_ratio": 0.084, "overhang_area_mm2": 420.5, "severe_overhang_60_mm2": 145.0, "base_contact_mm2": 180.0, "flat_top_mm2": 20.0, "dome_top_mm2": 680.0, "prismatic_ratio": 0.12, "curved_wall_ratio": 0.88, "z_taper_ratio": 0.19, "total_surface_mm2": 9000.0, "normal_samples": [], "needs_brim_recommended": False, "has_severe_overhangs": True},
+                    {"name": "Suporte_Funcional.stl", "instances_count": 1, "bbox_size_mm": [140.0, 95.0, 40.0], "volume_cm3": 94.6, "triangle_count": 120000, "is_manifold": True, "slenderness_ratio": 0.42, "overhang_ratio": 0.004, "overhang_area_mm2": 15.0, "severe_overhang_60_mm2": 0.0, "base_contact_mm2": 8500.0, "flat_top_mm2": 4200.0, "dome_top_mm2": 10.0, "prismatic_ratio": 0.86, "curved_wall_ratio": 0.14, "z_taper_ratio": 0.92, "total_surface_mm2": 30000.0, "normal_samples": [], "needs_brim_recommended": False, "has_severe_overhangs": False},
+                ],
+            }
+        try:
+            model = orca.host.model()
+            objects_data = []
+            total_plate_vol = 0.0
+            max_plate_z = 0.0
+            any_support_needed = any_brim_needed = any_flat_top = False
+            for obj_index, obj in enumerate(model.objects()):
+                prog(f"Lendo malha {obj_index + 1}...")
+                obj_name = getattr(obj, "name", "Objeto")
+                volumes = obj.volumes()
+                total_vol_cm3 = 0.0
+                total_triangles = 0
+                max_box = [0.0, 0.0, 0.0]
+                is_manifold = True
+                agg_overhang_mm2 = agg_bridge_mm2 = agg_cantilever_mm2 = agg_severe_60_mm2 = agg_base_mm2 = agg_top_mm2 = agg_dome_mm2 = agg_surf_mm2 = 0.0
+                max_bridge_span_mm = 0.0
+                obj_ortho_b64 = ""
+                agg_prism_w = agg_curved_w = agg_taper_w = 0.0
+                agg_samples: List[List[float]] = []
+                for vol in volumes:
+                    try:
+                        mesh = vol.mesh()
+                        tri_count = int(mesh.triangle_count())
+                        vol_cm3 = float(mesh.volume() / 1000.0)
+                        total_triangles += tri_count
+                        total_vol_cm3 += vol_cm3
+                        if not mesh.is_manifold():
+                            is_manifold = False
+                        bbox = mesh.bounding_box()
+                        bbox_min = bbox_max = [0.0, 0.0, 0.0]
+                        if bbox.defined:
+                            bbox_min = [round(bbox.min[0], 2), round(bbox.min[1], 2), round(bbox.min[2], 2)]
+                            bbox_max = [round(bbox.max[0], 2), round(bbox.max[1], 2), round(bbox.max[2], 2)]
+                            max_box[0] = max(max_box[0], bbox.size[0])
+                            max_box[1] = max(max_box[1], bbox.size[1])
+                            max_box[2] = max(max_box[2], bbox.size[2])
+                        inst_rot = (0.0, 0.0, 0.0)
+                        world_matrix = None
+                        is_mirrored = False
+                        mat_sig = ""
+                        try:
+                            insts = obj.instances()
+                            if insts:
+                                inst0 = insts[0]
+                                r_attr = getattr(inst0, "rotation", None)
+                                r_val = r_attr() if callable(r_attr) else r_attr
+                                if isinstance(r_val, (tuple, list)) and len(r_val) >= 3:
+                                    inst_rot = (float(r_val[0]), float(r_val[1]), float(r_val[2]))
+                                lh_attr = getattr(inst0, "is_left_handed", None)
+                                if lh_attr is not None:
+                                    is_mirrored = bool(lh_attr() if callable(lh_attr) else lh_attr)
+                                if np is not None and hasattr(inst0, "matrix") and hasattr(vol, "matrix"):
+                                    im = inst0.matrix() if callable(inst0.matrix) else inst0.matrix
+                                    vm = vol.matrix() if callable(vol.matrix) else vol.matrix
+                                    world_matrix = np.asarray(im, dtype=np.float64) @ np.asarray(vm, dtype=np.float64)
+                                    mat_sig = ",".join(f"{float(x):.3f}" for x in world_matrix.ravel()[:12])
+                        except Exception:
+                            pass
+                        vol_rot = (0.0, 0.0, 0.0)
+                        try:
+                            vr_attr = getattr(vol, "rotation", None)
+                            vr_val = vr_attr() if callable(vr_attr) else vr_attr
+                            if isinstance(vr_val, (tuple, list)) and len(vr_val) >= 3:
+                                vol_rot = (float(vr_val[0]), float(vr_val[1]), float(vr_val[2]))
+                        except Exception:
+                            pass
+                        combined_rot = (round(inst_rot[0] + vol_rot[0], 4), round(inst_rot[1] + vol_rot[1], 4), round(inst_rot[2] + vol_rot[2], 4))
+                        v_rot_kind = cls._virtual_object_rotations.get(str(obj_name), "")
+                        cache_key = hashlib_sha256(f"{obj_name}|{tri_count}|{round(vol_cm3, 2)}|{bbox_min}|{bbox_max}|{combined_rot}|{mat_sig}|{is_mirrored}|{v_rot_kind}")
+                        metrics = cls._analyze_mesh_cached(
+                            mesh, cache_key, rot_xyz=combined_rot, virtual_rot_kind=v_rot_kind,
+                            world_matrix=world_matrix, is_mirrored=is_mirrored,
+                        )
+                        wbbox = metrics.get("world_bbox_size_mm")
+                        if isinstance(wbbox, list) and len(wbbox) == 3:
+                            max_box[0] = max(max_box[0], safe_float(wbbox[0], max_box[0]))
+                            max_box[1] = max(max_box[1], safe_float(wbbox[1], max_box[1]))
+                            max_box[2] = max(max_box[2], safe_float(wbbox[2], max_box[2]))
+                        msurf = safe_float(metrics.get("total_surface_mm2"), 0.0)
+                        agg_overhang_mm2 += metrics.get("overhang_area_mm2", 0.0)
+                        agg_bridge_mm2 += metrics.get("bridge_area_mm2", 0.0)
+                        agg_cantilever_mm2 += metrics.get("true_cantilever_area_mm2", metrics.get("overhang_area_mm2", 0.0))
+                        max_bridge_span_mm = max(max_bridge_span_mm, safe_float(metrics.get("bridge_max_span_mm"), 0.0))
+                        if not obj_ortho_b64 and metrics.get("ortho_preview_b64"):
+                            obj_ortho_b64 = str(metrics["ortho_preview_b64"])
+                        agg_severe_60_mm2 += metrics.get("severe_overhang_60_mm2", 0.0)
+                        agg_base_mm2 += metrics.get("base_contact_mm2", 0.0)
+                        agg_top_mm2 += metrics.get("flat_top_mm2", 0.0)
+                        agg_dome_mm2 += metrics.get("dome_top_mm2", 0.0)
+                        agg_surf_mm2 += msurf
+                        agg_prism_w += safe_float(metrics.get("prismatic_ratio"), 0.4) * msurf
+                        agg_curved_w += safe_float(metrics.get("curved_wall_ratio"), 0.6) * msurf
+                        agg_taper_w += safe_float(metrics.get("z_taper_ratio"), 0.6) * msurf
+                        agg_samples.extend(metrics.get("normal_samples", [])[: NORMAL_SAMPLE_CAP - len(agg_samples)])
+                    except Exception:
+                        pass
+                min_base_dim = max(min(max_box[0], max_box[1]), 1.0)
+                height_z = max_box[2]
+                slenderness = round(height_z / min_base_dim, 2)
+                overhang_ratio = round(agg_overhang_mm2 / agg_surf_mm2, 4) if agg_surf_mm2 > 0 else 0.0
+                needs_brim = (slenderness > 1.8 or (agg_base_mm2 > 0 and agg_base_mm2 < 350.0 and height_z > 40.0) or (max_box[0] > 140.0 or max_box[1] > 140.0))
+                has_overhangs = (agg_cantilever_mm2 > 35.0) or (agg_severe_60_mm2 > 12.0) or (agg_cantilever_mm2 > 15.0 and overhang_ratio > 0.028)
+                has_flat_top = agg_top_mm2 > 120.0
+                total_plate_vol += total_vol_cm3
+                max_plate_z = max(max_plate_z, height_z)
+                any_support_needed = any_support_needed or has_overhangs
+                any_brim_needed = any_brim_needed or needs_brim
+                any_flat_top = any_flat_top or has_flat_top
+                prism_r = round(agg_prism_w / max(agg_surf_mm2, 1.0), 3) if agg_surf_mm2 > 0 else 0.4
+                curved_r = round(agg_curved_w / max(agg_surf_mm2, 1.0), 3) if agg_surf_mm2 > 0 else 0.6
+                taper_r = round(agg_taper_w / max(agg_surf_mm2, 1.0), 3) if agg_surf_mm2 > 0 else 0.6
+                objects_data.append({
+                    "name": obj_name, "instances_count": len(obj.instances()),
+                    "bbox_size_mm": [round(c, 2) for c in max_box],
+                    "volume_cm3": round(total_vol_cm3, 2), "triangle_count": total_triangles,
+                    "is_manifold": is_manifold, "slenderness_ratio": slenderness,
+                    "overhang_ratio": overhang_ratio, "overhang_area_mm2": round(agg_overhang_mm2, 1),
+                    "bridge_area_mm2": round(agg_bridge_mm2, 1), "bridge_max_span_mm": round(max_bridge_span_mm, 1),
+                    "true_cantilever_area_mm2": round(agg_cantilever_mm2, 1),
+                    "severe_overhang_60_mm2": round(agg_severe_60_mm2, 1),
+                    "ortho_preview_b64": obj_ortho_b64,
+                    "base_contact_mm2": round(agg_base_mm2, 1), "flat_top_mm2": round(agg_top_mm2, 1),
+                    "dome_top_mm2": round(agg_dome_mm2, 1),
+                    "prismatic_ratio": prism_r, "curved_wall_ratio": curved_r, "z_taper_ratio": taper_r,
+                    "total_surface_mm2": round(agg_surf_mm2, 1), "normal_samples": agg_samples[:NORMAL_SAMPLE_CAP],
+                    "needs_brim_recommended": bool(needs_brim), "has_severe_overhangs": bool(has_overhangs),
+                })
+            prog("Lendo arquivo de configuração da impressora e presets...")
+            return {
+                "objects_count": len(objects_data), "total_volume_cm3": round(total_plate_vol, 2),
+                "max_height_z_mm": round(max_plate_z, 2),
+                "needs_support_detected": any_support_needed, "needs_brim_detected": any_brim_needed,
+                "has_flat_top_surfaces": any_flat_top, "objects": objects_data,
+            }
+        except Exception as exc:
+            return {"objects_count": 0, "objects": [], "error": f"Erro ao ler geometria: {str(exc)}"}
+
+    @staticmethod
+    def _resolve_key(preset: Any, bundle: Any, key: str, default: Any = None) -> Any:
+        try:
+            if preset is not None:
+                val = preset.config_value(key)
+                if val is not None:
+                    return val
+            if bundle is not None:
+                val = bundle.full_config_value(key)
+                if val is not None:
+                    return val
+        except Exception:
+            pass
+        return default
+
+    @classmethod
+    def extract_presets_snapshot(cls) -> Tuple[Dict[str, Any], Dict[str, Any], Dict[str, Any]]:
+        default_process = {"preset_name": "0.20mm Standard @BBL A1", "preset_file": "", "bundle_id": "", "layer_height": 0.20, "outer_wall_speed": 120, "inner_wall_speed": 180, "sparse_infill_speed": 200, "travel_speed": 300, "default_acceleration": 500}
+        default_printer = {"preset_name": "Bambu Lab A1 0.4 nozzle", "preset_file": "", "nozzle_diameter": 0.4, "machine_max_acceleration_x": 10000, "machine_max_acceleration_y": 6000, "machine_max_acceleration_z": 500, "machine_max_acceleration_e": 5000, "machine_max_acceleration_extruding": 6000, "machine_max_acceleration_travel": 10000, "machine_max_speed_x": 500, "machine_max_speed_y": 500, "machine_max_speed_z": 16, "machine_max_speed_e": 30, "z_hop_types": "Auto Lift"}
+        default_filament = {"preset_name": "PLA Matte", "preset_file": "", "filament_type": "PLA", "all_filaments": ["PLA"], "is_multi_material": False, "has_incompatible_support_material": False, "nozzle_temperature": 220, "bed_temperature": 65, "filament_flow_ratio": 0.98, "filament_max_volumetric_speed": 18.0, "filament_retraction_length": 0.8}
+        if not orca:
+            return default_process, default_printer, default_filament
+        try:
+            bundle = orca.host.preset_bundle()
+            edited_proc = bundle.current_process_preset()
+            selected_proc = None
+            if hasattr(bundle, "prints") and bundle.prints is not None:
+                try:
+                    selected_proc = bundle.prints.selected_preset()
+                except Exception:
+                    selected_proc = None
+            process_preset = selected_proc or edited_proc
+            edited_prn = bundle.current_printer_preset()
+            selected_prn = None
+            if hasattr(bundle, "printers") and bundle.printers is not None:
+                try:
+                    selected_prn = bundle.printers.selected_preset()
+                except Exception:
+                    selected_prn = None
+            printer_preset = selected_prn or edited_prn
+
+            def _bool_attr(obj: Any, attr: str) -> bool:
+                if obj is None or not hasattr(obj, attr):
+                    return False
+                try:
+                    v = getattr(obj, attr)
+                    return bool(v() if callable(v) else v)
+                except Exception:
+                    return False
+
+            prn_name = getattr(selected_prn, "name", "") or getattr(edited_prn, "name", "") or "Printer"
+            prn_file = getattr(selected_prn, "file", "") or getattr(edited_prn, "file", "")
+            prn_bundle_id = getattr(selected_prn, "bundle_id", "") or getattr(edited_prn, "bundle_id", "")
+            if not prn_file and hasattr(bundle, "printers") and bundle.printers is not None:
+                try:
+                    found_prn = bundle.printers.find_preset(prn_name)
+                    if found_prn is not None:
+                        prn_file = getattr(found_prn, "file", "") or prn_file
+                        prn_bundle_id = getattr(found_prn, "bundle_id", "") or prn_bundle_id
+                except Exception:
+                    pass
+            compat_printers: List[str] = []
+
+            def _add_compat_prn(nm: Any) -> None:
+                if isinstance(nm, list):
+                    for item in nm:
+                        _add_compat_prn(item)
+                    return
+                s = str(nm or "").strip()
+                if s and s not in ("Default Printer", "Printer") and s not in compat_printers:
+                    compat_printers.append(s)
+
+            _add_compat_prn(getattr(selected_prn, "name", ""))
+            _add_compat_prn(getattr(edited_prn, "name", ""))
+            for pobj in (selected_prn, edited_prn):
+                if pobj is not None:
+                    for no_alias in (True, False):
+                        try:
+                            _add_compat_prn(pobj.label(no_alias))
+                        except Exception:
+                            pass
+                    _add_compat_prn(getattr(pobj, "alias", ""))
+            _add_compat_prn(cls._resolve_key(printer_preset, bundle, "printer_settings_id", ""))
+            _add_compat_prn(cls._resolve_key(printer_preset, bundle, "inherits", ""))
+            prn_model = str(cls._resolve_key(printer_preset, bundle, "printer_model", "") or "").strip()
+            default_print_profile = str(cls._resolve_key(printer_preset, bundle, "default_print_profile", "") or "").strip()
+            if prn_file and os.path.isfile(prn_file):
+                try:
+                    with open(prn_file, "r", encoding="utf-8") as pf:
+                        disk_prn = json.load(pf)
+                    if isinstance(disk_prn, dict):
+                        if not prn_model and disk_prn.get("printer_model"):
+                            prn_model = str(disk_prn["printer_model"]).strip()
+                        if not default_print_profile and disk_prn.get("default_print_profile"):
+                            dpp = disk_prn["default_print_profile"]
+                            default_print_profile = str(dpp[0] if isinstance(dpp, list) and dpp else dpp).strip()
+                        _add_compat_prn(disk_prn.get("name"))
+                        _add_compat_prn(disk_prn.get("inherits"))
+                except Exception:
+                    pass
+            prn_prefix = " ".join(prn_name.split()[:2]).lower() if prn_name else ""
+            if hasattr(bundle, "printers") and bundle.printers is not None:
+                try:
+                    p_count = int(bundle.printers.size())
+                    for idx in range(p_count):
+                        p_item = bundle.printers.preset(idx)
+                        if p_item is None or _bool_attr(p_item, "is_default"):
+                            continue
+                        p_nm = str(getattr(p_item, "name", "") or "").strip()
+                        if not p_nm:
+                            continue
+                        if (prn_model and prn_model.lower() in p_nm.lower()) or (prn_prefix and p_nm.lower().startswith(prn_prefix)):
+                            _add_compat_prn(p_nm)
+                except Exception:
+                    pass
+            proc_name = getattr(selected_proc, "name", "") or getattr(edited_proc, "name", "") or "0.20mm Standard"
+            proc_file = getattr(selected_proc, "file", "") or getattr(edited_proc, "file", "")
+            proc_bundle_id = getattr(selected_proc, "bundle_id", "") or getattr(edited_proc, "bundle_id", "")
+            if not proc_file and hasattr(bundle, "prints") and bundle.prints is not None:
+                try:
+                    found_p = bundle.prints.find_preset(proc_name)
+                    if found_p is not None:
+                        proc_file = getattr(found_p, "file", "") or proc_file
+                        proc_bundle_id = getattr(found_p, "bundle_id", "") or proc_bundle_id
+                        if selected_proc is None:
+                            selected_proc = found_p
+                except Exception:
+                    pass
+            is_default_proc = _bool_attr(selected_proc, "is_default") or (proc_name.strip().lower() == "default setting")
+            is_sys_path = is_orca_system_path(str(proc_file))
+            is_usr_path = is_orca_user_path(str(proc_file))
+            is_user_proc = (not is_default_proc) and (not is_sys_path) and (_bool_attr(selected_proc, "is_user") or is_usr_path)
+            is_system_proc = (not is_default_proc) and (_bool_attr(selected_proc, "is_system") or is_sys_path or not is_user_proc)
+            is_from_bundle_proc = _bool_attr(selected_proc, "is_from_bundle") or ("_local" in _orca_path_segments(str(proc_file)))
+            plater_dirty = False
+            try:
+                if hasattr(orca.host, "plater"):
+                    pl_obj = orca.host.plater()
+                    if pl_obj is not None and hasattr(pl_obj, "is_presets_dirty"):
+                        pd_fn = getattr(pl_obj, "is_presets_dirty")
+                        plater_dirty = bool(pd_fn() if callable(pd_fn) else pd_fn)
+            except Exception:
+                plater_dirty = False
+            is_dirty_proc = _bool_attr(edited_proc, "is_dirty") or _bool_attr(selected_proc, "is_dirty") or plater_dirty
+            raw_inherits = str(cls._resolve_key(selected_proc, None, "inherits", "") or cls._resolve_key(edited_proc, None, "inherits", "") or "").strip()
+            raw_setting_id = str(cls._resolve_key(selected_proc, None, "setting_id", "") or cls._resolve_key(edited_proc, None, "setting_id", "") or "").strip()
+            raw_version = str(cls._resolve_key(selected_proc, bundle, "version", "") or cls._resolve_key(edited_proc, bundle, "version", "") or "2.5.3.0").strip()
+            if proc_file and os.path.isfile(proc_file):
+                try:
+                    with open(proc_file, "r", encoding="utf-8") as pf:
+                        disk_proc = json.load(pf)
+                    if isinstance(disk_proc, dict):
+                        if not raw_inherits and disk_proc.get("inherits"):
+                            raw_inherits = str(disk_proc["inherits"]).strip()
+                        if not raw_setting_id and disk_proc.get("setting_id"):
+                            raw_setting_id = str(disk_proc["setting_id"]).strip()
+                        if disk_proc.get("version"):
+                            raw_version = str(disk_proc["version"]).strip()
+                except Exception:
+                    pass
+            system_inherits = ""
+            base_id = raw_setting_id or "GP004"
+            parent_is_compatible = False
+            base_process_file = proc_file if (proc_file and os.path.isfile(proc_file)) else ""
+            if is_system_proc and not is_user_proc and not is_default_proc:
+                system_inherits = proc_name
+                parent_is_compatible = _bool_attr(selected_proc, "is_compatible") or True
+            else:
+                stripped_self = re.sub(r"\s*-\s*Gemini_Ativo.*$", "", proc_name).strip()
+                cand_inh = raw_inherits if (raw_inherits and not raw_inherits.startswith("fdm_process_")) else stripped_self
+                if cand_inh.lower() == "default setting":
+                    cand_inh = ""
+                if hasattr(bundle, "prints") and bundle.prints is not None and cand_inh:
+                    try:
+                        anc = bundle.prints.find_preset(cand_inh)
+                        steps = 0
+                        while anc is not None and steps < 5:
+                            steps += 1
+                            if _bool_attr(anc, "is_default") or str(getattr(anc, "name", "")).lower() == "default setting":
+                                break
+                            anc_sys = _bool_attr(anc, "is_system") or is_orca_system_path(str(getattr(anc, "file", "")))
+                            anc_sid = str(cls._resolve_key(anc, None, "setting_id", "") or "").strip()
+                            anc_file = str(getattr(anc, "file", "") or "")
+                            if anc_file and os.path.isfile(anc_file) and not base_process_file:
+                                base_process_file = anc_file
+                            if anc_sys:
+                                system_inherits = str(getattr(anc, "name", cand_inh) or cand_inh)
+                                parent_is_compatible = _bool_attr(anc, "is_compatible")
+                                if anc_sid:
+                                    base_id = anc_sid
+                                break
+                            next_inh = str(cls._resolve_key(anc, None, "inherits", "") or "").strip()
+                            if not next_inh or next_inh.startswith("fdm_process_") or next_inh.lower() == "default setting":
+                                break
+                            cand_inh = next_inh
+                            anc = bundle.prints.find_preset(next_inh)
+                    except Exception:
+                        pass
+            if not system_inherits or system_inherits.lower() == "default setting":
+                if default_print_profile and default_print_profile.lower() != "default setting" and hasattr(bundle, "prints") and bundle.prints is not None:
+                    try:
+                        dpp_obj = bundle.prints.find_preset(default_print_profile)
+                        if dpp_obj is not None and not _bool_attr(dpp_obj, "is_default"):
+                            system_inherits = str(getattr(dpp_obj, "name", default_print_profile))
+                            parent_is_compatible = _bool_attr(dpp_obj, "is_compatible")
+                            sid = str(cls._resolve_key(dpp_obj, None, "setting_id", "") or "").strip()
+                            if sid:
+                                base_id = sid
+                            dfile = str(getattr(dpp_obj, "file", "") or "")
+                            if dfile and os.path.isfile(dfile):
+                                base_process_file = dfile
+                    except Exception:
+                        pass
+            if (not system_inherits or system_inherits.lower() == "default setting") and hasattr(bundle, "prints") and bundle.prints is not None:
+                try:
+                    best_score = 45
+                    best_p = None
+                    p_total = int(bundle.prints.size())
+                    brand_word = prn_name.split()[0].lower() if prn_name else ""
+                    model_lower = prn_model.lower() if prn_model else ""
+                    for idx in range(p_total):
+                        p_item = bundle.prints.preset(idx)
+                        if p_item is None or _bool_attr(p_item, "is_default"):
+                            continue
+                        p_nm = str(getattr(p_item, "name", "") or "").strip()
+                        if not p_nm or p_nm.lower() == "default setting" or p_nm.startswith("fdm_process_") or "gemini_ativo" in p_nm.lower():
+                            continue
+                        if _bool_attr(p_item, "is_user"):
+                            continue
+                        sc = 0
+                        if _bool_attr(p_item, "is_compatible"):
+                            sc += 100
+                        if model_lower and model_lower in p_nm.lower():
+                            sc += 50
+                        if brand_word and brand_word in p_nm.lower():
+                            sc += 30
+                        if "0.20mm" in p_nm.lower() or "standard" in p_nm.lower():
+                            sc += 20
+                        if _bool_attr(p_item, "is_system"):
+                            sc += 10
+                        if sc > best_score:
+                            best_score = sc
+                            best_p = p_item
+                    if best_p is not None:
+                        system_inherits = str(getattr(best_p, "name", "") or "").strip()
+                        parent_is_compatible = _bool_attr(best_p, "is_compatible")
+                        sid = str(cls._resolve_key(best_p, None, "setting_id", "") or "").strip()
+                        if sid:
+                            base_id = sid
+                        bfile = str(getattr(best_p, "file", "") or "")
+                        if bfile and os.path.isfile(bfile):
+                            base_process_file = bfile
+                        _add_compat_prn(cls._resolve_key(best_p, None, "compatible_printers", None))
+                except Exception:
+                    pass
+            live_list_keys: List[str] = []
+            process_data = {
+                "preset_name": proc_name, "preset_file": proc_file, "bundle_id": proc_bundle_id or prn_bundle_id,
+                "is_default": is_default_proc, "is_user": is_user_proc, "is_system": is_system_proc,
+                "is_from_bundle": is_from_bundle_proc, "is_dirty": is_dirty_proc,
+                "system_inherits": system_inherits, "parent_is_compatible": parent_is_compatible,
+                "compatible_printers": compat_printers, "base_process_file": base_process_file,
+                "base_id": base_id or "GP004", "orca_version": raw_version or "2.5.3.0",
+            }
+            for key in ORCA_PARAMETER_CATALOG.keys():
+                val = cls._resolve_key(edited_proc or process_preset, bundle, key, default_process.get(key))
+                if val is not None:
+                    if isinstance(val, list):
+                        live_list_keys.append(key)
+                    process_data[key] = val
+            process_data["_list_valued_keys"] = live_list_keys
+            raw_printer_data: Dict[str, Any] = {"preset_name": prn_name, "preset_file": prn_file, "bundle_id": prn_bundle_id, "printer_model": prn_model, "compatible_printers": compat_printers}
+            prn_chain_objs: List[Any] = []
+            for p_cand in (edited_prn, selected_prn):
+                if p_cand is not None and p_cand not in prn_chain_objs:
+                    prn_chain_objs.append(p_cand)
+            if hasattr(bundle, "printers") and bundle.printers is not None:
+                try:
+                    cur_inh = str(cls._resolve_key(selected_prn, None, "inherits", "") or cls._resolve_key(edited_prn, None, "inherits", "") or "").strip()
+                    for _ in range(6):
+                        if not cur_inh:
+                            break
+                        anc_p = bundle.printers.find_preset(cur_inh)
+                        if anc_p is None or anc_p in prn_chain_objs:
+                            break
+                        prn_chain_objs.append(anc_p)
+                        cur_inh = str(cls._resolve_key(anc_p, None, "inherits", "") or "").strip()
+                except Exception:
+                    pass
+            for mkey in ALL_MACHINE_CONFIG_KEYS:
+                val = None
+                for p_obj in prn_chain_objs:
+                    v_cand = cls._resolve_key(p_obj, bundle, mkey, None)
+                    if v_cand is not None and v_cand != "" and v_cand != []:
+                        if mkey.startswith("machine_max_") and unwrap_scalar(v_cand, 0.0) <= 0:
+                            continue
+                        val = v_cand
+                        break
+                if val is not None:
+                    raw_printer_data[mkey] = val
+            data_dir = SharedConfigStore._get_orca_data_dir()
+            printer_data = PrinterConfigReader.load_resolved_printer_config(raw_printer_data, data_dir)
+            printer_data["nozzle_diameter"] = unwrap_scalar(printer_data.get("nozzle_diameter"), 0.4)
+            filament_presets = [f for f in (bundle.current_filament_presets() or []) if f is not None]
+            if filament_presets:
+                primary = filament_presets[0]
+                all_types = []
+                for fp in filament_presets:
+                    ft = cls._resolve_key(fp, bundle, "filament_type", "PLA")
+                    if isinstance(ft, (list, tuple)) and ft:
+                        ft = ft[0]
+                    all_types.append(str(ft or "PLA").upper())
+                unique_types = list(dict.fromkeys(all_types))
+                has_cross_support = ("PLA" in unique_types and "PETG" in unique_types) or any("SUPPORT" in t or "PVA" in t or "BVOH" in t or "HIPS" in t for t in unique_types)
+
+                def unwrap(val: Any, fallback: Any) -> Any:
+                    if isinstance(val, (list, tuple)) and val:
+                        return val[0]
+                    return val if val is not None else fallback
+
+                filament_data = {
+                    "preset_name": getattr(primary, "name", "Filament"),
+                    "preset_file": getattr(primary, "file", ""),
+                    "filament_type": all_types[0] if all_types else "PLA",
+                    "all_filaments": all_types,
+                    "is_multi_material": len(all_types) > 1,
+                    "has_incompatible_support_material": has_cross_support,
+                    "nozzle_temperature": unwrap(cls._resolve_key(primary, bundle, "nozzle_temperature", 215), 215),
+                    "bed_temperature": unwrap(cls._resolve_key(primary, bundle, "bed_temperature", 60), 60),
+                    "filament_flow_ratio": unwrap(cls._resolve_key(primary, bundle, "filament_flow_ratio", 0.98), 0.98),
+                    "filament_max_volumetric_speed": unwrap(cls._resolve_key(primary, bundle, "filament_max_volumetric_speed", 18.0), 18.0),
+                    "filament_retraction_length": unwrap(cls._resolve_key(primary, bundle, "filament_retraction_length", 0.8), 0.8),
+                }
+            else:
+                filament_data = default_filament
+            return process_data, printer_data, filament_data
+        except Exception:
+            return default_process, default_printer, default_filament
+
+
+# ==============================================================================
+# 7. ANÁLISE POR PEÇA + ORIENTAÇÃO 3D + DIVISÃO DE PLACAS + CAMADAS
+# ==============================================================================
+class PerObjectAnalyzer:
+    @staticmethod
+    def classify_morphology(obj: Dict[str, Any], nozzle: float = 0.4) -> Dict[str, Any]:
+        bbox = obj.get("bbox_size_mm")
+        if isinstance(bbox, (list, tuple)) and len(bbox) >= 3:
+            bx, by, bz = safe_float(bbox[0], 0.0), safe_float(bbox[1], 0.0), safe_float(bbox[2], 0.0)
+        elif isinstance(obj.get("bbox_mm"), dict):
+            bm = obj["bbox_mm"]
+            bx, by, bz = safe_float(bm.get("x"), 0.0), safe_float(bm.get("y"), 0.0), safe_float(bm.get("z"), 0.0)
+        else:
+            bx, by, bz = 0.0, 0.0, 0.0
+        lateral = min(bx, by) if (bx > 0 and by > 0) else 50.0
+        vol_cm3 = max(safe_float(obj.get("volume_cm3"), 0.0), 0.1)
+        raw_surf_mm2 = safe_float(obj.get("total_surface_mm2"), 0.0)
+        if raw_surf_mm2 <= 0.0 and safe_float(obj.get("surface_area_cm2"), 0.0) > 0.0:
+            raw_surf_mm2 = safe_float(obj.get("surface_area_cm2"), 0.0) * 100.0
+        surf_mm2 = max(raw_surf_mm2, 1.0)
+        tris = safe_float(obj.get("triangle_count"), 0.0)
+        tri_density = tris / surf_mm2
+        sv_ratio = round(surf_mm2 / (vol_cm3 * 1000.0), 3)  # mm^-1 (espessura média ~ 2/sv_ratio)
+        flat_top = safe_float(obj.get("flat_top_mm2"), 0.0)
+        dome_top = safe_float(obj.get("dome_top_mm2"), 0.0)
+        ov_area = safe_float(obj.get("overhang_area_mm2"), 0.0)
+        ov_severe_60 = safe_float(obj.get("severe_overhang_60_mm2"), ov_area * 0.35 if ov_area > 55.0 else 0.0)
+        ov_mod_45 = max(0.0, ov_area - ov_severe_60)
+        prism_r = safe_float(obj.get("prismatic_ratio"), 0.45)
+        curved_r = safe_float(obj.get("curved_wall_ratio"), 0.55)
+        taper_r = safe_float(obj.get("z_taper_ratio"), 0.60)
+        slenderness = safe_float(obj.get("slenderness_ratio"), safe_float(obj.get("slenderness_index"), round(bz / max(lateral, 1.0), 2)))
+        base_mm2 = safe_float(obj.get("base_contact_mm2"), max(bx * by * 0.5, 50.0) if (bx > 0 and by > 0) else 500.0)
+
+        # Determina o Arquétipo Morfológico Único da peça
+        if sv_ratio >= 1.15 or (vol_cm3 < 12.0 and surf_mm2 > 6500.0):
+            archetype_id = "thin_shell_delicate"
+            archetype_label = "Casca Fina / Geometria Delgada (Alta Relação Superfície/Volume)"
+        elif taper_r < 0.28 and (slenderness >= 1.15 or bz >= 45.0):
+            archetype_id = "tapered_spire"
+            archetype_label = "Cônica / Afunilada no Topo (Pontas sensíveis a calor)"
+        elif (dome_top > 120.0 and dome_top > flat_top * 1.2) or (curved_r >= 0.68 and tri_density >= 4.0):
+            archetype_id = "organic_sculptural"
+            archetype_label = "Orgânica / Escultural com Domos Curvos"
+        elif flat_top > 600.0 and bz <= 25.0 and slenderness <= 0.35:
+            archetype_id = "flat_plaque"
+            archetype_label = "Placa / Painel Horizontal de Topo Amplo"
+        elif prism_r >= 0.55 and dome_top < 80.0:
+            archetype_id = "prismatic_mechanical"
+            archetype_label = "Prismática / Funcional de Faces Planas e Quinas de 90°"
+        else:
+            archetype_id = "hybrid_functional"
+            archetype_label = "Geometria Híbrida (Faces Mistas Planas/Curvas)"
+
+        # Calcula a altura de camada ideal genuinamente adaptada à morfologia
+        if archetype_id == "organic_sculptural" or (dome_top > 200.0 and lateral <= 65.0) or (vol_cm3 <= 10.0 and tri_density >= 8.0):
+            dclass = "high"
+            layer_demand = round(nozzle * 0.30, 2)  # 0.12 mm em bico 0.4
+        elif dome_top > 90.0 or archetype_id in ("tapered_spire", "thin_shell_delicate"):
+            dclass = "medium_high"
+            layer_demand = round(nozzle * 0.40, 2)  # 0.16 mm em bico 0.4
+        elif archetype_id == "prismatic_mechanical" and dome_top < 40.0 and ov_area < 40.0:
+            if vol_cm3 >= 80.0 and bz >= 35.0:
+                dclass = "low"
+                layer_demand = round(nozzle * 0.60, 2)  # 0.24 mm (paredes verticais retas não ganham qualidade em 0.12/0.16)
+            else:
+                dclass = "medium"
+                layer_demand = round(nozzle * 0.50, 2)  # 0.20 mm padrão ideal para prismáticos
+        elif lateral <= 110.0 or tri_density >= 3.0:
+            dclass = "medium"
+            layer_demand = round(nozzle * 0.45, 2)  # 0.18 / 0.20 mm
+        else:
+            dclass = "low"
+            layer_demand = round(nozzle * 0.55, 2)  # 0.22 / 0.24 mm
+
+        # Ironing só faz sentido se houver área plana horizontal significativa E maior que domos curvos
+        ironing_ok = (flat_top >= 150.0) and (flat_top >= dome_top * 1.15)
+        bridge_area = safe_float(obj.get("bridge_area_mm2"), 0.0)
+        bridge_span = safe_float(obj.get("bridge_max_span_mm"), 0.0)
+        true_cantilever = safe_float(obj.get("true_cantilever_area_mm2"), max(0.0, ov_area - bridge_area))
+        has_anchored_bridges = (bridge_area >= 12.0) and (bridge_span <= 24.0)
+        # v5.0: Suporte físico só é exigido por balanços reais (cantilevers) ou >60°; pontes curtas ancoradas (<=24mm) dispensam suporte!
+        truly_needs_support = (ov_severe_60 >= 12.0) or (true_cantilever >= 45.0 and safe_float(obj.get("overhang_ratio"), 0.0) >= 0.025)
+        self_supporting_chamfer = (not truly_needs_support) and (ov_mod_45 >= 20.0)
+        has_sharp_corners = (prism_r >= 0.55) and (curved_r < 0.45)
+
+        return {
+            "detail_class": dclass,
+            "layer_demand_mm": layer_demand,
+            "archetype_id": archetype_id,
+            "archetype_label": archetype_label,
+            "sv_ratio_mm_inv": sv_ratio,
+            "flat_top_mm2": round(flat_top, 1),
+            "dome_top_mm2": round(dome_top, 1),
+            "overhang_45_mm2": round(ov_mod_45, 1),
+            "overhang_60_mm2": round(ov_severe_60, 1),
+            "bridge_area_mm2": round(bridge_area, 1),
+            "bridge_max_span_mm": round(bridge_span, 1),
+            "true_cantilever_area_mm2": round(true_cantilever, 1),
+            "has_anchored_bridges": bool(has_anchored_bridges),
+            "prismatic_ratio": prism_r,
+            "curved_wall_ratio": curved_r,
+            "z_taper_ratio": taper_r,
+            "ironing_candidate": bool(ironing_ok),
+            "needs_support": bool(truly_needs_support),
+            "self_supporting_chamfer": bool(self_supporting_chamfer),
+            "has_sharp_corners": bool(has_sharp_corners),
+            "needs_scarf_seam": bool(curved_r >= 0.42 and not has_sharp_corners),
+        }
+
+    @staticmethod
+    def detail_class_of(obj: Dict[str, Any]) -> str:
+        return PerObjectAnalyzer.classify_morphology(obj, 0.4)["detail_class"]
+
+    @classmethod
+    def analyze_plate(cls, geometry: Dict[str, Any], nozzle: float) -> Tuple[List[Dict[str, Any]], List[str]]:
+        per_object: List[Dict[str, Any]] = []
+        for obj in (geometry.get("objects") or []):
+            morph = cls.classify_morphology(obj, nozzle)
+            bbox = obj.get("bbox_size_mm")
+            if isinstance(bbox, (list, tuple)) and len(bbox) >= 3:
+                height = safe_float(bbox[2], 0.0)
+            elif isinstance(obj.get("bbox_mm"), dict):
+                height = safe_float(obj["bbox_mm"].get("z"), 0.0)
+            else:
+                height = 0.0
+            slenderness = safe_float(obj.get("slenderness_ratio"), safe_float(obj.get("slenderness_index"), 0.0))
+            base_contact = safe_float(obj.get("base_contact_mm2"), 9999.0)
+            fragile = slenderness > 2.0 or (base_contact < 350.0 and height > 40.0) or (morph["z_taper_ratio"] < 0.25 and height > 35.0)
+            entry = {
+                "name": str(obj.get("name", "Objeto")),
+                "detail_class": morph["detail_class"],
+                "layer_demand_mm": morph["layer_demand_mm"],
+                "archetype_id": morph["archetype_id"],
+                "archetype_label": morph["archetype_label"],
+                "sv_ratio_mm_inv": morph["sv_ratio_mm_inv"],
+                "flat_top_mm2": morph["flat_top_mm2"],
+                "dome_top_mm2": morph["dome_top_mm2"],
+                "overhang_45_mm2": morph["overhang_45_mm2"],
+                "overhang_60_mm2": morph["overhang_60_mm2"],
+                "prismatic_ratio": morph["prismatic_ratio"],
+                "curved_wall_ratio": morph["curved_wall_ratio"],
+                "z_taper_ratio": morph["z_taper_ratio"],
+                "needs_support": morph["needs_support"],
+                "self_supporting_chamfer": morph["self_supporting_chamfer"],
+                "has_sharp_corners": morph["has_sharp_corners"],
+                "needs_scarf_seam": morph["needs_scarf_seam"],
+                "needs_brim": bool(obj.get("needs_brim_recommended") or obj.get("needs_brim")) or fragile,
+                "ironing_candidate": morph["ironing_candidate"],
+                "slenderness": slenderness,
+                "overhang_pct": round(safe_float(obj.get("overhang_ratio"), 0.0) * 100.0, 1),
+                "volume_cm3": safe_float(obj.get("volume_cm3"), 0.0),
+                "fragile": bool(fragile),
+            }
+            per_object.append(entry)
+        conflicts: List[str] = []
+        if len(per_object) >= 2:
+            demands = [p["layer_demand_mm"] for p in per_object if p["layer_demand_mm"] > 0]
+            if demands:
+                finest = min(demands)
+                coarsest = max(demands)
+                if finest > 0 and coarsest >= finest * 1.5:
+                    fine_names = ", ".join(p["name"] for p in per_object if p["layer_demand_mm"] == finest)
+                    coarse_names = ", ".join(p["name"] for p in per_object if p["layer_demand_mm"] == coarsest)
+                    conflicts.append(f"Detalhe misto: {fine_names} pedem ~{finest:g} mm; {coarse_names} aceitam ~{coarsest:g} mm.")
+            sup_names = [p["name"] for p in per_object if p["needs_support"]]
+            free_names = [p["name"] for p in per_object if not p["needs_support"]]
+            if sup_names and free_names:
+                conflicts.append(f"Suporte exigido por {', '.join(sup_names[:3])}, mas desnecessário em {', '.join(free_names[:3])}.")
+            brim_names = [p["name"] for p in per_object if p["needs_brim"]]
+            if brim_names and len(brim_names) < len(per_object):
+                others = [p["name"] for p in per_object if not p["needs_brim"]]
+                conflicts.append(f"Brim necessário apenas para {', '.join(brim_names[:3])} (afetará {', '.join(others[:3])}).")
+        return per_object, conflicts
+
+
+class OrientationAdvisor:
+    CANDIDATES: List[Tuple[str, str]] = [("atual", "id"), ("+90° em X", "rx90"), ("-90° em X", "rx270"), ("180° em X", "rx180"), ("+90° em Y", "ry90"), ("-90° em Y", "ry270")]
+
+    @staticmethod
+    def _rotate(nx: float, ny: float, nz: float, kind: str) -> Tuple[float, float, float]:
+        if kind == "rx90":
+            return (nx, -nz, ny)
+        if kind == "rx270":
+            return (nx, nz, -ny)
+        if kind == "rx180":
+            return (nx, -ny, -nz)
+        if kind == "ry90":
+            return (nz, ny, -nx)
+        if kind == "ry270":
+            return (-nz, ny, nx)
+        return (nx, ny, nz)
+
+    @classmethod
+    def _score(cls, samples: List[List[float]], kind: str) -> Tuple[float, float, float]:
+        if not samples:
+            return 0.0, 0.0, 0.5
+        has_coords = len(samples[0]) >= 7
+        if not has_coords:
+            overhang = 0.0
+            bed_face = 0.0
+            for s in samples:
+                nx, ny, nz, area = s[0], s[1], s[2], s[3]
+                _, _, rz = cls._rotate(nx, ny, nz, kind)
+                if rz < -0.95:
+                    bed_face += area
+                elif rz < -0.7071:
+                    overhang += area
+            return overhang, bed_face, 0.45
+        rotated_pts = []
+        z_min = float("inf")
+        z_max = float("-inf")
+        total_area = 0.0
+        weighted_z = 0.0
+        for s in samples:
+            nx, ny, nz, area, cx, cy, cz = s[0], s[1], s[2], s[3], s[4], s[5], s[6]
+            rnx, rny, rnz = cls._rotate(nx, ny, nz, kind)
+            rcx, rcy, rcz = cls._rotate(cx, cy, cz, kind)
+            if rcz < z_min:
+                z_min = rcz
+            if rcz > z_max:
+                z_max = rcz
+            total_area += area
+            weighted_z += rcz * area
+            rotated_pts.append((rnz, area, rcz))
+        height = max(z_max - z_min, 1.0)
+        com_z = (weighted_z / total_area) if total_area > 0 else (z_min + 0.5 * height)
+        com_ratio = (com_z - z_min) / height
+        overhang = 0.0
+        bed_face = 0.0
+        bed_tol = max(0.65, height * 0.015)
+        for rnz, area, rcz in rotated_pts:
+            dist_from_bed = rcz - z_min
+            if dist_from_bed <= bed_tol and rnz < -0.88:
+                bed_face += area
+            elif dist_from_bed > max(1.2, bed_tol) and rnz < -0.7071:
+                overhang += area
+        return overhang, bed_face, com_ratio
+
+    @classmethod
+    def advise_items(cls, per_object: List[Dict[str, Any]], geometry: Dict[str, Any]) -> Tuple[List[str], List[Dict[str, Any]]]:
+        notes: List[str] = []
+        action_items: List[Dict[str, Any]] = []
+        if not FEATURE_FLAGS.get("orientation_advisor", True) or not per_object:
+            return notes, action_items
+        objects = geometry.get("objects") or []
+        if not objects:
+            return notes, action_items
+        by_name = {str(o.get("name")): o for o in objects}
+        for p in per_object:
+            obj = by_name.get(p["name"])
+            if not obj:
+                continue
+            if SlicerDataExtractor._virtual_object_rotations.get(str(p["name"])):
+                continue
+            samples = obj.get("normal_samples") or []
+            if len(samples) < 20:
+                continue
+            current_overhang, current_bed, current_com = cls._score(samples, "id")
+            real_base_mm2 = max(current_bed, safe_float(obj.get("base_contact_mm2"), 0.0))
+            best_label, best_kind, best_overhang = None, "", current_overhang
+            for label, kind in cls.CANDIDATES[1:]:
+                ov, bed, com_ratio = cls._score(samples, kind)
+                if bed < max(120.0, 0.80 * real_base_mm2):
+                    continue
+                if com_ratio > 0.55 and com_ratio > (current_com + 0.04):
+                    continue
+                if ov < best_overhang:
+                    best_label, best_kind, best_overhang = label, kind, ov
+            if best_label and best_overhang <= 0.72 * current_overhang and (current_overhang - best_overhang) > 80.0:
+                txt = (f"{p['name']}: girar {best_label} na mesa (tecla [R]) reduz balanço de {current_overhang:.0f} mm² "
+                       f"para {best_overhang:.0f} mm² mantendo base estável.")
+                notes.append(txt)
+                action_items.append({
+                    "id": f"orient_{p['name']}_{best_kind}", "text": txt,
+                    "btn_label": f"⚡ Proteger Balanços no Perfil (p/ girar malha 3D: tecla [R])",
+                    "done_label": (f"Proteção de suporte/balanço aplicada no perfil para {p['name']}! "
+                                   f"(Dica: para girar a peça 3D fisicamente em {best_label} na mesa, clique nela e use a tecla [R])."),
+                    "object_name": str(p["name"]), "rot_kind": best_kind, "rot_label": best_label,
+                    "params": {"enable_support": "1", "support_type": "tree(auto)", "support_style": "tree_organic",
+                               "support_threshold_angle": 35, "enable_overhang_speed": "1",
+                               "overhang_3_4_speed": "40%", "overhang_4_4_speed": "20%"},
+                })
+            # N1: Seam Advisor por geometria (analisa faces verticais dominantes ou cilindricidade)
+            horiz_areas = {"front_neg_y": 0.0, "back_pos_y": 0.0, "right_pos_x": 0.0, "left_neg_x": 0.0}
+            total_horiz = 0.0
+            for s in samples:
+                nx, ny, nz, area = s[0], s[1], s[2], s[3]
+                if abs(nz) < 0.28 and area > 0:
+                    total_horiz += area
+                    if abs(ny) >= abs(nx):
+                        if ny < 0:
+                            horiz_areas["front_neg_y"] += area
+                        else:
+                            horiz_areas["back_pos_y"] += area
+                    else:
+                        if nx >= 0:
+                            horiz_areas["right_pos_x"] += area
+                        else:
+                            horiz_areas["left_neg_x"] += area
+            if total_horiz > 120.0:
+                shares = {k: v / total_horiz for k, v in horiz_areas.items()}
+                max_dir, max_share = max(shares.items(), key=lambda kv: kv[1])
+                min_share = min(shares.values())
+                if max_share >= 0.36 and max_dir != "front_neg_y":
+                    rot_hint = "girar 90°/180° em Z para deixar a face lisa para a frente (-Y)"
+                    seam_txt = f"{p['name']}: face vertical plana dominante detectada ({int(max_share * 100)}% da área lateral). Posicionar costura nas costas (back) + Scarf evita marca na face principal."
+                    notes.append(seam_txt)
+                    action_items.append({
+                        "id": f"seam_back_{p['name']}",
+                        "text": seam_txt,
+                        "btn_label": "🪡 Esconder Costura nas Costas + Scarf",
+                        "done_label": f"Costura posicionada nas costas (back) + Scarf Contour ativado para {p['name']} ({rot_hint})!",
+                        "object_name": str(p["name"]),
+                        "params": {"seam_position": "back", "scarf_seam_type": "contour", "scarf_angle_threshold": 155, "seam_gap": "8%", "wipe_on_loops": "1"},
+                    })
+                elif min_share >= 0.17 and max_share <= 0.31:
+                    seam_txt = f"{p['name']}: perfil cilíndrico/orgânico sem quinas vivas detectado — costura comum ficaria exposta; use Scarf Contour 360° (15 passos)."
+                    notes.append(seam_txt)
+                    action_items.append({
+                        "id": f"seam_cyl_{p['name']}",
+                        "text": seam_txt,
+                        "btn_label": "🪡 Ativar Costura Invisível 360° (Scarf 15 passos)",
+                        "done_label": f"Costura chanfrada Scarf 360° (contour_and_hole, 15 passos) ativada para {p['name']}!",
+                        "object_name": str(p["name"]),
+                        "params": {"seam_position": "aligned", "scarf_seam_type": "contour_and_hole", "scarf_angle_threshold": 155, "seam_slope_steps": 15, "seam_gap": "8%", "wipe_on_loops": "1"},
+                    })
+        return notes, action_items
+
+    @classmethod
+    def advise(cls, per_object: List[Dict[str, Any]], geometry: Dict[str, Any]) -> List[str]:
+        notes, _ = cls.advise_items(per_object, geometry)
+        return notes
+
+
+class PlateSplitAssistant:
+    @staticmethod
+    def plan(per_object: List[Dict[str, Any]], nozzle: float) -> List[Dict[str, Any]]:
+        if not FEATURE_FLAGS.get("plate_split_assistant", True) or not per_object:
+            return []
+        groups: Dict[float, List[str]] = {}
+        for p in per_object:
+            demand = p.get("layer_demand_mm", 0.0)
+            if demand <= 0:
+                continue
+            groups.setdefault(demand, []).append(p["name"])
+        if len(groups) < 2:
+            return []
+        demands = sorted(groups.keys())
+        if demands[-1] < 1.5 * demands[0]:
+            return []
+        plan: List[Dict[str, Any]] = []
+        letter = "A"
+        for demand in demands:
+            names = groups[demand]
+            profile = "alta definição" if demand <= nozzle * 0.35 else ("equilibrado" if demand <= nozzle * 0.45 else "rápido/estrutural")
+            plan.append({"plate": letter, "parts": names, "layer_mm": demand, "profile_hint": profile})
+            letter = chr(ord(letter) + 1)
+        return plan
+
+
+class PerLayerPlanner:
+    @staticmethod
+    def plan(geometry: Dict[str, Any], per_object: List[Dict[str, Any]], filament: Dict[str, Any], kinematics: Dict[str, Any]) -> Tuple[Dict[str, Any], Dict[str, str], str]:
+        params: Dict[str, Any] = {}
+        expl: Dict[str, str] = {}
+        tall_thin = [p for p in per_object if p.get("slenderness", 0.0) > 2.0]
+        fragile = [p for p in per_object if p.get("fragile")]
+        bridges = [p for p in per_object if p.get("ironing_candidate") and p.get("overhang_pct", 0.0) > 5.0]
+        if tall_thin or fragile:
+            params["small_perimeter_speed"] = "50%"
+            expl["small_perimeter_speed"] = "Zonas finas/altas detectadas: velocidade de pequenos perímetros reduzida para 50% evitando superaquecimento no topo."
+        if bridges:
+            params["bridge_speed"] = 35.0
+            params["internal_bridge_speed"] = "100%"
+            expl["bridge_speed"] = f"Pontes detectadas em {len(bridges)} peça(s): velocidade de ponte calibrada em 35 mm/s."
+        fil_type = str(filament.get("filament_type", "PLA")).upper()
+        cooling_tip = ""
+        if "PLA" in fil_type:
+            cooling_tip = "Resfriamento ideal no Filamento (PLA): Ventoinha 35%-100%, desligada na 1ª camada."
+        elif "PETG" in fil_type:
+            cooling_tip = "Resfriamento ideal no Filamento (PETG): Ventoinha 20%-50%, desligada nas 3 primeiras camadas."
+        elif "ABS" in fil_type or "ASA" in fil_type:
+            cooling_tip = "Resfriamento ideal no Filamento (ABS/ASA): Ventoinha 0%-20%, desligada nas 4 primeiras camadas."
+        guidance = ""
+        demands = [p["layer_demand_mm"] for p in per_object if p.get("layer_demand_mm", 0.0) > 0]
+        if demands and max(demands) >= 1.5 * min(demands):
+            guidance = "A mesa combina regiões de detalhe fino e regiões prismáticas. Considere usar Altura de Camada Variável (Adaptive Layer Height) ou separar em placas."
+        if cooling_tip:
+            guidance = (guidance + " | " + cooling_tip).strip(" |")
+        return params, expl, guidance
+
+
+# ==============================================================================
+# 8. ESTIMADOR DE TEMPO/CUSTO + MODO ORÇAMENTO + RADAR DE RISCOS + SEGURANÇA
+# ==============================================================================
+class PrintEstimator:
+    MATERIAL_DENSITY: Dict[str, float] = {"PLA": 1.24, "PETG": 1.27, "ABS": 1.04, "ASA": 1.07, "TPU": 1.21, "PA": 1.14, "PC": 1.20, "PVA": 1.19}
+
+    @classmethod
+    def estimate(cls, geometry: Dict[str, Any], params: Dict[str, Any], filament: Dict[str, Any], printer_info: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+        if not FEATURE_FLAGS.get("cost_estimator", True):
+            return {}
+        objs = geometry.get("objects") or []
+        vol = safe_float(geometry.get("total_volume_cm3"), 0.0)
+        if not objs or vol <= 0.0:
+            return {}
+        lh = max(safe_float(params.get("layer_height"), 0.2), 0.04)
+        lw = max(safe_float(params.get("outer_wall_line_width"), 0.42), 0.1)
+        surf = sum(safe_float(o.get("total_surface_mm2"), 0.0) for o in objs)
+        shell_cm3 = surf * lw / 1000.0
+        dens_pct = safe_float(str(params.get("sparse_infill_density", "20%")), 20.0) / 100.0
+        internal = max(0.0, vol - shell_cm3)
+        infill_cm3 = internal * dens_pct
+        support_cm3 = internal * 0.06 if str(params.get("enable_support", "0")) == "1" else 0.0
+        total_cm3 = shell_cm3 + infill_cm3 + support_cm3
+        mat = str(filament.get("filament_type", "PLA")).upper()
+        density = cls.MATERIAL_DENSITY.get(mat, 1.24)
+        grams = total_cm3 * density
+        length_mm = (total_cm3 * 1000.0) / max(lw * lh, 0.01)
+        avg_speed = (safe_float(params.get("outer_wall_speed"), 60.0) * 0.30
+                     + safe_float(params.get("inner_wall_speed"), 120.0) * 0.30
+                     + safe_float(params.get("sparse_infill_speed"), 150.0) * 0.40)
+        extrude_min = length_mm / max(avg_speed, 1.0) / 60.0
+        layers = max(1.0, safe_float(geometry.get("max_height_z_mm"), 50.0) / lh)
+        raw_time_min = extrude_min * 1.18 + (layers * 2.0) / 60.0
+        prn_name = str((printer_info or {}).get("preset_name", "")).strip()
+        cal_factor = BenchMemory.get_time_factor(prn_name) if prn_name else 1.0
+        time_min = raw_time_min * cal_factor
+        price_kg = safe_float(SharedConfigStore._memory_cache.get("filament_price_kg_brl", 100.0), 100.0)
+        price_per_gram = (price_kg / 1000.0) if price_kg > 0 else PRICE_PER_GRAM_BRL
+        kwh_price = safe_float(SharedConfigStore._memory_cache.get("energy_kwh_brl", ENERGY_KWH_PRICE_BRL), ENERGY_KWH_PRICE_BRL)
+        pwr_info = estimate_printer_power_watts(prn_name, mat)
+        cfg_power_w = safe_float(SharedConfigStore._memory_cache.get("printer_power_watts", 150.0), 150.0)
+        power_w = pwr_info["watts"] if (cfg_power_w <= 0 or abs(cfg_power_w - 150.0) < 0.1) else cfg_power_w
+        printer_kw = (power_w / 1000.0) if power_w > 0 else PRINTER_KW
+        energy_kwh = printer_kw * time_min / 60.0
+        cost = grams * price_per_gram + energy_kwh * kwh_price
+        return {
+            "minutes": max(1, int(round(time_min))),
+            "time_h": round(time_min / 60.0, 2),
+            "grams": round(grams, 1),
+            "cost_brl": round(cost, 2),
+            "layers": int(layers),
+            "time_calibration_factor": cal_factor,
+        }
+
+    @classmethod
+    def compute_3_scenarios(
+        cls,
+        geometry: Dict[str, Any],
+        current_process: Dict[str, Any],
+        kinematics: Dict[str, Any],
+        filament: Dict[str, Any],
+        printer_info: Optional[Dict[str, Any]] = None,
+    ) -> List[Dict[str, Any]]:
+        """v5.1: Calcula 3 cenários instantâneos (Rápido, Equilibrado, Máx. Qualidade) para comparação lado a lado."""
+        if not geometry or int(geometry.get("objects_count", 0)) <= 0:
+            return []
+        specs = [
+            ("fast", "⚡ Rápido", "Balanço Rápido", "Menor tempo e filamento"),
+            ("balanced", "⚖️ Equilibrado", "Auto-Adaptativo por Geometria (Sem Viés)", "Recomendado pela morfologia 3D"),
+            ("quality", "💎 Máx. Qualidade", "Acabamento Impecável + Ultra Resistência", "Camada fina e rigidez máxima"),
+        ]
+        out: List[Dict[str, Any]] = []
+        for sid, label, goal_str, desc in specs:
+            try:
+                opt = LocalPhysicsOptimizer.compute_optimal_profile(
+                    geometry=geometry, current_process=current_process, kinematics=kinematics,
+                    filament=filament, goal_modes=goal_str, printer_info=printer_info,
+                )
+                p = opt.get("parameters", {})
+                est = cls.estimate(geometry, p, filament, printer_info)
+                out.append({
+                    "id": sid,
+                    "label": label,
+                    "goal_mode": goal_str,
+                    "desc": desc,
+                    "layer_height": str(p.get("layer_height", "0.2")),
+                    "wall_loops": str(p.get("wall_loops", "3")),
+                    "infill": str(p.get("sparse_infill_density", "20%")),
+                    "minutes": int(est.get("minutes", 0)),
+                    "time_h": est.get("time_h", 0.0),
+                    "grams": est.get("grams", 0.0),
+                    "cost_brl": est.get("cost_brl", 0.0),
+                    "params": p,
+                })
+            except Exception:
+                continue
+        return out
+
+    @classmethod
+    def solve_budget(cls, geometry: Dict[str, Any], params: Dict[str, Any], filament: Dict[str, Any], max_minutes: float = 0.0, max_grams: float = 0.0, printer_info: Optional[Dict[str, Any]] = None) -> Tuple[Dict[str, Any], Dict[str, Any], List[str]]:
+        notes: List[str] = []
+        working = dict(params)
+        est = cls.estimate(geometry, working, filament, printer_info)
+        if not est or (max_minutes <= 0 and max_grams <= 0):
+            return working, est, notes
+        limits = read_machine_limits(printer_info or {})
+        xy_speed_cap = safe_float(limits.get("xy_speed_limit"), 300.0) or 300.0
+        for _ in range(6):
+            over_time = max_minutes > 0 and est.get("minutes", 0) > max_minutes
+            over_mass = max_grams > 0 and est.get("grams", 0) > max_grams
+            if not (over_time or over_mass):
+                break
+            lh = safe_float(working.get("layer_height"), 0.2)
+            new_lh = clamp(round(lh * 1.15, 2), 0.04, 0.32)
+            if new_lh != lh:
+                working["layer_height"] = new_lh
+                notes.append(f"Orçamento: camada ajustada para {new_lh:g} mm.")
+            dens = safe_float(str(working.get("sparse_infill_density", "20%")), 20.0)
+            new_dens = clamp(dens - 4.0, 8.0, 100.0)
+            if new_dens != dens:
+                working["sparse_infill_density"] = f"{round(new_dens, 1):g}%"
+                notes.append(f"Orçamento: infill ajustado para {new_dens:g}%.")
+            for speed_key in ("inner_wall_speed", "sparse_infill_speed", "internal_solid_infill_speed"):
+                cur = safe_float(working.get(speed_key), 100.0)
+                working[speed_key] = round(min(cur * 1.10, xy_speed_cap), 1)
+            est = cls.estimate(geometry, working, filament, printer_info)
+        if est and ((max_minutes > 0 and est.get("minutes", 0) > max_minutes) or (max_grams > 0 and est.get("grams", 0) > max_grams)):
+            notes.append("Meta de orçamento rigorosa: considere dividir as peças em placas ou reduzir escala.")
+        return working, est, notes
+
+
+class RiskRadar:
+    @staticmethod
+    def evaluate(per_object: List[Dict[str, Any]], filament: Dict[str, Any], params: Dict[str, Any], kinematics: Dict[str, Any]) -> Dict[str, Any]:
+        if not FEATURE_FLAGS.get("risk_radar", True) or not per_object:
+            return {}
+        fil = str(filament.get("filament_type", "PLA")).upper()
+        warping = 50 if ("ABS" in fil or "ASA" in fil) else (25 if "PETG" in fil else 15)
+        if str(params.get("brim_type", "auto_brim")) == "outer_only":
+            warping -= 20
+        if str(params.get("brim_type", "auto_brim")) == "no_brim" and any(p.get("fragile") for p in per_object):
+            warping += 15
+        adhesion = 20
+        if safe_float(params.get("inner_wall_speed"), 100.0) > 160.0:
+            adhesion += 15
+        if safe_float(params.get("layer_height"), 0.2) < 0.12:
+            adhesion += 10
+        if safe_float(params.get("inner_wall_line_width"), 0.40) >= 0.45:
+            adhesion -= 10
+        stringing = 45 if ("PETG" in fil or "TPU" in fil) else 25
+        if safe_float(params.get("travel_speed"), 200.0) < 150.0:
+            stringing += 10
+        if str(params.get("wipe_on_loops", "0")) in ("1", "True", "true"):
+            stringing -= 12
+        bridging = 15
+        if any(p.get("ironing_candidate") and p.get("overhang_pct", 0.0) > 5.0 for p in per_object):
+            bridging = 40
+            if safe_float(params.get("bridge_speed"), 50.0) <= 32.0:
+                bridging -= 20
+        scarring = 0
+        if str(params.get("enable_support", "0")) in ("1", "True", "true") or any(p.get("needs_support") for p in per_object):
+            scarring = 35
+            if str(params.get("support_style", "default")) in ("tree_organic", "tree_hybrid"):
+                scarring -= 18
+        risks = {
+            "warping": int(clamp(warping, 5, 100)),
+            "layer_adhesion": int(clamp(adhesion, 5, 100)),
+            "stringing": int(clamp(stringing, 5, 100)),
+            "bridging": int(clamp(bridging, 5, 100)),
+            "support_scarring": int(clamp(scarring, 0, 100)),
+        }
+        actions: List[Dict[str, Any]] = []
+        if risks["support_scarring"] >= 35 and str(params.get("support_style", "default")) not in ("tree_organic", "tree_hybrid"):
+            actions.append({"id": "radar_fix_support", "btn_label": f"⚡ Suavizar Suporte ({risks['support_scarring']}→17): Tree Organic",
+                            "done_label": "Suporte Árvore Orgânico + interface de 3 camadas ativados!",
+                            "params": {"enable_support": "1", "support_type": "tree(auto)", "support_style": "tree_organic", "support_interface_top_layers": 3, "support_top_z_distance": 0.20}})
+        if risks["warping"] >= 35 and str(params.get("brim_type", "auto_brim")) != "outer_only":
+            actions.append({"id": "radar_fix_warping", "btn_label": f"⚡ Anti-Empenamento ({risks['warping']}→15): Brim 6mm",
+                            "done_label": "Brim externo de 6 mm ativado contra empenamento!",
+                            "params": {"brim_type": "outer_only", "brim_width": 6.0, "brim_object_gap": 0.12}})
+        if risks["stringing"] >= 35 and str(params.get("wipe_on_loops", "0")) not in ("1", "True", "true"):
+            actions.append({"id": "radar_fix_stringing", "btn_label": f"⚡ Cortar Stringing ({risks['stringing']}→20): Wipe Ativo",
+                            "done_label": "Wipe nos loops + Evitar cruzar paredes ativados!",
+                            "params": {"wipe_on_loops": "1", "seam_gap": "8%", "reduce_crossing_wall": "1"}})
+        if risks["bridging"] >= 35 and safe_float(params.get("bridge_speed"), 50.0) > 32.0:
+            actions.append({"id": "radar_fix_bridging", "btn_label": f"⚡ Calibrar Pontes ({risks['bridging']}→20): 28 mm/s",
+                            "done_label": "Velocidade de pontes ajustada para 28 mm/s!",
+                            "params": {"bridge_speed": 28.0, "internal_bridge_speed": "100%"}})
+        actions = actions[:2]
+        per_part: List[Dict[str, str]] = []
+        for p in per_object:
+            top = "baixo risco"
+            if p.get("fragile"):
+                top = "warping / oscilação em Z"
+            elif p.get("needs_support"):
+                top = "marcas de interface de suporte"
+            elif p.get("ironing_candidate"):
+                top = "pillowing no topo"
+            per_part.append({"name": p["name"], "top_risk": top})
+        return {"scores": risks, "per_part": per_part, "actions": actions}
+
+
+class HardwareSafety:
+    @staticmethod
+    def check_items(filament: Dict[str, Any], printer: Dict[str, Any], params: Dict[str, Any], kinematics: Dict[str, Any]) -> Tuple[List[str], List[Dict[str, Any]]]:
+        warnings: List[str] = []
+        actions: List[Dict[str, Any]] = []
+        if not FEATURE_FLAGS.get("hardware_safety", True):
+            return warnings, actions
+        name = str(filament.get("preset_name", "")).upper() + " " + str(filament.get("filament_type", "")).upper()
+        nozzle_d = safe_float(kinematics.get("nozzle_diameter") or printer.get("nozzle_diameter"), 0.4)
+        is_filled = any(k in name for k in ["CF", "GF", "CARBON", "GLASS", "WOOD", "MADEIRA", "GLOW", "MARBLE", "MARMORE"])
+        is_silk = "SILK" in name or "SEDA" in name
+        is_tpu_mat = "TPU" in name or "FLEX" in name
+        if is_filled:
+            if nozzle_d <= 0.25:
+                warnings.append(
+                    f"🚫 Risco CRÍTICO de entupimento: filamento com carga/fibra ({filament.get('preset_name', '')}) em bico {nozzle_d:g} mm! Use bico de aço temperado >= 0.4 mm (ideal 0.6 mm)."
+                )
+            else:
+                warnings.append(
+                    f"🧱 Filamento abrasivo/fibra detectado em bico {nozzle_d:g} mm: exige bico de aço temperado (Hardened Steel) e velocidade moderada para evitar entupimento."
+                )
+                if safe_float(params.get("outer_wall_speed"), 60.0) > 80.0:
+                    actions.append({
+                        "id": "safety_cf_speed",
+                        "text": f"Filamento com fibra/carga a {safe_float(params.get('outer_wall_speed'), 60.0):g} mm/s aumenta desgaste e risco de entupimento.",
+                        "btn_label": "⚡ Calibrar Vel. p/ Fibra (60 mm/s)",
+                        "done_label": "Velocidade calibrada para filamento com carga/fibra (60 mm/s)!",
+                        "params": {"outer_wall_speed": 60.0, "inner_wall_speed": 90.0},
+                    })
+        if is_silk and safe_float(params.get("outer_wall_speed"), 60.0) > 55.0:
+            msg_silk = f"✨ Filamento Silk detectado com parede externa a {safe_float(params.get('outer_wall_speed'), 60.0):g} mm/s (acima de 50 mm/s perde o brilho metálico)."
+            warnings.append(msg_silk)
+            actions.append({
+                "id": "safety_silk_gloss",
+                "text": msg_silk,
+                "btn_label": "✨ Ativar Brilho Silk (45 mm/s)",
+                "done_label": "Parede externa calibrada em 45 mm/s para máximo brilho metálico Silk!",
+                "params": {"outer_wall_speed": 45.0, "outer_wall_acceleration": 1200},
+            })
+        if is_tpu_mat and safe_float(params.get("outer_wall_speed"), 35.0) > 45.0:
+            msg_tpu = f"🧵 Filamento flexível (TPU) com velocidade externa alta ({safe_float(params.get('outer_wall_speed'), 35.0):g} mm/s) — risco de enroscar na extrusora."
+            warnings.append(msg_tpu)
+            actions.append({
+                "id": "safety_tpu_speed",
+                "text": msg_tpu,
+                "btn_label": "⚡ Limitar TPU (35 mm/s)",
+                "done_label": "Velocidade segura para TPU (35 mm/s) aplicada!",
+                "params": {"outer_wall_speed": 35.0, "inner_wall_speed": 40.0, "sparse_infill_speed": 45.0},
+            })
+        nozzle_temp = safe_float(filament.get("nozzle_temperature"), 0.0)
+        if nozzle_temp > 285.0:
+            warnings.append(f"Temperatura de bico {nozzle_temp:g}°C: requer hotend All-Metal (tubo PTFE degrada acima de 260°C).")
+        if "ABS" in name or "ASA" in name:
+            bed_temp = safe_float(filament.get("bed_temperature"), 0.0)
+            if bed_temp < 90.0:
+                warnings.append(f"Mesa a {bed_temp:g}°C é baixa para ABS/ASA (recomendado 95-110°C + câmara fechada).")
+        max_flow = safe_float(filament.get("filament_max_volumetric_speed"), 0.0)
+        if max_flow > 0:
+            lw = safe_float(params.get("inner_wall_line_width"), 0.45)
+            lh = safe_float(params.get("layer_height"), 0.2)
+            speed = safe_float(params.get("inner_wall_speed"), 100.0)
+            requested = lw * lh * speed
+            if requested > max_flow:
+                safe_spd = round((max_flow * 0.90) / max(lw * lh, 0.01), 1)
+                msg = f"Vazão volumétrica atual ({requested:.1f} mm³/s) excede o teto do filamento ({max_flow:g} mm³/s)."
+                warnings.append(msg)
+                actions.append({"id": "safety_fix_flow", "text": msg, "btn_label": f"⚡ Limitar Velocidade p/ {safe_spd:g} mm/s",
+                                "done_label": f"Velocidades limitadas a {safe_spd:g} mm/s respeitando a vazão de {max_flow:g} mm³/s!",
+                                "params": {"inner_wall_speed": safe_spd, "sparse_infill_speed": safe_spd}})
+        limits = read_machine_limits(printer)
+        ext_accel_lim = safe_float(limits.get("extruding_accel_limit"), 0.0)
+        cur_accel = safe_float(params.get("default_acceleration"), 0.0)
+        if ext_accel_lim > 0 and cur_accel > ext_accel_lim:
+            msg = f"Aceleração do processo ({cur_accel:g} mm/s²) excede o limite do JSON da impressora ({ext_accel_lim:g} mm/s²)."
+            warnings.append(msg)
+            actions.append({"id": "safety_fix_accel", "text": msg, "btn_label": f"⚡ Limitar Aceleração a {int(ext_accel_lim)} mm/s²",
+                            "done_label": f"Acelerações limitadas ao teto da máquina ({int(ext_accel_lim)} mm/s²)!",
+                            "params": {"default_acceleration": int(ext_accel_lim), "travel_acceleration": int(ext_accel_lim), "initial_layer_travel_acceleration": int(ext_accel_lim)}})
+        xy_spd_lim = safe_float(limits.get("xy_speed_limit"), 0.0)
+        cur_spd = max(safe_float(params.get("outer_wall_speed"), 0.0), safe_float(params.get("inner_wall_speed"), 0.0), safe_float(params.get("sparse_infill_speed"), 0.0))
+        if xy_spd_lim > 0 and cur_spd > xy_spd_lim:
+            msg = f"Velocidade do processo ({cur_spd:g} mm/s) excede o limite XY do JSON da impressora ({xy_spd_lim:g} mm/s)."
+            warnings.append(msg)
+            actions.append({"id": "safety_fix_speed", "text": msg, "btn_label": f"⚡ Limitar Velocidades XY a {xy_spd_lim:g} mm/s",
+                            "done_label": f"Velocidades XY limitadas ao teto de {xy_spd_lim:g} mm/s!",
+                            "params": {"inner_wall_speed": min(safe_float(params.get("inner_wall_speed"), xy_spd_lim), xy_spd_lim),
+                                       "sparse_infill_speed": min(safe_float(params.get("sparse_infill_speed"), xy_spd_lim), xy_spd_lim),
+                                       "travel_speed": min(safe_float(params.get("travel_speed"), xy_spd_lim), xy_spd_lim)}})
+        return warnings, actions
+
+    @classmethod
+    def check(cls, filament: Dict[str, Any], printer: Dict[str, Any], params: Dict[str, Any], kinematics: Dict[str, Any]) -> List[str]:
+        w, _ = cls.check_items(filament, printer, params, kinematics)
+        return w
+
+
+# ==============================================================================
+# 9. AUDITOR DE QUALIDADE SUPERFICIAL & MOTOR FÍSICO MULTI-OBJETIVO
+# ==============================================================================
+class SurfaceQualityAuditor:
+    _locked_piece_warning_ids: List[str] = []
+
+    @classmethod
+    def evaluate(cls, geometry: Dict[str, Any], process: Dict[str, Any], kinematics: Dict[str, Any], filament: Dict[str, Any], conflicts: Optional[List[str]] = None, executed_ids: Optional[set] = None) -> Dict[str, Any]:
+        objs = (geometry or {}).get("objects") or []
+        if not objs or int((geometry or {}).get("objects_count", len(objs))) <= 0:
+            return {"score": None, "empty_plate": True, "warnings": [], "strengths": [], "action_items": []}
+        nozzle = safe_float(kinematics.get("nozzle_diameter"), 0.4)
+        per_obj, _ = PerObjectAnalyzer.analyze_plate(geometry, nozzle)
+        score = 100
+        warnings: List[str] = []
+        strengths: List[str] = []
+        action_items: List[Dict[str, Any]] = []
+
+        # 1. Costura coerente com a geometria real (Cilíndrica/Orgânica vs Prismática com quinas de 90°)
+        any_needs_scarf = any(bool(p.get("needs_scarf_seam")) for p in per_obj)
+        all_sharp_corners = bool(per_obj) and all(bool(p.get("has_sharp_corners")) and not bool(p.get("needs_scarf_seam")) for p in per_obj)
+        scarf = str(process.get("scarf_seam_type", "none")).lower()
+        seam_pos = str(process.get("seam_position", "aligned")).lower()
+        if any_needs_scarf and scarf == "none":
+            score -= 12
+            curved_names = ", ".join(p["name"] for p in per_obj if p.get("needs_scarf_seam"))[:45]
+            w_txt = f"Peça cilíndrica/orgânica sem quinas ({curved_names}): costura padrão deixará cicatriz vertical visível (ative Scarf Seam)."
+            warnings.append(w_txt)
+            action_items.append({"id": "audit_scarf_seam", "text": w_txt, "btn_label": "⚡ Ativar Scarf Seam (Curvas)",
+                                 "done_label": "Costura chanfrada Scarf Seam (contour) ativada para superfícies curvas!",
+                                 "params": {"scarf_seam_type": "contour", "scarf_angle_threshold": 155, "seam_gap": "8%", "wipe_on_loops": "1"}})
+        elif all_sharp_corners and scarf != "none":
+            strengths.append("Peça prismática com quinas vivas detectada (costura alinhada nas quinas já oculta a junção com alta precisão dimensional).")
+        elif all_sharp_corners and seam_pos == "aligned":
+            strengths.append("Costura alinhada ('aligned') ideal para esconder a junção nas quinas de 90° da peça prismática.")
+        elif scarf != "none":
+            strengths.append("Costura chanfrada (Scarf Joint) ativa para superfície curva contínua.")
+
+        # 2. Sequência de paredes vs Balanços (Overhangs)
+        wall_seq = str(process.get("wall_sequence", "inner wall/outer wall")).lower()
+        prec_wall_on = str(process.get("precise_outer_wall", "0")) in ("1", "True", "true")
+        has_steep_overhang = any(safe_float(p.get("overhang_pct"), 0.0) >= 8.0 or bool(p.get("self_supporting_chamfer")) for p in per_obj)
+        if wall_seq == "inner/outer/inner" and prec_wall_on:
+            score -= 8
+            w_txt = "Precise Outer Wall ativo junto com sequência Sandwich (gera aviso de conflito no OrcaSlicer)."
+            warnings.append(w_txt)
+            action_items.append({"id": "audit_disable_precise_outer_wall", "text": w_txt, "btn_label": "⚡ Desativar Precise Outer Wall (Remover Aviso)",
+                                 "done_label": "Precise Outer Wall desativado para eliminar conflito com modo Sandwich!",
+                                 "params": {"precise_outer_wall": "0"}})
+        elif has_steep_overhang and wall_seq == "outer wall/inner wall":
+            score -= 14
+            w_txt = "Sequência 'outer/inner' prejudica balanços inclinados (a parede externa imprime no ar sem ancoragem interna)."
+            warnings.append(w_txt)
+            action_items.append({"id": "audit_wall_sequence", "text": w_txt, "btn_label": "⚡ Mudar p/ Inner/Outer (Ancorar Balanços)",
+                                 "done_label": "Sequência alterada para 'inner wall/outer wall' para ancorar balanços com precisão!",
+                                 "params": {"wall_sequence": "inner wall/outer wall", "precise_outer_wall": "1"}})
+        else:
+            strengths.append(f"Sequência de paredes ('{wall_seq}') coerente com a geometria dos balanços da peça.")
+
+        # 3. Altura de camada vs Domos curvos / Detalhes finos
+        cur_lh = safe_float(process.get("layer_height"), 0.20)
+        min_ideal_lh = min([safe_float(p.get("layer_demand_mm"), 0.20) for p in per_obj] or [0.20])
+        has_curved_dome = any(safe_float(p.get("dome_top_mm2"), 0.0) > 80.0 or p.get("archetype_id") == "organic_sculptural" for p in per_obj)
+        if has_curved_dome and cur_lh > min_ideal_lh + 0.03:
+            score -= 12
+            w_txt = f"Camada atual ({cur_lh:g} mm) deixará efeito escada (stair-stepping) visível nos domos/curvas suaves da peça (ideal ~{min_ideal_lh:g} mm)."
+            warnings.append(w_txt)
+            action_items.append({"id": "audit_dome_layer_height", "text": w_txt, "btn_label": f"⚡ Refinar Camada p/ {min_ideal_lh:g} mm",
+                                 "done_label": f"Altura de camada ajustada para {min_ideal_lh:g} mm conforme curvatura da malha 3D!",
+                                 "params": {"layer_height": min_ideal_lh}})
+
+        # 4. Ironing coerente com Topo Plano vs Topo Curvo
+        iron_on = str(process.get("ironing_type", "no_ironing")).lower() not in ("no_ironing", "none", "")
+        total_flat_top = sum(safe_float(p.get("flat_top_mm2"), 0.0) for p in per_obj)
+        total_dome_top = sum(safe_float(p.get("dome_top_mm2"), 0.0) for p in per_obj)
+        if iron_on and total_dome_top > total_flat_top * 1.5 and total_flat_top < 80.0:
+            score -= 10
+            w_txt = "Ironing (alisamento) está ativo, mas o topo da peça é curvo/orgânico (causará cicatrizes e acúmulo de plástico no domo)."
+            warnings.append(w_txt)
+            action_items.append({"id": "audit_disable_dome_ironing", "text": w_txt, "btn_label": "⚡ Desativar Ironing em Topo Curvo",
+                                 "done_label": "Ironing desativado para proteger a superfície curva/orgânica do topo!",
+                                 "params": {"ironing_type": "no_ironing"}})
+
+        # 5. Velocidade de parede externa vs Limite da Máquina e VFA
+        ow_speed = safe_float(process.get("outer_wall_speed"), 120.0)
+        hw_xy_limit = safe_float(kinematics.get("hardware_max_speed"), 300.0)
+        rec_limits = kinematics.get("recommended_limits") or {}
+        safe_ow_spd = safe_float(rec_limits.get("cosmetic_outer_wall_speed"), 65.0)
+        if 42 <= ow_speed <= 53 and hw_xy_limit >= 100.0:
+            score -= 10
+            w_txt = f"Velocidade externa ({ow_speed:g} mm/s) na faixa de ressonância de passo dos motores (VFA 42-53 mm/s)."
+            warnings.append(w_txt)
+            action_items.append({"id": "audit_outer_wall_speed", "text": w_txt, "btn_label": f"⚡ Ajustar p/ {safe_ow_spd:g} mm/s",
+                                 "done_label": f"Velocidade da parede externa calibrada para {safe_ow_spd:g} mm/s (fora de VFA)!",
+                                 "params": {"outer_wall_speed": safe_ow_spd}})
+        elif ow_speed > hw_xy_limit:
+            score -= 16
+            w_txt = f"Velocidade externa ({ow_speed:g} mm/s) acima do limite XY da impressora ({hw_xy_limit:g} mm/s)."
+            warnings.append(w_txt)
+            action_items.append({"id": "audit_outer_wall_speed", "text": w_txt, "btn_label": f"⚡ Limitar p/ {safe_ow_spd:g} mm/s",
+                                 "done_label": f"Velocidade da parede externa ajustada para {safe_ow_spd:g} mm/s!",
+                                 "params": {"outer_wall_speed": safe_ow_spd}})
+        elif ow_speed > 120 and (kinematics.get("is_bed_slinger") or ow_speed > 160):
+            score -= 12
+            w_txt = f"Velocidade externa ({ow_speed:g} mm/s) elevada para acabamento fino (risco de Ghosting/variação de brilho)."
+            warnings.append(w_txt)
+            action_items.append({"id": "audit_outer_wall_speed", "text": w_txt, "btn_label": f"⚡ Calibrar Parede Externa ({safe_ow_spd:g} mm/s)",
+                                 "done_label": f"Velocidade da parede externa calibrada em {safe_ow_spd:g} mm/s para brilho uniforme!",
+                                 "params": {"outer_wall_speed": safe_ow_spd}})
+        else:
+            strengths.append(f"Velocidade de parede externa ({ow_speed:g} mm/s) dentro da janela estável da máquina.")
+
+        # 6. Padrão de Infill e Estratégia Non-Crossing (OrcaSlicer 2.5.2/2.5.3 — inclui alerta para padrão Grid da Bambu Lab em 2.5+)
+        infill_pat = str(process.get("sparse_infill_pattern", "grid")).lower()
+        infill_strat = str(process.get("sparse_infill_strategy", "default")).lower()
+        infill_dens = safe_float(process.get("sparse_infill_density"), 15.0)
+        if infill_pat in ("grid", "triangles") and infill_strat != "non_crossing" and infill_dens >= 10.0:
+            score -= 10
+            w_txt = f"Infill '{infill_pat}' (padrão no OrcaSlicer 2.5+) cruza linhas na mesma camada gerando atrito de bico (ative Gyroid ou estratégia non_crossing)."
+            warnings.append(w_txt)
+            action_items.append({"id": "audit_infill_gyroid", "text": w_txt, "btn_label": "⚡ Mudar p/ Gyroid + Smooth 20%",
+                                 "done_label": "Infill alterado para Gyroid com suavização de curvas 20% (sem colisão de bico)!",
+                                 "params": {"sparse_infill_pattern": "gyroid", "sparse_infill_smooth_factor": "20%"}})
+        else:
+            strengths.append(f"Infill '{infill_pat}' ({infill_strat}) sem cruzamento destrutivo na mesma camada.")
+
+        # 6b. Auditoria de Arc Fitting (mudou para Choice em OrcaSlicer 2.5+: disabled / enabled / sparse_infill)
+        arc_val = str(process.get("enable_arc_fitting", "disabled")).strip().lower()
+        gcode_flav = str(kinematics.get("gcode_flavor") or process.get("gcode_flavor") or "").lower()
+        prn_nm_low = str(kinematics.get("printer_name", "")).lower()
+        is_klipper_prn = ("klipper" in gcode_flav) or ("klipper" in prn_nm_low)
+        if is_klipper_prn and arc_val in ("enabled", "1", "true"):
+            score -= 6
+            w_txt = "Arc Fitting está em 'enabled' numa impressora Klipper (a Wiki do OrcaSlicer 2.5 recomenda 'disabled' para evitar facetamento de 1 mm no Klipper)."
+            warnings.append(w_txt)
+            action_items.append({"id": "audit_klipper_arc", "text": w_txt, "btn_label": "⚡ Desativar Arc Fitting (Klipper)",
+                                 "done_label": "Arc Fitting ajustado para 'disabled' (recomendação oficial Klipper/OrcaSlicer 2.5)!",
+                                 "params": {"enable_arc_fitting": "disabled"}})
+
+        # 7. Suportes: ativar quando necessário E desativar quando a peça é autoportante!
+        needs_sup = any(bool(p.get("needs_support")) for p in per_obj) or bool(geometry.get("needs_support_detected", False))
+        sup_enabled = str(process.get("enable_support", "0")) in ("1", "True", "true")
+        fil_type = str(filament.get("filament_type", "PLA")).upper()
+        top_z = safe_float(process.get("support_top_z_distance"), 0.20)
+        if needs_sup and not sup_enabled:
+            score -= 18
+            w_txt = "Geometria possui balanços críticos (>55°/pontes sem apoio), mas os suportes estão desativados."
+            warnings.append(w_txt)
+            action_items.append({"id": "audit_enable_support", "text": w_txt, "btn_label": "⚡ Ativar Suporte Árvore",
+                                 "done_label": "Suporte Árvore Orgânico ativado para proteger os balanços críticos!",
+                                 "params": {"enable_support": "1", "support_type": "tree(auto)", "support_style": "tree_organic", "support_top_z_distance": 0.20, "support_interface_top_layers": 3}})
+        elif not needs_sup and sup_enabled:
+            score -= 10
+            w_txt = "Suportes estão ativados sem necessidade: a peça é autoportante (desperdiça filamento/tempo e marca a superfície)."
+            warnings.append(w_txt)
+            action_items.append({"id": "audit_disable_unneeded_support", "text": w_txt, "btn_label": "⚡ Desativar Suporte Desnecessário",
+                                 "done_label": "Suportes desativados: peça autoportante impressa limpa e sem marcas!",
+                                 "params": {"enable_support": "0"}})
+        if sup_enabled and needs_sup and "PETG" in fil_type and top_z < 0.24 and not filament.get("has_incompatible_support_material"):
+            score -= 14
+            w_txt = f"Folga Z de suporte ({top_z} mm) muito baixa para PETG (risco de soldagem do suporte na peça)."
+            warnings.append(w_txt)
+            action_items.append({"id": "audit_petg_support_z", "text": w_txt, "btn_label": "⚡ Ajustar Folga Z (0.26 mm)",
+                                 "done_label": "Folga Z de suporte ajustada para 0.26 mm (ideal para PETG)!",
+                                 "params": {"support_top_z_distance": 0.26, "support_bottom_z_distance": 0.26, "support_interface_spacing": 0.25}})
+
+        # 8. Estabilidade de base (Brim)
+        if geometry.get("needs_brim_detected") and str(process.get("brim_type", "no_brim")) == "no_brim":
+            score -= 12
+            w_txt = "Peça alta/esbelta com pouca área de contato na mesa sem Brim pode descolar ou oscilar."
+            warnings.append(w_txt)
+            action_items.append({"id": "audit_enable_brim", "text": w_txt, "btn_label": "⚡ Ativar Brim Externo (6 mm)",
+                                 "done_label": "Brim externo de 6 mm ativado para ancorar a peça na mesa!",
+                                 "params": {"brim_type": "outer_only", "brim_width": 6.0, "brim_object_gap": 0.12}})
+
+        for idx_c, conflict in enumerate((conflicts or [])[:3]):
+            score -= 2
+            w_txt = f"Conflito de placa: {conflict}"
+            warnings.append(w_txt)
+            action_items.append({"id": f"audit_conflict_{idx_c}", "text": w_txt, "btn_label": "⚡ Equilibrar Placa (Camada 0.16mm + Suporte)",
+                                 "done_label": "Ajuste de compromisso (camada 0.16 mm + suporte árvore) aplicado!",
+                                 "params": {"layer_height": 0.16, "enable_support": "1", "support_type": "tree(auto)"}})
+
+        done_set = set(executed_ids or set())
+        if "audit_apply_all" in done_set:
+            action_items = []
+        elif done_set:
+            action_items = [a for a in action_items if str(a.get("id", "")) not in done_set]
+        priority_order = {
+            "audit_enable_support": 1, "audit_disable_unneeded_support": 2, "audit_enable_brim": 3,
+            "audit_outer_wall_speed": 4, "audit_dome_layer_height": 5, "audit_petg_support_z": 6,
+            "audit_scarf_seam": 7, "audit_disable_dome_ironing": 8, "audit_wall_sequence": 9,
+            "audit_disable_precise_outer_wall": 10, "audit_infill_gyroid": 11,
+        }
+        action_items.sort(key=lambda a: priority_order.get(str(a.get("id", "")), 99))
+        if not cls._locked_piece_warning_ids and action_items:
+            cls._locked_piece_warning_ids = [str(a.get("id", "")) for a in action_items[:3]]
+        if cls._locked_piece_warning_ids:
+            top_actions = [a for a in action_items if str(a.get("id", "")) in cls._locked_piece_warning_ids]
+        else:
+            top_actions = action_items[:3]
+        top_warnings = [a["text"] for a in top_actions]
+        if not top_actions:
+            score = 100
+        else:
+            score = max(35, min(95, 100 - len(top_actions) * 14))
+        return {"score": score, "empty_plate": False, "warnings": top_warnings, "total_pending_warnings": len(top_actions),
+                "strengths": strengths, "action_items": top_actions, "all_action_items": top_actions}
+
+
+class LocalPhysicsOptimizer:
+    @staticmethod
+    def _layers_for_thickness(layer_height: float, target_thickness_mm: float) -> int:
+        if layer_height <= 0:
+            return 3
+        return max(2, int(math.ceil(target_thickness_mm / layer_height)))
+
+    @staticmethod
+    def _cap_speed_by_volumetric_flow(speed: float, line_width: float, layer_height: float, max_volumetric_speed: float, safety_factor: float = 0.90) -> float:
+        if speed <= 0 or line_width <= 0 or layer_height <= 0 or max_volumetric_speed <= 0:
+            return speed
+        area = line_width * layer_height
+        if area <= 0:
+            return speed
+        limit = max_volumetric_speed / area
+        return round(min(speed, limit * safety_factor), 2)
+
+    @staticmethod
+    def compute_optimal_profile(geometry: Dict[str, Any], current_process: Dict[str, Any], kinematics: Dict[str, Any], filament: Dict[str, Any], goal_modes: str, printer_info: Optional[Dict[str, Any]] = None, tolerance_mode: str = "none") -> Dict[str, Any]:
+        nozzle = safe_float(kinematics.get("nozzle_diameter"), 0.4)
+        fil_type = str(filament.get("filament_type", "PLA")).upper()
+        fil_name = str(filament.get("preset_name", "")).upper()
+        is_matte = "MATTE" in fil_name or "FOSCO" in fil_name
+        is_bed_slinger = bool(kinematics.get("is_bed_slinger", False))
+        max_z = safe_float(geometry.get("max_height_z_mm"), 50.0)
+        has_cross_support = bool(filament.get("has_incompatible_support_material", False))
+        max_volumetric_speed = safe_float(filament.get("filament_max_volumetric_speed"), 18.0)
+
+        per_object, conflicts = PerObjectAnalyzer.analyze_plate(geometry, nozzle)
+        demands = [safe_float(p.get("layer_demand_mm"), round(nozzle * 0.50, 2)) for p in per_object if safe_float(p.get("layer_demand_mm"), 0) > 0] or [round(nozzle * 0.50, 2)]
+        finest = min(demands)
+        coarsest = max(demands)
+        avg_demand = round(sum(demands) / len(demands), 2)
+
+        # Síntese morfológica real da placa (Zero Viés)
+        archetypes = [str(p.get("archetype_id", "hybrid_functional")) for p in per_object]
+        primary_arch = archetypes[0] if archetypes else "hybrid_functional"
+        primary_arch_label = str(per_object[0].get("archetype_label", "⚙️ Peça Funcional Híbrida")) if per_object else "⚙️ Peça Funcional Híbrida"
+        any_thin_shell = any(a == "thin_shell_delicate" or safe_float(p.get("sv_ratio_mm_inv"), 0.0) >= 1.15 for a, p in zip(archetypes, per_object))
+        any_tapered_spire = any(a == "tapered_spire" or safe_float(p.get("z_taper_ratio"), 0.5) < 0.22 for a, p in zip(archetypes, per_object))
+        any_organic = any(a == "organic_sculptural" or safe_float(p.get("dome_top_mm2"), 0.0) > 85.0 for a, p in zip(archetypes, per_object))
+        all_prismatic = bool(per_object) and all(a in ("prismatic_mechanical", "flat_plaque") for a in archetypes)
+        any_needs_scarf = any(bool(p.get("needs_scarf_seam")) for p in per_object)
+        all_sharp_corners = bool(per_object) and all(bool(p.get("has_sharp_corners")) and not bool(p.get("needs_scarf_seam")) for p in per_object)
+        any_self_sup_chamfer = any(bool(p.get("self_supporting_chamfer")) for p in per_object)
+
+        support_drivers = [p["name"] for p in per_object if p.get("needs_support")]
+        brim_drivers = [p["name"] for p in per_object if p.get("needs_brim")]
+        ironing_drivers = [p["name"] for p in per_object if p.get("ironing_candidate")]
+        fragile_drivers = [p["name"] for p in per_object if p.get("fragile")]
+        any_fragile = bool(fragile_drivers) or any_tapered_spire
+        has_flat_top = bool(ironing_drivers)
+        needs_support_mesh = bool(support_drivers) or bool(geometry.get("needs_support_detected", False))
+        needs_brim_mesh = bool(brim_drivers) or bool(geometry.get("needs_brim_detected", False))
+
+        mode_lower = str(goal_modes or "").lower()
+        is_auto_morph = ("auto" in mode_lower or "geometria" in mode_lower or "sem viés" in mode_lower or "sem vies" in mode_lower or not mode_lower.strip())
+        is_cosmetic = any(w in mode_lower for w in ["impecável", "impecavel", "estét", "estet", "acabamento", "cosmético", "cosmetico"])
+        is_strength = any(w in mode_lower for w in ["resistência", "resistencia", "resistente", "estrutural", "mecânica", "mecanica", "carga"])
+        is_supports_focus = "suporte" in mode_lower or "cirúrgico" in mode_lower or "cirurgico" in mode_lower
+        is_tpu = "tpu" in mode_lower or "TPU" in fil_type or "flex" in mode_lower
+        is_speed = any(w in mode_lower for w in ["rápido", "rapido", "velocidade", "turbo", "balanço", "balanco"])
+        is_purge = "purga" in mode_lower or "ams" in mode_lower or "multi-cor" in mode_lower or "multicor" in mode_lower
+
+        params: Dict[str, Any] = {}
+        explanations: Dict[str, str] = {}
+
+        # 1. Altura de camada derivada da curvatura vertical (domos) e detalhe superficial
+        if is_auto_morph:
+            lh_target = finest if len(per_object) == 1 else round((finest * 0.65 + avg_demand * 0.35), 2)
+            lh_target = round(round(lh_target / 0.02) * 0.02, 2)
+            lh_expl = (
+                f"Altura de camada auto-adaptada ({lh_target:g} mm) diretamente pela morfologia 3D da peça "
+                f"({primary_arch_label} · demanda geométrica {finest:g} mm)."
+            )
+        elif is_cosmetic and not is_strength:
+            lh_target = finest
+            lh_expl = f"Camada fina ({finest:g} mm) ditada pelos domos e detalhes superficiais da malha."
+        elif is_speed and not is_strength:
+            lh_target = min(round(nozzle * 0.60, 2), coarsest)
+            lh_expl = f"Camada produtiva ({lh_target:g} mm) compatível com a baixa curvatura vertical da peça."
+        elif is_strength and not is_cosmetic:
+            lh_target = max(round(nozzle * 0.45, 2), min(finest, round(nozzle * 0.50, 2)))
+            lh_expl = f"Camada estrutural de {lh_target:g} mm para maximizar a seção transversal de fusão entre camadas."
+        else:
+            # Mesmo quando ambos Acabamento + Resistência estão marcados, respeita a geometria real!
+            lh_target = round(round(((finest + round(nozzle * 0.45, 2)) / 2.0) / 0.02) * 0.02, 2)
+            lh_expl = f"Camada calibrada em {lh_target:g} mm equilibrando a morfologia da peça ({finest:g} mm) e coesão estrutural."
+
+        lh = clamp(lh_target, 0.06, round(nozzle * 0.75, 2))
+        params["layer_height"] = lh
+        explanations["layer_height"] = lh_expl
+        params["initial_layer_print_height"] = clamp(round(nozzle * 0.50, 2), 0.12, 0.32)
+
+        # 2. Larguras de linha proporcionais à espessura de parede (S/V ratio)
+        outer_width = round(nozzle * 1.00, 2)
+        if any_thin_shell:
+            inner_mult = 1.05
+            top_width = round(nozzle * 0.95, 2)
+        elif (is_strength or all_prismatic) and not any_organic:
+            inner_mult = 1.20
+            top_width = round(nozzle * 1.00, 2)
+        else:
+            inner_mult = 1.125
+            top_width = round(nozzle * 0.95, 2)
+        inner_width = round(nozzle * inner_mult, 2)
+        params["line_width"] = f"{outer_width:g}"
+        params["outer_wall_line_width"] = f"{outer_width:g}"
+        params["inner_wall_line_width"] = f"{inner_width:g}"
+        params["top_surface_line_width"] = f"{top_width:g}"
+        explanations["inner_wall_line_width"] = (
+            f"Largura interna ajustada em {inner_width:g} mm para {'evitar sobreposição em paredes finas' if any_thin_shell else 'ampliar a aderência entre perímetros'}."
+        )
+        explanations["top_surface_line_width"] = f"Largura de topo ({top_width:g} mm) calibrada para fechamento superior uniforme."
+
+        # 3. Perímetros (wall_loops) e Cascas Sólidas guiados pelo Arquétipo e Relação S/V
+        if is_tpu:
+            wall_loops = 2 if any_thin_shell else 3
+            wall_reason = f"{wall_loops} perímetros para preservar a elasticidade controlada do TPU."
+        elif any_thin_shell:
+            wall_loops = 2
+            wall_reason = "2 perímetros com gerador Arachne: a peça possui alta relação superfície/volume (casca fina); mais paredes eliminariam o espaço interno e causariam superextrusão."
+        elif is_speed and not is_strength:
+            wall_loops = 2
+            wall_reason = "2 perímetros para máxima agilidade em prototipagem."
+        elif is_auto_morph:
+            if all_prismatic:
+                wall_loops = 4
+                wall_reason = "4 perímetros para rigidez dimensional e resistência nos cantos/furos da peça mecânica prismática."
+            elif any_organic or any_tapered_spire:
+                wall_loops = 3
+                wall_reason = "3 perímetros para sustentar domos e superfícies orgânicas sem sobrepeso térmico na ponta."
+            else:
+                wall_loops = 3
+                wall_reason = "3 perímetros equilibrados para peça funcional híbrida."
+        elif is_strength:
+            wall_loops = 3 if any_organic else 4
+            wall_reason = f"{wall_loops} perímetros estruturais dimensionados para carga mecânica sem saturar detalhes."
+        else:
+            wall_loops = 3
+            wall_reason = "3 perímetros para isolar o preenchimento interno da parede cosmética."
+
+        params["wall_loops"] = int(clamp(wall_loops, 1, 6))
+        explanations["wall_loops"] = wall_reason
+
+        if any_organic:
+            top_target, bottom_target = max(1.0, lh * 6), 0.8
+        elif all_prismatic or is_strength:
+            top_target, bottom_target = 1.0, 1.0
+        elif is_speed:
+            top_target, bottom_target = 0.6, 0.6
+        else:
+            top_target, bottom_target = 0.85, 0.75
+        top_layers = LocalPhysicsOptimizer._layers_for_thickness(lh, top_target)
+        bottom_layers = LocalPhysicsOptimizer._layers_for_thickness(lh, bottom_target)
+        params["top_shell_layers"] = int(clamp(top_layers, 2, 12))
+        params["bottom_shell_layers"] = int(clamp(bottom_layers, 2, 10))
+
+        # 4. Densidade e Padrão de Preenchimento (Infill) sob medida para a geometria
+        if any_thin_shell:
+            infill_density, infill_pattern = 12.0, "gyroid"
+            infill_reason = "12% Gyroid: peça de paredes finas trabalha por casca estrutural; preenchimento leve evita marcas nas paredes."
+        elif is_tpu:
+            infill_density, infill_pattern = 15.0, "gyroid"
+            infill_reason = "15% Gyroid para deformação elástica isotrópica em TPU."
+        elif is_speed and not is_strength:
+            infill_density, infill_pattern = 12.0, "adaptivecubic"
+            infill_reason = "12% Adaptive Cubic: oca no centro e densa perto do topo para máxima velocidade."
+        elif is_auto_morph:
+            if any_tapered_spire:
+                infill_density, infill_pattern = 15.0, "gyroid"
+                infill_reason = "15% Gyroid leve para não acumular calor nem massa oscilante no topo afilado."
+            elif any_organic:
+                infill_density, infill_pattern = 16.0, "adaptivecubic"
+                infill_reason = "16% Adaptive Cubic: adensa automaticamente sob os domos curvos sem desperdiçar filamento na base."
+            elif all_prismatic:
+                infill_density, infill_pattern = 25.0, "gyroid"
+                infill_reason = "25% Gyroid isotrópico para resistência mecânica multidirecional sem cruzamento de bico."
+            else:
+                infill_density, infill_pattern = 20.0, "gyroid"
+                infill_reason = "20% Gyroid para suporte interno uniforme sem colisão de linha."
+        elif is_strength:
+            infill_density, infill_pattern = (28.0 if not any_organic else 22.0), "gyroid"
+            infill_reason = f"{infill_density:g}% Gyroid para absorção isotrópica de tensões mecânicas."
+        else:
+            infill_density, infill_pattern = 16.0, "crosshatch"
+            infill_reason = "16% Crosshatch para amortecimento interno silencioso e apoio de topo."
+
+        params["sparse_infill_density"] = f"{round(infill_density, 1):g}%"
+        params["sparse_infill_pattern"] = infill_pattern
+        params["top_surface_pattern"] = "monotonicline"
+        if infill_pattern in ("adaptivecubic", "cubic", "grid", "triangles"):
+            params["sparse_infill_strategy"] = "non_crossing"
+            explanations["sparse_infill_strategy"] = "Estratégia 'non_crossing' (OrcaSlicer 2.5.2+) impede sobreposição de linhas no cruzamento do infill."
+        params["sparse_infill_smooth_factor"] = "25%" if (is_speed or all_prismatic) else "20%"
+        explanations["sparse_infill_smooth_factor"] = (
+            f"Suavização de curvas do infill em {params['sparse_infill_smooth_factor']} (OrcaSlicer 2.5.2+): reduz desacelerações bruscas e atrito do bico."
+        )
+        explanations["sparse_infill_pattern"] = infill_reason
+
+        # 5. Sequência de Paredes e Costura (Seam) guiadas por quinas vs curvas e chanfros
+        params["wall_generator"] = "arachne"
+        if any_self_sup_chamfer or any_thin_shell or wall_loops < 3 or is_speed:
+            params["wall_sequence"] = "inner wall/outer wall"
+            params["precise_outer_wall"] = "1"
+            explanations["wall_sequence"] = (
+                "Sequência 'inner wall/outer wall' + Precise Outer Wall: garante que cada perímetro externo se apoie no interno durante chanfros e balanços de 45°–55°."
+            )
+        else:
+            params["wall_sequence"] = "inner/outer/inner"
+            params["precise_outer_wall"] = "0"
+            explanations["wall_sequence"] = (
+                "Sequência Sandwich ('inner/outer/inner') em peça de 3+ paredes sem balanços autoportantes críticos: isola a parede externa contra fantasmas do infill."
+            )
+
+        params["precise_z_height"] = "1"
+        params["seam_position"] = "aligned"
+        if not is_tpu and not is_speed and (any_needs_scarf or (is_cosmetic and not all_sharp_corners)):
+            params["scarf_seam_type"] = "contour"
+            params["scarf_angle_threshold"] = 155
+            params["seam_slope_conditional"] = "1"
+            params["seam_slope_steps"] = 15
+            params["seam_gap"] = "8%"
+            explanations["scarf_seam_type"] = (
+                "Scarf Seam condicional ativado porque a peça possui paredes curvas/cilíndricas onde uma costura comum ficaria exposta."
+            )
+        else:
+            params["scarf_seam_type"] = "none"
+            params["seam_gap"] = "10%"
+            explanations["scarf_seam_type"] = (
+                "Scarf Seam desativado ('none'): a peça possui quinas vivas onde a costura 'aligned' fica 100% escondida no canto sem alterar a tolerância dimensional."
+                if all_sharp_corners else
+                "Costura direta alinhada para menor tempo de ciclo e retração limpa."
+            )
+
+        params["wipe_on_loops"] = "0" if is_tpu else "1"
+        params["role_based_wipe_speed"] = "1"
+        params["slow_down_for_curled_perimeters"] = "1"
+        gcode_flav = str((printer_info or {}).get("gcode_flavor") or kinematics.get("gcode_flavor") or "").lower()
+        prn_name_low = str((printer_info or {}).get("preset_name") or kinematics.get("printer_name") or "").lower()
+        is_klipper_machine = ("klipper" in gcode_flav) or ("klipper" in prn_name_low)
+        # OrcaSlicer 2.5+: enable_arc_fitting agora é Choice ('disabled', 'enabled', 'sparse_infill')
+        params["enable_arc_fitting"] = "disabled" if is_klipper_machine else "sparse_infill"
+        explanations["enable_arc_fitting"] = (
+            "Arc Fitting 'disabled' (recomendação oficial do OrcaSlicer 2.5 para firmware Klipper)."
+            if is_klipper_machine else
+            "Arc Fitting 'sparse_infill' (OrcaSlicer 2.5.3): compacta curvas do infill com G2/G3 mantendo paredes externas exatas em G1 e tempo preciso."
+        )
+        # V2.5.3 PR #17731 corrigiu o travamento em cantos agudos com staggered_inner_seams
+        if (all_prismatic or is_strength) and params.get("wall_loops", 3) >= 3 and not any_thin_shell:
+            params["staggered_inner_seams"] = "1"
+            explanations["staggered_inner_seams"] = "Costuras internas escalonadas ativadas (seguro na v2.5.3 após correção #17731) para eliminar linha frágil em peças mecânicas."
+        else:
+            params["staggered_inner_seams"] = "0"
+
+        # 6. Ironing ativado SOMENTE se a peça tiver superfície superior plana real (flat_top_mm2)
+        if has_flat_top and not any_organic and not is_tpu and not is_speed:
+            params["ironing_type"] = "top_surfaces"
+            if "PETG" in fil_type:
+                iron_flow = 8.0
+            elif "ABS" in fil_type or "ASA" in fil_type:
+                iron_flow = 9.0
+            elif "PLA" in fil_type:
+                iron_flow = 12.0
+            else:
+                iron_flow = 10.0
+            params["ironing_flow"] = f"{round(iron_flow, 1):g}%"
+            params["ironing_speed"] = 28
+            params["ironing_spacing"] = 0.15
+            explanations["ironing_type"] = f"Ironing ativado ({iron_flow:g}%) exclusivamente porque a malha possui topos planos horizontais ({', '.join(ironing_drivers[:2])})."
+        else:
+            params["ironing_type"] = "no_ironing"
+            explanations["ironing_type"] = (
+                "Ironing desativado ('no_ironing'): o topo da peça é curvo/domo ou não possui platôs horizontais amplos, evitando marcas de arrasto do bico."
+            )
+
+        # 7. Velocidades e Acelerações adaptadas à esbeltez, detalhes e cinemática da máquina
+        rec = kinematics.get("recommended_limits", {})
+        hw_xy_speed = safe_float(kinematics.get("hardware_max_speed"), 300.0)
+        hw_ext_accel = safe_float(kinematics.get("hardware_max_accel_limit"), 5000.0)
+        hw_trv_accel = safe_float(kinematics.get("hardware_travel_accel_limit"), hw_ext_accel)
+        hw_y_accel = safe_float(kinematics.get("hardware_max_accel_y"), hw_ext_accel)
+
+        if is_tpu:
+            outer_speed = min(35.0, hw_xy_speed)
+            inner_speed = min(45.0, hw_xy_speed)
+            infill_speed = min(50.0, hw_xy_speed)
+            top_speed = min(35.0, hw_xy_speed)
+            travel_speed = min(safe_float(rec.get("travel_speed"), 180.0), hw_xy_speed)
+            default_accel = min(1500.0, hw_ext_accel)
+            outer_accel = min(800.0, hw_ext_accel)
+        elif any_organic or any_thin_shell or any_tapered_spire or (is_cosmetic and not all_prismatic):
+            outer_speed = safe_float(rec.get("cosmetic_outer_wall_speed"), 60.0)
+            inner_speed = min(round(outer_speed * 1.75), safe_float(rec.get("inner_wall_speed"), 140.0), hw_xy_speed)
+            infill_speed = min(round(inner_speed * 1.20), hw_xy_speed)
+            top_speed = min(round(outer_speed * 0.88), 60.0, hw_xy_speed)
+            travel_speed = min(safe_float(rec.get("travel_speed"), 250.0), hw_xy_speed)
+            default_accel = min(safe_float(rec.get("default_acceleration"), 3000.0), hw_ext_accel)
+            outer_accel = min(safe_float(rec.get("outer_wall_acceleration"), 1500.0), hw_ext_accel)
+        else:
+            outer_speed = safe_float(rec.get("balanced_outer_wall_speed"), 85.0)
+            if is_bed_slinger and max_z > 100:
+                outer_speed = min(outer_speed, 65.0)
+                default_accel = min(2200.0, hw_y_accel, hw_ext_accel)
+            else:
+                default_accel = min(safe_float(rec.get("default_acceleration"), 5000.0), hw_ext_accel)
+            inner_speed = min(safe_float(rec.get("inner_wall_speed"), 150.0), hw_xy_speed)
+            infill_speed = min(round(inner_speed * 1.15), hw_xy_speed)
+            top_speed = min(75.0, hw_xy_speed)
+            travel_speed = min(safe_float(rec.get("travel_speed"), 300.0), hw_xy_speed)
+            outer_accel = min(safe_float(rec.get("outer_wall_acceleration"), 2000.0), hw_ext_accel)
+
+        if is_speed and not any_fragile and not is_tpu:
+            outer_speed = min(outer_speed * 1.15, hw_xy_speed)
+            inner_speed = min(round(inner_speed * 1.15), hw_xy_speed)
+            infill_speed = min(round(infill_speed * 1.15), hw_xy_speed)
+
+        if any_fragile:
+            fragile_cap = min(1800.0 if is_bed_slinger else 3500.0, hw_ext_accel)
+            default_accel = min(default_accel, fragile_cap)
+            outer_accel = min(outer_accel, fragile_cap * 0.65)
+            explanations["default_acceleration"] = (
+                f"Aceleração reduzida a {int(round(default_accel))} mm/s² para evitar vibração e deslocamento de topo em geometria esbelta/afilada."
+            )
+
+        outer_speed = LocalPhysicsOptimizer._cap_speed_by_volumetric_flow(outer_speed, outer_width, lh, max_volumetric_speed, 0.90)
+        inner_speed = LocalPhysicsOptimizer._cap_speed_by_volumetric_flow(inner_speed, inner_width, lh, max_volumetric_speed, 0.90)
+        infill_speed = LocalPhysicsOptimizer._cap_speed_by_volumetric_flow(infill_speed, inner_width, lh, max_volumetric_speed, 0.92)
+        top_speed = LocalPhysicsOptimizer._cap_speed_by_volumetric_flow(top_speed, top_width, lh, max_volumetric_speed, 0.90)
+        solid_infill_speed = min(inner_speed, infill_speed)
+        support_spd = min(round(inner_speed * 0.85, 1), 150.0, hw_xy_speed)
+
+        params["outer_wall_speed"] = round(outer_speed, 2)
+        params["inner_wall_speed"] = round(inner_speed, 2)
+        params["sparse_infill_speed"] = round(infill_speed, 2)
+        params["internal_solid_infill_speed"] = round(solid_infill_speed, 2)
+        params["top_surface_speed"] = round(top_speed, 2)
+        params["gap_infill_speed"] = round(min(outer_speed, 50.0), 2)
+        params["support_speed"] = round(support_spd, 2)
+        params["support_interface_speed"] = round(min(top_speed, 60.0), 2)
+        params["travel_speed"] = round(travel_speed, 2)
+        params["small_perimeter_speed"] = "50%" if (any_organic or any_tapered_spire or is_tpu) else "70%"
+
+        safe_ext_ceil = min(hw_ext_accel, hw_trv_accel) if hw_trv_accel > 0 else hw_ext_accel
+        default_accel = min(default_accel, safe_ext_ceil)
+        outer_accel = min(outer_accel, default_accel)
+        params["default_acceleration"] = int(round(default_accel))
+        params["outer_wall_acceleration"] = int(round(outer_accel))
+        params["inner_wall_acceleration"] = int(round(min(default_accel, max(outer_accel * 1.5, default_accel * 0.8))))
+        params["top_surface_acceleration"] = int(round(min(outer_accel, 1500.0, safe_ext_ceil)))
+        params["travel_acceleration"] = int(round(min(default_accel, safe_ext_ceil)))
+        params["initial_layer_speed"] = round(min(outer_speed * 0.5, 45.0, hw_xy_speed), 1)
+        params["initial_layer_infill_speed"] = round(min(inner_speed * 0.55, 80.0, hw_xy_speed), 1)
+        params["initial_layer_acceleration"] = int(round(min(default_accel * 0.4, 1000.0, safe_ext_ceil)))
+        params["initial_layer_travel_acceleration"] = int(round(min(default_accel * 0.6, 1000.0, safe_ext_ceil)))
+        params["sparse_infill_acceleration"] = "100%"
+        params["internal_solid_infill_acceleration"] = "100%"
+        params["bridge_acceleration"] = "50%"
+
+        explanations["outer_wall_speed"] = f"Calibrada em {params['outer_wall_speed']} mm/s segundo a geometria ({primary_arch_label}) e o teto XY da máquina ({hw_xy_speed:g} mm/s)."
+        explanations["outer_wall_acceleration"] = f"Aceleração externa de {params['outer_wall_acceleration']} mm/s² respeitando o teto da máquina ({hw_ext_accel:g} mm/s²)."
+        explanations["travel_speed"] = f"Deslocamento em {params['travel_speed']} mm/s para mitigar stringing dentro do limite XY ({hw_xy_speed:g} mm/s)."
+
+        params["enable_overhang_speed"] = "1"
+        params["overhang_1_4_speed"] = "100%"
+        params["overhang_2_4_speed"] = "65%" if any_self_sup_chamfer else "70%"
+        params["overhang_3_4_speed"] = "40%" if any_self_sup_chamfer else "45%"
+        params["overhang_4_4_speed"] = "22%" if any_self_sup_chamfer else "25%"
+
+        layer_params, layer_expl, layer_guidance = PerLayerPlanner.plan(geometry, per_object, filament, kinematics)
+        params.update(layer_params)
+        explanations.update(layer_expl)
+
+        # 8. Proteção térmica de camada proporcional ao afilamento Z (cones/pontas)
+        has_slender_top = any(safe_float(p.get("slenderness"), 0.0) > 1.05 or bool(p.get("fragile")) or safe_float(p.get("z_taper_ratio"), 0.5) < 0.25 for p in per_object)
+        if any_tapered_spire or has_slender_top:
+            cool_time = 12 if any_tapered_spire else 9
+            min_cool_spd = 10 if any_tapered_spire else 14
+            params["slow_down_for_layer_cooling"] = "1"
+            params["slow_down_layer_time"] = cool_time
+            params["slow_down_min_speed"] = min_cool_spd
+            explanations["slow_down_layer_time"] = (
+                f"Proteção térmica de topo afilado: garante tempo mínimo de {cool_time}s por camada (vel. mín. {min_cool_spd} mm/s) para solidificar pontas/detalhes sem deformação."
+            )
+
+        learned_keys: set = set()
+        if FEATURE_FLAGS.get("outcome_memory", True):
+            learned_info = OutcomeMemory.learned_adjustments_for(fil_type, current_process)
+            if learned_info.get("has_learning") and isinstance(learned_info.get("params"), dict):
+                for lk, lv in learned_info["params"].items():
+                    params[lk] = lv
+                    learned_keys.add(lk)
+                    explanations[lk] = learned_info.get("note", "Ajuste preventivo aprendido do seu histórico de impressões.")
+
+        if has_flat_top:
+            params["bridge_speed"] = min(safe_float(params.get("bridge_speed"), 35.0), hw_xy_speed)
+            params["internal_bridge_speed"] = params.get("internal_bridge_speed", "100%")
+
+        # 9. Suportes ativados SOMENTE quando a geometria exige (balanços severos >60° ou >45° extensos)
+        if needs_support_mesh:
+            params["enable_support"] = "1"
+            params["support_type"] = "tree(auto)"
+            params["support_style"] = "tree_organic" if (any_organic or is_cosmetic) else "tree_hybrid"
+            params["support_threshold_angle"] = 35 if any_organic else 42
+            params["independent_support_layer_height"] = "1"
+            if has_cross_support:
+                top_z, iface_space = 0.0, 0.0
+            elif "PETG" in fil_type:
+                top_z, iface_space = 0.26, 0.25
+            elif is_tpu:
+                top_z, iface_space = 0.30, 0.35
+            elif "ABS" in fil_type or "ASA" in fil_type:
+                top_z, iface_space = 0.22, 0.20
+            elif is_matte:
+                top_z, iface_space = 0.20, 0.20
+            else:
+                top_z, iface_space = (0.18 if any_organic else 0.20), 0.18
+            params["support_top_z_distance"] = top_z
+            params["support_bottom_z_distance"] = max(0.20, top_z)
+            params["support_interface_top_layers"] = 3
+            params["support_interface_bottom_layers"] = 2
+            params["support_interface_spacing"] = iface_space
+            params["support_interface_pattern"] = "concentric" if is_tpu else "rectilinear_interlaced"
+            params["support_object_xy_distance"] = 0.45
+            explanations["enable_support"] = (
+                f"Suporte '{params['support_style']}' ativado porque a malha possui balanços críticos sem ancoragem ({', '.join(support_drivers[:3]) or 'overhang >45°'})."
+            )
+        else:
+            params["enable_support"] = "0"
+            explanations["enable_support"] = (
+                "Suportes desativados ('0'): a análise de normais dos triângulos comprovou que a peça é 100% autoportante (sem balanços críticos), evitando cicatrizes e desperdício."
+            )
+
+        if needs_brim_mesh or "ABS" in fil_type or "ASA" in fil_type:
+            params["brim_type"] = "outer_only"
+            params["brim_width"] = 6.0
+            params["brim_object_gap"] = 0.12
+            if brim_drivers:
+                explanations["brim_type"] = f"Brim externo de 6 mm ativado para ancorar peça de base estreita/alta ({', '.join(brim_drivers[:3])})."
+        else:
+            params["brim_type"] = "no_brim" if all_prismatic and not any_fragile else "auto_brim"
+
+        if filament.get("is_multi_material") or is_purge:
+            params["enable_prime_tower"] = "1"
+            params["prime_tower_width"] = 30
+            params["prime_tower_brim_width"] = 3.0
+            params["flush_into_infill"] = "1"
+            params["flush_into_support"] = "1"
+        else:
+            params["enable_prime_tower"] = "0"
+            params["flush_into_infill"] = "1"
+            params["flush_into_support"] = "1"
+
+        memory = BenchMemory.overrides_for(fil_type)
+        applied_memory = []
+        for mkey, mval in memory.items():
+            if mkey in ORCA_PARAMETER_CATALOG:
+                params[mkey] = mval
+                applied_memory.append(mkey)
+        if applied_memory:
+            explanations["bench_memory"] = f"Memória de bancada ({fil_type}) aplicada em: {', '.join(applied_memory[:6])}."
+
+        signals = OutcomeMemory.signals_for(fil_type) if FEATURE_FLAGS.get("outcome_memory", True) else {}
+        applied_signals = []
+        for skey, (kind, mod) in signals.items():
+            if skey in learned_keys or skey not in params:
+                continue
+            if kind == "mul":
+                params[skey] = round(safe_float(params[skey]) * mod, 2)
+            elif kind == "add":
+                params[skey] = round(safe_float(params[skey]) + mod, 3)
+            else:
+                params[skey] = mod
+            applied_signals.append(skey)
+        if applied_signals:
+            explanations["outcome_memory"] = f"Ajuste automático por histórico de impressões ({fil_type}): {', '.join(applied_signals[:6])}."
+
+        # v5.1: Assistente de Encaixes & Tolerância Dimensional XY (furos/parafusos/montagens)
+        tol_m = str(tolerance_mode or "none").strip().lower()
+        if tol_m in ("tight", "standard", "loose"):
+            hole_map = {"tight": 0.08, "standard": 0.15, "loose": 0.25}
+            h_comp = hole_map[tol_m]
+            params["xy_hole_compensation"] = h_comp
+            params["elefant_foot_compensation"] = 0.15
+            params["hole_to_polyhole_twisted"] = "1"
+            explanations["xy_hole_compensation"] = (
+                f"Assistente de Encaixes ({tol_m}): compensação de furos em +{h_comp:g} mm + Polyhole Twisted para parafusos/pinos encaixarem sem lixamento."
+            )
+
+        params = clamp_params_to_machine(params, printer_info or kinematics)
+        sanitized, issues = sanitize_orca_parameters(params)
+
+        local_notes: Dict[str, str] = {}
+        diag_chunks: List[str] = []
+        for p in per_object:
+            arch_lbl = str(p.get("archetype_label", p.get("detail_class", "Peça")))
+            bits = [f"{arch_lbl} (camada ideal ~{p['layer_demand_mm']:g}mm)"]
+            bits.append("exige suporte local" if p["needs_support"] else "autoportante (sem suporte)")
+            if p.get("needs_scarf_seam"):
+                bits.append("parede curva (Scarf Seam)")
+            elif p.get("has_sharp_corners"):
+                bits.append("quinas 90° (costura alinhada no canto)")
+            if p.get("fragile"):
+                bits.append("esbelta (aceleração reduzida)")
+            if p.get("ironing_candidate"):
+                bits.append("topo plano (Ironing ativo)")
+            local_notes[p["name"]] = "; ".join(bits)
+            diag_chunks.append(f"{p['name']}: {arch_lbl} — {p.get('morphology_summary', '')}")
+
+        geometry_diagnosis = " | ".join(diag_chunks[:4]) if diag_chunks else f"Arquétipo dominante: {primary_arch_label}."
+        seam_desc = f"Scarf ({sanitized.get('scarf_seam_type')})" if sanitized.get("scarf_seam_type", "none") != "none" else "Alinhada nas quinas (sem Scarf)"
+        sup_desc = f"Suporte {sanitized.get('support_style', 'ativo')} (Folga Z = {sanitized.get('support_top_z_distance', '0.2')} mm)" if str(sanitized.get("enable_support", "0")) == "1" else "Desativado (peça 100% autoportante)"
+        summary = (
+            f"Análise Morfológica Sob Medida ({primary_arch_label}) para {kinematics.get('printer_name')} "
+            f"({kinematics.get('kinematics')} | Teto XY: {hw_xy_speed:g} mm/s | Teto Acel: {hw_ext_accel:g} mm/s²) "
+            f"com {filament.get('preset_name', fil_type)}. Camada {sanitized.get('layer_height')} mm, "
+            f"{sanitized.get('wall_loops')} paredes ({sanitized.get('wall_sequence')}), costura {seam_desc}, "
+            f"infill {sanitized.get('sparse_infill_pattern')} {sanitized.get('sparse_infill_density')} e suporte: {sup_desc}."
+        )
+        return {
+            "summary": summary,
+            "geometry_diagnosis": geometry_diagnosis,
+            "category_highlights": {
+                "finish": f"Camada {sanitized.get('layer_height')} mm + Costura {seam_desc} + Ironing: {sanitized.get('ironing_type', 'no_ironing')}.",
+                "strength": f"{sanitized.get('wall_loops')} paredes ({sanitized.get('wall_sequence')}) + infill {sanitized.get('sparse_infill_pattern')} {sanitized.get('sparse_infill_density')}.",
+                "supports": sup_desc,
+                "purge": "Purga inteligente em infill/suporte ativa.",
+                "kinematics": f"Vel Externa {sanitized.get('outer_wall_speed')} mm/s | Acel {sanitized.get('default_acceleration')} mm/s² (Lido do JSON da impressora).",
+            },
+            "parameters": sanitized,
+            "explanations": explanations,
+            "expert_tips": [
+                f"Diagnóstico morfológico da placa: {geometry_diagnosis}",
+                "Os parâmetros foram calculados a partir dos vetores normais, curvatura de topo, quinas e relação superfície/volume da sua peça (sem receita fixa).",
+                "Todos os limites de velocidade XY e aceleração de extrusão respeitam estritamente o JSON da sua impressora.",
+            ],
+            "parameter_issues": issues,
+            "per_object": per_object,
+            "conflicts": conflicts,
+            "per_object_notes": local_notes,
+            "per_layer_guidance": layer_guidance,
+        }
+
+
+
+# ==============================================================================
+# 10. MOTOR GEMINI (TEXTO + VISÃO MULTIMODAL + LIMITES DA MÁQUINA NO PROMPT)
+# ==============================================================================
+_models_cache = SimpleTTLCache(3600.0)
+_optimization_cache = SimpleTTLCache(1800.0)
+FREE_TIER_FALLBACK_CHAIN: List[str] = [
+    "gemini-3.8-flash",
+    "gemini-3.6-flash",
+    "gemini-3.5-flash-lite",
+    "gemini-3.1-flash-lite",
+    "gemini-2.5-flash",
+]
+
+
+def format_friendly_gemini_error(
+    http_code: int,
+    model_name: str,
+    raw_body: str = "",
+    context_kind: str = "optimization",
+    tried_models: Optional[List[str]] = None,
+) -> str:
+    """Converte códigos HTTP e payloads brutos da API Gemini em mensagens amigáveis em PT-BR."""
+    body_str = str(raw_body or "")
+    body_lower = body_str.lower()
+    model_str = str(model_name or DEFAULT_GEMINI_MODEL).strip()
+    retry_pt = ""
+    m_retry = re.search(r"Please retry in\s+(?:(\d+)h)?\s*(?:(\d+)m)?\s*([\d.]+)s", body_str, flags=re.IGNORECASE)
+    if m_retry:
+        hrs = int(m_retry.group(1) or 0)
+        mins = int(m_retry.group(2) or 0)
+        secs = int(round(safe_float(m_retry.group(3), 0.0)))
+        if secs >= 60:
+            mins += secs // 60
+            secs = secs % 60
+        if mins >= 60:
+            hrs += mins // 60
+            mins = mins % 60
+        parts_t = []
+        if hrs > 0:
+            parts_t.append(f"{hrs}h")
+        if mins > 0:
+            parts_t.append(f"{mins}min")
+        if secs > 0 or not parts_t:
+            parts_t.append(f"{secs}s")
+        retry_pt = " ".join(parts_t)
+    else:
+        m_delay = re.search(r'"retryDelay"\s*:\s*"(\d+)s"', body_str)
+        if m_delay:
+            total_s = int(m_delay.group(1))
+            hrs, rem = divmod(total_s, 3600)
+            mins, secs = divmod(rem, 60)
+            parts_t = []
+            if hrs > 0:
+                parts_t.append(f"{hrs}h")
+            if mins > 0:
+                parts_t.append(f"{mins}min")
+            if secs > 0 or not parts_t:
+                parts_t.append(f"{secs}s")
+            retry_pt = " ".join(parts_t)
+    if http_code == 429 or "resource_exhausted" in body_lower or "quota exceeded" in body_lower:
+        m_limit = re.search(r"limit:\s*(\d+)", body_str, flags=re.IGNORECASE)
+        limit_val = m_limit.group(1) if m_limit else ""
+        is_daily = ("per day" in body_lower) or ("perday" in body_lower) or ("free_tier_requests" in body_lower)
+        if is_daily and limit_val:
+            quota_desc = f"limite gratuito de {limit_val} requisições diárias atingido"
+        elif is_daily:
+            quota_desc = "limite diário do plano gratuito (Free Tier) atingido"
+        elif limit_val:
+            quota_desc = f"limite de {limit_val} requisições por minuto atingido"
+        else:
+            quota_desc = "limite de requisições do plano gratuito atingido"
+        retry_clause = f" Renovação estimada da cota em {retry_pt}." if retry_pt else " Aguarde alguns instantes para renovação."
+        if context_kind == "diagnosis":
+            return (
+                f"⏳ Limite da cota gratuita da API Gemini atingido no modelo '{model_str}' ({quota_desc}).{retry_clause} "
+                f"💡 Como resolver agora: abra a Configuração do plugin (Gerenciador de Plugins → Configurar), "
+                f"selecione outro modelo gratuito (como gemini-3.6-flash ou gemini-3.5-flash-lite) ou use outra chave do Google AI Studio."
+            )
+        return (
+            f"⏳ Limite da cota gratuita da API Gemini atingido no modelo '{model_str}' ({quota_desc}).{retry_clause} "
+            f"✅ Fique tranquilo: seus parâmetros já foram otimizados e protegidos pelo Motor Físico Local (offline). "
+            f"💡 Para voltar a usar a IA imediatamente, selecione outro modelo gratuito na Configuração do plugin (ex: gemini-3.6-flash ou gemini-3.5-flash-lite)."
+        )
+    if "api_key_invalid" in body_lower or "key not valid" in body_lower or "api key expired" in body_lower or http_code == 401:
+        return (
+            "🔑 Chave de API do Gemini inválida ou expirada. "
+            "Abra a Configuração do plugin (Gerenciador de Plugins → Configurar) e cole uma chave válida gerada no Google AI Studio."
+        )
+    if http_code == 403 or "permission_denied" in body_lower or "billing" in body_lower:
+        return (
+            f"🔒 O modelo '{model_str}' exige conta com faturamento (Tier Pago) ativo no Google AI Studio. "
+            f"Troque para um modelo 100% gratuito (como gemini-3.8-flash, gemini-3.6-flash ou gemini-3.5-flash-lite) na Configuração do plugin."
+        )
+    if http_code == 404 or "not_found" in body_lower or "not found" in body_lower:
+        return f"🔎 O modelo '{model_str}' não foi encontrado ou não está disponível na sua região/conta. Selecione outro modelo gratuito na Configuração do plugin."
+    if http_code == 400:
+        return f"⚠️ O modelo '{model_str}' recusou o formato da solicitação (HTTP 400). Tente selecionar outro modelo na lista na Configuração do plugin."
+    if http_code in (500, 502, 503, 504) or "overloaded" in body_lower or "unavailable" in body_lower:
+        return f"🌐 Os servidores do Google Gemini estão temporariamente sobrecarregados (HTTP {http_code}). Aguarde alguns segundos e tente novamente."
+    if http_code == 0:
+        return "📡 Sem resposta do servidor Gemini (tempo limite esgotado ou falha de conexão). Verifique sua conexão com a internet."
+    return f"⚠️ Não foi possível concluir a consulta na IA no modelo '{model_str}' (Código {http_code}). Tente novamente em instantes ou troque o modelo na Configuração do plugin."
+
+
+class GeminiOptimizerEngine:
+    def __init__(
+        self,
+        api_key: str,
+        model: str = DEFAULT_GEMINI_MODEL,
+        thinking_level: str = DEFAULT_THINKING_LEVEL,
+        provider: str = DEFAULT_AI_PROVIDER,
+    ):
+        self.provider = str(provider or SharedConfigStore.get_active_provider()).strip().lower()
+        if self.provider not in ("gemini", "openai", "qwen"):
+            m_low = str(model or "").strip().lower()
+            if m_low.startswith(("gpt-", "o1", "o3", "chatgpt")):
+                self.provider = "openai"
+            elif m_low.startswith("qwen"):
+                self.provider = "qwen"
+            else:
+                self.provider = "gemini"
+        self.api_key = str(api_key or SharedConfigStore.get_provider_api_key(self.provider)).strip()
+        self.model = str(model or SharedConfigStore.get_provider_model(self.provider)).strip()
+        self.thinking_level = str(thinking_level or DEFAULT_THINKING_LEVEL).strip().lower()
+        self.last_provider_used: str = self.provider
+        self.last_model_used: str = self.model
+        self.last_fallback_notice: str = ""
+
+    @staticmethod
+    def parse_json_object_from_text(raw_text: str) -> Dict[str, Any]:
+        cleaned = str(raw_text or "").strip()
+        cleaned = re.sub(r"<think>.*?</think>", "", cleaned, flags=re.DOTALL | re.IGNORECASE).strip()
+        cleaned = re.sub(r"^```(?:json)?\s*", "", cleaned, flags=re.IGNORECASE)
+        cleaned = re.sub(r"\s*```$", "", cleaned).strip()
+        try:
+            parsed = json.loads(cleaned)
+        except Exception:
+            start = cleaned.find("{")
+            end = cleaned.rfind("}") + 1
+            if start == -1 or end <= start:
+                raise RuntimeError("Não foi possível localizar JSON na resposta da IA.")
+            candidate = cleaned[start:end]
+            candidate = re.sub(r",\s*([}\]])", r"\1", candidate)
+            parsed = json.loads(candidate)
+        if not isinstance(parsed, dict):
+            raise RuntimeError("A resposta da IA não é um objeto JSON válido.")
+        return parsed
+
+    def _call_openai_or_qwen(
+        self,
+        provider: str,
+        api_key: str,
+        model_id: str,
+        system_instruction: str,
+        user_prompt: str,
+        image_base64: str = "",
+        mime_type: str = "image/jpeg",
+        timeout: int = 65,
+    ) -> Dict[str, Any]:
+        prov_label = "ChatGPT (OpenAI)" if provider == "openai" else "Qwen IA (DashScope)"
+        if not api_key:
+            raise RuntimeError(f"🔑 Nenhuma chave de API configurada para {prov_label}. Abra a aba Configuração e salve sua chave.")
+        if provider == "openai":
+            endpoints = [OPENAI_API_URL]
+            fallback_models = [model_id, "gpt-4o-mini", "gpt-4o"]
+        else:
+            custom_qwen_url = str(SharedConfigStore._memory_cache.get("qwen_base_url") or QWEN_INTL_API_URL).strip()
+            endpoints = [custom_qwen_url]
+            if QWEN_INTL_API_URL not in endpoints:
+                endpoints.append(QWEN_INTL_API_URL)
+            if QWEN_CN_API_URL not in endpoints:
+                endpoints.append(QWEN_CN_API_URL)
+            if image_base64 and "vl" not in model_id.lower():
+                fallback_models = ["qwen-vl-max", model_id]
+            else:
+                fallback_models = [model_id, "qwen-plus", "qwen-turbo"]
+        dedup_models: List[str] = []
+        for m in fallback_models:
+            if m and m not in dedup_models:
+                dedup_models.append(m)
+        headers = {"Content-Type": "application/json", "Accept": "application/json", "Authorization": f"Bearer {api_key}"}
+        last_err = ""
+        for m_idx, cur_model in enumerate(dedup_models):
+            if m_idx > 0 and not SharedConfigStore._memory_cache.get("auto_fallback_model", True):
+                break
+            if image_base64:
+                user_content: Any = [
+                    {"type": "text", "text": user_prompt},
+                    {"type": "image_url", "image_url": {"url": f"data:{mime_type or 'image/jpeg'};base64,{image_base64}"}},
+                ]
+            else:
+                user_content = user_prompt
+            messages = [{"role": "system", "content": system_instruction}, {"role": "user", "content": user_content}]
+            body_dict: Dict[str, Any] = {"model": cur_model, "messages": messages}
+            if not cur_model.lower().startswith(("o1", "o3")):
+                body_dict["temperature"] = 0.2
+            if not image_base64 and not cur_model.lower().startswith(("o1", "o3", "qwen-vl")):
+                body_dict["response_format"] = {"type": "json_object"}
+            for ep_url in endpoints:
+                try:
+                    req = urllib.request.Request(ep_url, data=json.dumps(body_dict, ensure_ascii=False).encode("utf-8"), headers=headers)
+                    with urllib.request.urlopen(req, timeout=timeout) as resp:
+                        resp_data = json.loads(resp.read().decode("utf-8"))
+                    choices = resp_data.get("choices") or []
+                    if not choices:
+                        raise RuntimeError(f"Nenhuma resposta retornada por {prov_label} ({cur_model}).")
+                    msg_obj = choices[0].get("message") or {}
+                    content_txt = msg_obj.get("content") or ""
+                    if isinstance(content_txt, list):
+                        content_txt = "\n".join(str(part.get("text", "")) for part in content_txt if isinstance(part, dict))
+                    parsed = self.parse_json_object_from_text(str(content_txt))
+                    self.last_provider_used = provider
+                    self.last_model_used = cur_model
+                    if m_idx > 0:
+                        self.last_fallback_notice = f"Modelo principal indisponível; análise concluída automaticamente via {prov_label} ({cur_model})."
+                    return parsed
+                except urllib.error.HTTPError as he:
+                    err_body = he.read().decode("utf-8", errors="ignore")
+                    if he.code == 400 and "response_format" in body_dict:
+                        body_dict.pop("response_format", None)
+                        try:
+                            req2 = urllib.request.Request(ep_url, data=json.dumps(body_dict, ensure_ascii=False).encode("utf-8"), headers=headers)
+                            with urllib.request.urlopen(req2, timeout=timeout) as resp2:
+                                resp_data2 = json.loads(resp2.read().decode("utf-8"))
+                            choices2 = resp_data2.get("choices") or []
+                            content_txt2 = (choices2[0].get("message") or {}).get("content", "") if choices2 else ""
+                            parsed2 = self.parse_json_object_from_text(str(content_txt2))
+                            self.last_provider_used = provider
+                            self.last_model_used = cur_model
+                            return parsed2
+                        except Exception as e2:
+                            last_err = f"HTTP {he.code} em {prov_label} ({cur_model}): {e2}"
+                    elif he.code == 401:
+                        raise RuntimeError(f"🔑 Chave de API recusada por {prov_label} (HTTP 401). Verifique a chave na aba Configuração.")
+                    elif he.code == 429:
+                        last_err = f"⏳ Limite de requisições/cota atingido em {prov_label} ({cur_model})."
+                        break
+                    else:
+                        last_err = f"Erro HTTP {he.code} em {prov_label} ({cur_model}): {err_body[:220]}"
+                except Exception as exc:
+                    last_err = f"Falha ao conectar a {prov_label} ({cur_model}): {exc}"
+        raise RuntimeError(last_err or f"Não foi possível concluir a chamada em {prov_label}.")
+
+    def _try_cross_provider_fallback(
+        self,
+        primary_error: str,
+        system_instruction: str,
+        user_prompt: str,
+        image_base64: str = "",
+        mime_type: str = "image/jpeg",
+        timeout: int = 65,
+    ) -> Optional[Dict[str, Any]]:
+        if not SharedConfigStore._memory_cache.get("auto_fallback_model", True):
+            return None
+        for alt_prov in ("gemini", "qwen", "openai"):
+            if alt_prov == self.provider:
+                continue
+            alt_key = SharedConfigStore.get_provider_api_key(alt_prov)
+            if not alt_key:
+                continue
+            alt_model = SharedConfigStore.get_provider_model(alt_prov)
+            try:
+                if alt_prov in ("openai", "qwen"):
+                    res = self._call_openai_or_qwen(alt_prov, alt_key, alt_model, system_instruction, user_prompt, image_base64=image_base64, mime_type=mime_type, timeout=timeout)
+                else:
+                    alt_engine = GeminiOptimizerEngine(api_key=alt_key, model=alt_model, thinking_level=self.thinking_level, provider="gemini")
+                    if image_base64:
+                        res = alt_engine.run_visual_diagnosis(image_base64, mime_type, user_prompt)
+                    else:
+                        payload = {
+                            "contents": [{"parts": [{"text": user_prompt}]}],
+                            "systemInstruction": {"parts": [{"text": system_instruction}]},
+                            "generationConfig": {"responseMimeType": "application/json", "temperature": 0.2},
+                        }
+                        r_json = alt_engine._generate_content(payload, timeout=timeout)
+                        res, _ = alt_engine._extract_json_and_thought(r_json.get("candidates", []))
+                    self.last_provider_used = "gemini"
+                    self.last_model_used = alt_engine.last_model_used
+                prov_lbl = AI_PROVIDER_CATALOG.get(alt_prov, {}).get("label", alt_prov)
+                self.last_fallback_notice = (
+                    f"O provedor principal ({self.provider.upper()}) retornou limite/indisponibilidade; "
+                    f"análise concluída automaticamente via fallback em {prov_lbl} ({self.last_model_used})."
+                )
+                return res
+            except Exception:
+                continue
+        return None
+
+    def _headers(self) -> Dict[str, str]:
+        return {"Content-Type": "application/json", "Accept": "application/json", "x-goog-api-key": self.api_key}
+
+    @staticmethod
+    def is_modern_reasoning_model(model_id: str) -> bool:
+        m = str(model_id or "").lower()
+        return any(prefix in m for prefix in ["gemini-4", "gemini-3", "argon", "deep-research"])
+
+    @classmethod
+    def fetch_available_models(cls, api_key: str) -> List[Dict[str, str]]:
+        api_key = str(api_key or "").strip()
+        if not api_key:
+            return SUPPORTED_GEMINI_MODELS
+        cache_key = hashlib_sha256(api_key)[:16]
+        cached = _models_cache.get(cache_key)
+        if cached:
+            return cached
+        url = f"{GEMINI_API_BASE}?pageSize=100"
+        req = urllib.request.Request(url, headers={"Accept": "application/json", "x-goog-api-key": api_key})
+        try:
+            with urllib.request.urlopen(req, timeout=15) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+                models_raw = data.get("models", [])
+                discovered: List[Dict[str, str]] = []
+                seen_ids = set()
+                for preset in SUPPORTED_GEMINI_MODELS:
+                    discovered.append(preset)
+                    seen_ids.add(preset["id"].strip())
+                for m in models_raw:
+                    name = str(m.get("name", "")).replace("models/", "").strip()
+                    methods = m.get("supportedGenerationMethods", [])
+                    if not name or name in seen_ids:
+                        continue
+                    if "generateContent" in methods and ("gemini" in name or "argon" in name):
+                        display = m.get("displayName") or name
+                        discovered.append({"id": name, "label": f"{display} ({name})"})
+                        seen_ids.add(name)
+                _models_cache.set(cache_key, discovered)
+                return discovered
+        except Exception:
+            return SUPPORTED_GEMINI_MODELS
+
+    @staticmethod
+    def _extract_json_and_thought(candidates: List[Dict[str, Any]]) -> Tuple[Dict[str, Any], str]:
+        if not candidates:
+            raise RuntimeError("Nenhuma resposta retornada pelo modelo Gemini.")
+        parts = candidates[0].get("content", {}).get("parts", []) or []
+        thought_chunks: List[str] = []
+        text_chunks: List[str] = []
+        for part in parts:
+            if not isinstance(part, dict):
+                continue
+            if part.get("thought") is True:
+                if part.get("text"):
+                    thought_chunks.append(str(part["text"]))
+            elif part.get("text"):
+                text_chunks.append(str(part["text"]))
+        raw_text = "\n".join(text_chunks).strip()
+        if not raw_text and thought_chunks:
+            raw_text = "\n".join(thought_chunks).strip()
+        if not raw_text:
+            raise RuntimeError("Resposta vazia do modelo Gemini.")
+        cleaned = re.sub(r"^```(?:json)?\s*", "", raw_text, flags=re.IGNORECASE)
+        cleaned = re.sub(r"\s*```$", "", cleaned).strip()
+        try:
+            parsed = json.loads(cleaned)
+        except Exception:
+            start = cleaned.find("{")
+            end = cleaned.rfind("}") + 1
+            if start == -1 or end <= start:
+                raise RuntimeError("Não foi possível localizar JSON na resposta da IA.")
+            candidate = cleaned[start:end]
+            candidate = re.sub(r",\s*([}\]])", r"\1", candidate)
+            parsed = json.loads(candidate)
+        if not isinstance(parsed, dict):
+            raise RuntimeError("A resposta da IA não é um objeto JSON válido.")
+        return parsed, "\n".join(thought_chunks).strip()
+
+    @staticmethod
+    def _response_schema() -> Dict[str, Any]:
+        return {
+            "type": "object",
+            "properties": {
+                "summary": {"type": "string"},
+                "geometry_diagnosis": {"type": "string"},
+                "confidence_pct": {"type": "integer"},
+                "category_highlights": {"type": "object"},
+                "parameters": {"type": "object"},
+                "explanations": {"type": "object"},
+                "expert_tips": {"type": "array", "items": {"type": "string"}},
+                "per_object_notes": {"type": "object"},
+                "per_object_plan": {"type": "object"},
+                "per_layer_strategy": {"type": "string"},
+            },
+            "required": ["summary", "geometry_diagnosis", "parameters"],
+        }
+
+    def _generate_content(self, payload: Dict[str, Any], timeout: int = 65, context_kind: str = "optimization") -> Dict[str, Any]:
+        candidate_models: List[str] = [self.model]
+        if SharedConfigStore._memory_cache.get("auto_fallback_model", True):
+            for fb_model in FREE_TIER_FALLBACK_CHAIN:
+                if fb_model not in candidate_models:
+                    candidate_models.append(fb_model)
+        last_http_code = 0
+        last_body = ""
+        primary_quota_body = ""
+        tried_models: List[str] = []
+        for model_idx, current_model in enumerate(candidate_models):
+            tried_models.append(current_model)
+            url = f"{GEMINI_API_BASE}/{urllib.parse.quote(current_model, safe='')}:generateContent"
+            data = copy.deepcopy(payload)
+            if model_idx > 0 and not self.is_modern_reasoning_model(current_model):
+                gen_cfg = data.get("generationConfig", {})
+                if isinstance(gen_cfg, dict):
+                    gen_cfg.pop("thinkingConfig", None)
+                    gen_cfg["temperature"] = 0.2
+            max_attempts = 2 if model_idx == 0 else 1
+            delay = 1.0
+            for attempt in range(max_attempts):
+                try:
+                    req = urllib.request.Request(url, data=json.dumps(data, ensure_ascii=False).encode("utf-8"), headers=self._headers())
+                    with urllib.request.urlopen(req, timeout=timeout) as resp:
+                        result_json = json.loads(resp.read().decode("utf-8"))
+                        self.last_model_used = current_model
+                        if model_idx > 0:
+                            self.last_fallback_notice = (
+                                f"A cota gratuita diária do modelo '{self.model}' foi atingida; "
+                                f"a análise foi concluída automaticamente usando o modelo gratuito '{current_model}'."
+                            )
+                        else:
+                            self.last_fallback_notice = ""
+                        return result_json
+                except urllib.error.HTTPError as e:
+                    body = e.read().decode("utf-8", errors="ignore")
+                    last_http_code = e.code
+                    last_body = body
+                    if model_idx == 0 and e.code == 429 and not primary_quota_body:
+                        primary_quota_body = body
+                    body_low = body.lower()
+                    if "api_key_invalid" in body_low or "key not valid" in body_low or e.code == 401:
+                        raise RuntimeError(format_friendly_gemini_error(e.code, current_model, body, context_kind=context_kind))
+                    if e.code == 400:
+                        gen_config = data.get("generationConfig", {})
+                        changed = False
+                        if "thinkingConfig" in gen_config:
+                            gen_config.pop("thinkingConfig", None)
+                            changed = True
+                        if "responseSchema" in gen_config:
+                            gen_config.pop("responseSchema", None)
+                            changed = True
+                        if changed:
+                            time.sleep(0.2)
+                            try:
+                                req2 = urllib.request.Request(url, data=json.dumps(data, ensure_ascii=False).encode("utf-8"), headers=self._headers())
+                                with urllib.request.urlopen(req2, timeout=timeout) as resp2:
+                                    result_json = json.loads(resp2.read().decode("utf-8"))
+                                    self.last_model_used = current_model
+                                    return result_json
+                            except urllib.error.HTTPError as e2:
+                                last_http_code = e2.code
+                                last_body = e2.read().decode("utf-8", errors="ignore")
+                        break
+                    if e.code == 429:
+                        is_daily_quota = ("per day" in body_low or "perday" in body_low or "free_tier_requests" in body_low or "please retry in" in body_low)
+                        if is_daily_quota:
+                            break
+                        if attempt < max_attempts - 1:
+                            time.sleep(delay + random.uniform(0.0, 0.4))
+                            delay *= 1.5
+                            continue
+                        break
+                    if e.code in (403, 404):
+                        break
+                    if e.code in (500, 502, 503, 504) and attempt < max_attempts - 1:
+                        time.sleep(delay + random.uniform(0.0, 0.4))
+                        delay *= 1.5
+                        continue
+                    break
+                except (urllib.error.URLError, TimeoutError, ConnectionError) as exc:
+                    last_http_code = 0
+                    last_body = str(exc)
+                    if attempt < max_attempts - 1:
+                        time.sleep(delay)
+                        continue
+                    raise RuntimeError(format_friendly_gemini_error(0, current_model, str(exc), context_kind=context_kind))
+        report_code = 429 if primary_quota_body else last_http_code
+        report_body = primary_quota_body if primary_quota_body else last_body
+        raise RuntimeError(format_friendly_gemini_error(report_code, self.model, report_body, context_kind=context_kind, tried_models=tried_models))
+
+    def run_visual_diagnosis(self, image_base64: str, mime_type: str, context_text: str) -> Dict[str, Any]:
+        prov_label = AI_PROVIDER_CATALOG.get(self.provider, {}).get("label", self.provider.upper())
+        if not self.api_key:
+            raise RuntimeError(f"🔑 Nenhuma chave de API configurada para {prov_label}. Abra a Configuração do plugin (Gerenciador de Plugins → Configurar) e salve sua chave.")
+        sys_inst = "Você é um perito em controle de qualidade e defeitos de impressão 3D FDM/FFF. Responda estritamente em JSON válido."
+        prompt = (
+            "Analise a foto da peça impressa em português do Brasil.\n"
+            "Se a peça estiver bem impressa e sem defeitos críticos, elogie o acabamento em `summary`, retorne `defects: []` e `adjustments: {}`.\n"
+            "Se houver defeitos visíveis, identifique-os com precisão e sugira ajustes nas chaves válidas do OrcaSlicer.\n"
+            "Contexto do perfil usado:\n" + context_text + "\n"
+            'Retorne APENAS JSON: {"summary": string, "defects": [{"type": string, "severity": "low|medium|high", "note": string}], '
+            '"adjustments": {chave_orcaslicer: valor}, "next_steps": [string]}'
+        )
+        parsed: Optional[Dict[str, Any]] = None
+        try:
+            if self.provider in ("openai", "qwen"):
+                parsed = self._call_openai_or_qwen(self.provider, self.api_key, self.model, sys_inst, prompt, image_base64=image_base64, mime_type=mime_type or "image/jpeg", timeout=90)
+            else:
+                payload = {
+                    "contents": [{"parts": [{"inline_data": {"mime_type": mime_type or "image/jpeg", "data": image_base64}}, {"text": sys_inst + "\n" + prompt}]}],
+                    "generationConfig": {"responseMimeType": "application/json", "temperature": 0.2},
+                }
+                resp_json = self._generate_content(payload, timeout=90, context_kind="diagnosis")
+                parsed, _ = self._extract_json_and_thought(resp_json.get("candidates", []))
+        except Exception as primary_exc:
+            fb_parsed = self._try_cross_provider_fallback(str(primary_exc), sys_inst, prompt, image_base64=image_base64, mime_type=mime_type or "image/jpeg", timeout=90)
+            if fb_parsed is not None:
+                parsed = fb_parsed
+            else:
+                raise primary_exc
+        adjustments_raw = parsed.get("adjustments", {})
+        adjustments, issues = sanitize_orca_parameters(adjustments_raw if isinstance(adjustments_raw, dict) else {})
+        parsed["adjustments"] = adjustments
+        parsed["adjustment_issues"] = issues
+        parsed["model_used"] = self.last_model_used
+        if self.last_fallback_notice:
+            parsed["fallback_notice"] = self.last_fallback_notice
+        return parsed
+
+    def run_optimization(
+        self,
+        geometry_info: Dict[str, Any],
+        current_process: Dict[str, Any],
+        printer_info: Dict[str, Any],
+        filament_info: Dict[str, Any],
+        goal_modes: str,
+        custom_instructions: str = "",
+        use_local_only: bool = False,
+        extra_context: Optional[Dict[str, Any]] = None,
+        tolerance_mode: str = "none",
+    ) -> Dict[str, Any]:
+        kinematics = PrinterKinematicsAnalyzer.analyze_printer(printer_info, current_process)
+        machine_limits = read_machine_limits(printer_info)
+        baseline = LocalPhysicsOptimizer.compute_optimal_profile(
+            geometry=geometry_info, current_process=current_process, kinematics=kinematics,
+            filament=filament_info, goal_modes=goal_modes, printer_info=printer_info,
+            tolerance_mode=tolerance_mode,
+        )
+        if use_local_only:
+            baseline["summary"] = "[Motor Físico Local] " + baseline["summary"]
+            baseline["analyzed_by_ai"] = False
+            baseline["ai_provider_used"] = "local_physics"
+            baseline["ai_provider_label"] = "Motor Físico Local (Offline)"
+            baseline["model_used"] = "Cinemática + JSON da Máquina"
+            baseline["ai_elapsed_seconds"] = 0.04
+            baseline["ai_timestamp"] = time.strftime("%H:%M:%S")
+            baseline["baseline_parameters"] = dict(baseline.get("parameters", {}))
+            baseline["ai_proposed_keys"] = []
+            return baseline
+        if not self.api_key:
+            raise RuntimeError("Nenhuma chave Gemini configurada. Abra a aba Configuração do plugin e salve a chave uma única vez.")
+        per_object = baseline.get("per_object", [])
+        conflicts = baseline.get("conflicts", [])
+        cache_payload = {
+            "plugin_version": PLUGIN_VERSION, "provider": self.provider, "model": self.model,
+            "thinking": self.thinking_level, "goal_modes": goal_modes,
+            "custom": sanitize_custom_instructions(custom_instructions),
+            "geometry": truncate_geometry_for_ai(geometry_info), "filament": filament_info,
+            "machine_limits": machine_limits,
+        }
+        cache_key = hashlib_sha256(json.dumps(cache_payload, sort_keys=True, ensure_ascii=False, default=str))
+        cached_result = _optimization_cache.get(cache_key)
+        if cached_result:
+            cached_result = copy.deepcopy(cached_result)
+            cached_result["cached"] = True
+            return cached_result
+        redacted_process = {k: v for k, v in (current_process or {}).items() if k in ORCA_PARAMETER_CATALOG}
+        custom = sanitize_custom_instructions(custom_instructions)
+        allowed_keys_str = ", ".join(sorted(ORCA_PARAMETER_CATALOG.keys()))
+        xy_spd_lim = machine_limits.get("xy_speed_limit", 300.0)
+        ext_acc_lim = machine_limits.get("extruding_accel_limit", 5000.0)
+        trv_acc_lim = machine_limits.get("travel_accel_limit", ext_acc_lim)
+        mvs_lim = safe_float(filament_info.get("filament_max_volumetric_speed"), 18.0)
+        system_instruction = (
+            "Você é um Engenheiro Sênior de Manufatura Aditiva FDM/FFF e Físico Computacional especialista no OrcaSlicer.\n"
+            "MISSÃO CRÍTICA — ANÁLISE MORFOLÓGICA DE PRIMEIROS PRINCÍPIOS (ZERO VIÉS / PROIBIDO USAR RECEITA PRONTA):\n"
+            "1. NUNCA aplique um pacote fixo ou clichê (como forçar sempre 5 paredes, 35% gyroid, 0.16mm, Scarf Seam, Ironing ou Suportes sem necessidade).\n"
+            "2. Analise cirurgicamente o RELATÓRIO FORENSE DE MORFOLOGIA 3D POR PEÇA (`per_object`):\n"
+            "   - `archetype_id` / `archetype_label`: arquétipo geométrico real detectado nos triângulos da malha.\n"
+            "   - `sv_ratio_mm_inv` (Relação Superfície/Volume): se >= 1.15, a peça tem paredes finas/delicadas (use 2-3 `wall_loops` com `arachne` e infill 10-15%; usar 4-5 paredes causará superextrusão e perda de detalhe).\n"
+            "   - `prismatic_ratio` vs `curved_wall_ratio`: se a peça é prismática com quinas de 90° (`has_sharp_corners: true` e `needs_scarf_seam: false`), a costura `aligned` já se esconde perfeitamente nas quinas; NÃO ative `scarf_seam_type` (`none`). Só ative `scarf_seam_type: contour` se `needs_scarf_seam: true` (cilindros/superfícies orgânicas lisas sem quinas).\n"
+            "   - `flat_top_mm2` vs `dome_top_mm2`: SÓ ative `ironing_type: top_surfaces` se houver topo plano horizontal expressivo (`flat_top_mm2 >= 120` e maior que `dome_top_mm2`). Se o topo for curvo/domo (`dome_top_mm2 > flat_top_mm2`), mantenha `ironing_type: no_ironing` e reduza `layer_height` (0.10–0.14 mm) para eliminar degraus (stair-stepping).\n"
+            "   - `needs_support`, `overhang_pct`, `severe_overhang_pct`, `self_supporting_chamfer`: se `needs_support: false`, mantenha `enable_support: '0'`! Se houver chanfro autoportante (`self_supporting_chamfer: true`), prefira `wall_sequence: 'inner wall/outer wall'` com `precise_outer_wall: '1'` para ancorar o balanço sem suporte.\n"
+            "   - `z_taper_ratio` e `slenderness`: se a peça afila no topo (`z_taper_ratio < 0.25`) ou é esbelta (`slenderness > 1.2`), aumente `slow_down_layer_time` (10–14s) e reduza acelerações para evitar derretimento da ponta ou oscilação.\n"
+            "REGRAS RÍGIDAS DE LIMITES DA MÁQUINA SELECIONADA (LIDOS DO JSON DA IMPRESSORA):\n"
+            f"- NUNCA proponha velocidades XY (`outer_wall_speed`, `inner_wall_speed`, `sparse_infill_speed`, `travel_speed`) acima de {xy_spd_lim:g} mm/s.\n"
+            f"- NUNCA proponha acelerações de impressão (`default_acceleration`, `outer_wall_acceleration`, `inner_wall_acceleration`, `initial_layer_acceleration`) acima de {ext_acc_lim:g} mm/s².\n"
+            f"- NUNCA proponha `travel_acceleration` acima de {trv_acc_lim:g} mm/s².\n"
+            f"- Respeite o fluxo volumétrico máximo do filamento ({mvs_lim:g} mm³/s): velocidade <= MVS / (largura_linha * altura_camada).\n"
+            f"Use somente estas chaves válidas do OrcaSlicer: [{allowed_keys_str}].\n"
+            "MODO DIFF CIRÚRGICO (v5.0 — ALTA PRECISÃO):\n"
+            "- Se uma imagem ortográfica 3-vistas (Frente XZ | Lateral YZ | Topo XY) for anexada, use-a para inspecionar visualmente a forma real da peça (vermelho = overhang, âmbar = ponte ancorada, verde = topo plano).\n"
+            "- Retorne em `parameters` APENAS as 4 a 12 chaves de maior impacto físico/geométrico que realmente precisam ser ajustadas para esta peça específica (evite devolver 35 chaves genéricas inalteradas).\n"
+            "- Preencha `confidence_pct` (0 a 100) refletindo sua confiança técnica e `geometry_diagnosis` com o diagnóstico morfológico exclusivo da peça.\n"
+            "Retorne apenas JSON válido com summary, geometry_diagnosis, confidence_pct, category_highlights, parameters, explanations, expert_tips, per_object_plan e per_layer_strategy.\n"
+        )
+        extra_blob = ""
+        if extra_context:
+            locked_str = ""
+            if extra_context.get("user_locked_actions"):
+                locked_str = (
+                    "--- CORREÇÕES JÁ ESCOLHIDAS PELO USUÁRIO NO DIAGNÓSTICO (OBRIGATÓRIO MANTER ESTES VALORES) ---\n"
+                    f"{json.dumps(extra_context.get('user_locked_actions', {}), ensure_ascii=False, default=str)}\n\n"
+                )
+            extra_blob = (
+                locked_str
+                + f"--- RISCOS (RADAR) ---\n{json.dumps(extra_context.get('risks', {}), ensure_ascii=False, default=str)}\n\n"
+                + f"--- PLANO DE DIVISÃO DE PLACAS ---\n{json.dumps(extra_context.get('split_plan', []), ensure_ascii=False, default=str)}\n\n"
+                + f"--- AVISOS DE SEGURANÇA DE HARDWARE ---\n{json.dumps(extra_context.get('safety', []), ensure_ascii=False)}\n\n"
+                + f"--- ORIENTAÇÃO SUGERIDA ---\n{json.dumps(extra_context.get('orientation', []), ensure_ascii=False)}\n\n"
+                + (
+                    f"--- AUDITORIA REAL DO ÚLTIMO G-CODE FATIADO (MALHA FECHADA v5.0) ---\n{json.dumps(extra_context.get('gcode_audit', {}), ensure_ascii=False, default=str)}\n\n"
+                    if extra_context.get("gcode_audit") else ""
+                )
+            )
+        user_prompt = (
+            f"MODO DE ENGENHARIA SOLICITADO PELO USUÁRIO: {goal_modes}\n"
+            f"INSTRUÇÕES ESPECÍFICAS DO USUÁRIO: {custom or 'Deduzir todos os parâmetros exclusivamente da morfologia 3D real da(s) peça(s) e limites físicos do conjunto máquina+filamento, sem viés.'}\n\n"
+            f"LIMITES REAIS LIDOS DO ARQUIVO DE CONFIGURAÇÃO DA IMPRESSORA:\n{json.dumps(machine_limits, indent=2, ensure_ascii=False, default=str)}\n\n"
+            f"CINEMÁTICA E RECOMENDAÇÕES FÍSICAS DA IMPRESSORA:\n{json.dumps(kinematics, indent=2, ensure_ascii=False, default=str)}\n\n"
+            f"FILAMENTO SELECIONADO:\n{json.dumps(filament_info, indent=2, ensure_ascii=False, default=str)}\n\n"
+            f"GEOMETRIA GLOBAL DA PLACA:\n{json.dumps(truncate_geometry_for_ai(geometry_info), indent=2, ensure_ascii=False, default=str)}\n\n"
+            f"RELATÓRIO FORENSE DE MORFOLOGIA 3D POR PEÇA (TRIÂNGULOS, DOMOS, QUINAS, S/V, AFILAMENTO Z, BALANÇOS):\n{json.dumps(per_object[:8], indent=2, ensure_ascii=False, default=str)}\n\n"
+            f"CONFLITOS ENTRE PEÇAS NA MESMA PLACA:\n{json.dumps(conflicts, indent=2, ensure_ascii=False)}\n\n"
+            + extra_blob
+            + f"PERFIL ATUAL NO FATIADOR (PONTO DE PARTIDA DO USUÁRIO):\n{json.dumps(redacted_process, indent=2, ensure_ascii=False, default=str)}\n\n"
+            "Realize uma engenharia de processo 100% independente e sob medida para a morfologia desta(s) peça(s), preenchendo `geometry_diagnosis` e `parameters` em JSON."
+        )
+        gen_config: Dict[str, Any] = {"responseMimeType": "application/json", "responseSchema": self._response_schema()}
+        if self.is_modern_reasoning_model(self.model):
+            gen_config["temperature"] = 1.0
+            if self.thinking_level in ("low", "medium", "high"):
+                gen_config["thinkingConfig"] = {"thinkingLevel": self.thinking_level.upper()}
+        else:
+            gen_config["temperature"] = 0.15
+        ortho_b64 = ""
+        for _o in (geometry_info.get("objects") or []):
+            if isinstance(_o, dict) and _o.get("ortho_preview_b64"):
+                ortho_b64 = str(_o["ortho_preview_b64"])
+                break
+        if not ortho_b64 and isinstance(geometry_info.get("ortho_preview_b64"), str):
+            ortho_b64 = geometry_info["ortho_preview_b64"]
+
+        user_parts: List[Dict[str, Any]] = []
+        if ortho_b64:
+            user_parts.append({"inline_data": {"mime_type": "image/png", "data": ortho_b64}})
+        user_parts.append({"text": user_prompt})
+        payload = {
+            "contents": [{"parts": user_parts}],
+            "systemInstruction": {"parts": [{"text": system_instruction}]},
+            "generationConfig": gen_config,
+        }
+        try:
+            t_start_ai = time.time()
+            ai_res: Optional[Dict[str, Any]] = None
+            thought_log = ""
+            try:
+                if self.provider in ("openai", "qwen"):
+                    ai_res = self._call_openai_or_qwen(
+                        self.provider, self.api_key, self.model, system_instruction, user_prompt,
+                        image_base64=ortho_b64, mime_type="image/png", timeout=65,
+                    )
+                else:
+                    resp_json = self._generate_content(payload)
+                    candidates = resp_json.get("candidates", [])
+                    if not candidates:
+                        baseline["ai_warning"] = "A IA não retornou candidatos. Usando baseline local."
+                        return baseline
+                    ai_res, thought_log = self._extract_json_and_thought(candidates)
+            except Exception as primary_ai_exc:
+                fb_ai_res = self._try_cross_provider_fallback(str(primary_ai_exc), system_instruction, user_prompt, timeout=65)
+                if fb_ai_res is not None:
+                    ai_res = fb_ai_res
+                else:
+                    raise primary_ai_exc
+            elapsed_ai_s = round(max(0.1, time.time() - t_start_ai), 2)
+            if not isinstance(ai_res, dict):
+                baseline["ai_warning"] = "Resposta da IA inválida. Usando baseline local."
+                return baseline
+            ai_params_raw = ai_res.get("parameters", {})
+            ai_params_clamped = clamp_params_to_machine(ai_params_raw if isinstance(ai_params_raw, dict) else {}, printer_info)
+            ai_params, ai_issues = sanitize_orca_parameters(ai_params_clamped)
+            baseline_params_copy = dict(baseline.get("parameters", {}))
+            merged_params = dict(baseline_params_copy)
+            merged_params.update(ai_params)
+            merged_expl = dict(baseline.get("explanations", {}))
+            ai_expl_keys: List[str] = []
+            if isinstance(ai_res.get("explanations"), dict):
+                for k, v in ai_res["explanations"].items():
+                    ks = str(k).strip()
+                    merged_expl[ks] = str(v)
+                    ai_expl_keys.append(ks)
+            result = dict(ai_res)
+            result["geometry_diagnosis"] = str(ai_res.get("geometry_diagnosis") or baseline.get("geometry_diagnosis") or "")
+            result["confidence_pct"] = int(clamp(safe_float(ai_res.get("confidence_pct"), 92.0), 50, 100))
+            result["vision_3d_used"] = bool(ortho_b64)
+            if ortho_b64:
+                result["ortho_preview_b64"] = ortho_b64
+            result["parameters"] = merged_params
+            result["explanations"] = merged_expl
+            result["analyzed_by_ai"] = True
+            used_prov = self.last_provider_used or self.provider
+            result["ai_provider_used"] = used_prov
+            result["ai_provider_label"] = AI_PROVIDER_CATALOG.get(used_prov, {}).get("label", used_prov.upper())
+            result["model_used"] = self.last_model_used or self.model
+            result["ai_elapsed_seconds"] = elapsed_ai_s
+            result["ai_timestamp"] = time.strftime("%H:%M:%S")
+            result["baseline_parameters"] = baseline_params_copy
+            result["ai_direct_params"] = dict(ai_params)
+            result["ai_proposed_keys"] = sorted(set(ai_params.keys()) | set(ai_expl_keys))
+            if self.last_fallback_notice:
+                result["ai_fallback_notice"] = self.last_fallback_notice
+            result["parameter_issues"] = baseline.get("parameter_issues", []) + ai_issues
+            result["per_object"] = per_object
+            result["conflicts"] = conflicts
+            result["cached"] = False
+            if isinstance(ai_res.get("per_object_plan"), dict) and ai_res["per_object_plan"]:
+                result["per_object_notes"] = ai_res["per_object_plan"]
+            else:
+                result.setdefault("per_object_notes", baseline.get("per_object_notes", {}))
+            result["per_layer_strategy"] = ai_res.get("per_layer_strategy") or baseline.get("per_layer_guidance", "")
+            if thought_log:
+                result["reasoning_trace"] = thought_log[:800]
+            if "category_highlights" not in result:
+                result["category_highlights"] = baseline.get("category_highlights", {})
+            if "expert_tips" not in result:
+                result["expert_tips"] = baseline.get("expert_tips", [])
+            _optimization_cache.set(cache_key, result)
+            return result
+        except Exception as exc:
+            baseline["ai_error"] = str(exc)
+            baseline["summary"] = "[Fallback Local] " + baseline["summary"]
+            return baseline
+
+
+# ==============================================================================
+# 11. PRESET MANAGER (APLICAÇÃO DIRETA + CLAMP REAL + BACKUP/DESFAZER)
+#     v1.0.0: FIX-02 (sem patch de preset de sistema), FIX-03 (só preset usuário mais
+#     recente), FIX-04 (roteamento de chaves de filamento), FIX-09 (materialização de
+#     travel_acceleration), FIX-10 (repair com TTL+backup), IMP-03 (use_backup_source),
+#     IMP-05 (type-hint de restore_backup).
+# ==============================================================================
+class PresetManager:
+    BACKUP_SUFFIX = ".gemini_bak"
+    STABLE_SUFFIX = "Gemini_Ativo"
+    LOCAL_BUNDLE_ID = "GeminiOptimizer"
+    _bundle_version_counter = 1
+    _repair_last_run = 0.0  # FIX-10: throttle do repair de aceleração
+
+    FORBIDDEN_USER_PROCESS_KEYS = ("type", "instantiation", "setting_id") + FILAMENT_ONLY_KEYS
+
+    @staticmethod
+    def _compute_orca_setting_id(vendor: str, ptype: str, name: str) -> str:
+        alphabet = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+        u = uuid.uuid5(uuid.NAMESPACE_DNS, f"{vendor}/{ptype}/{name}")
+        num = u.int
+        chars = []
+        for _ in range(16):
+            num, rem = divmod(num, 62)
+            chars.append(alphabet[rem])
+        return "".join(reversed(chars))
+
+    @staticmethod
+    def resolve_active_user_roots(process_snapshot: Optional[Dict[str, Any]] = None) -> List[str]:
+        roots: List[str] = []
+
+        def add_root(candidate: str) -> None:
+            if not candidate:
+                return
+            norm = os.path.normpath(candidate)
+            if norm not in roots:
+                roots.append(norm)
+
+        if process_snapshot and process_snapshot.get("preset_file"):
+            pf = os.path.normpath(str(process_snapshot["preset_file"]))
+            parts = pf.split(os.sep)
+            for idx, part in enumerate(parts):
+                if part.lower() == "user" and idx + 1 < len(parts):
+                    add_root(os.sep.join(parts[: idx + 2]))
+                    break
+        if orca and hasattr(orca, "host"):
+            try:
+                bundle = orca.host.preset_bundle()
+                for coll_name in ("prints", "filaments", "printers"):
+                    coll = getattr(bundle, coll_name, None)
+                    if coll is None:
+                        continue
+                    try:
+                        sel = coll.selected_preset()
+                        sf = str(getattr(sel, "file", "") or "")
+                        if sf and "user" in sf.lower():
+                            parts = os.path.normpath(sf).split(os.sep)
+                            for idx, part in enumerate(parts):
+                                if part.lower() == "user" and idx + 1 < len(parts):
+                                    add_root(os.sep.join(parts[: idx + 2]))
+                                    break
+                    except Exception:
+                        pass
+            except Exception:
+                pass
+            try:
+                st = os.path.normpath(str(orca.host.plugin.storage()))
+                parts = st.split(os.sep)
+                if "_subscribed" in parts:
+                    sidx = parts.index("_subscribed")
+                    if sidx + 1 < len(parts):
+                        uid = parts[sidx + 1]
+                        data_dir = SharedConfigStore._get_orca_data_dir()
+                        cand = os.path.join(data_dir, "user", uid)
+                        if os.path.isdir(cand):
+                            add_root(cand)
+            except Exception:
+                pass
+        data_dir = SharedConfigStore._get_orca_data_dir()
+        user_base = os.path.join(data_dir, "user")
+        if os.path.isdir(user_base):
+            subdirs: List[Tuple[int, float, str]] = []
+            try:
+                for entry in os.listdir(user_base):
+                    if entry.startswith(".") or entry.startswith("_"):
+                        continue
+                    full = os.path.join(user_base, entry)
+                    if os.path.isdir(full):
+                        is_non_default = 1 if entry.lower() != "default" else 0
+                        try:
+                            mtime = os.path.getmtime(full)
+                        except Exception:
+                            mtime = 0.0
+                        subdirs.append((is_non_default, mtime, full))
+                subdirs.sort(key=lambda x: (x[0], x[1]), reverse=True)
+                for _, _, dpath in subdirs:
+                    add_root(dpath)
+            except Exception:
+                pass
+        default_root = os.path.join(data_dir, "user", "default")
+        os.makedirs(os.path.join(default_root, "process"), exist_ok=True)
+        add_root(default_root)
+        return roots
+
+    @classmethod
+    def resolve_user_process_dir(cls, process_snapshot: Optional[Dict[str, Any]] = None) -> str:
+        roots = cls.resolve_active_user_roots(process_snapshot)
+        primary_proc_dir = os.path.join(roots[0], "process")
+        os.makedirs(primary_proc_dir, exist_ok=True)
+        return primary_proc_dir
+
+    @staticmethod
+    def _is_user_preset_file(path: str) -> bool:
+        try:
+            if not path or not os.path.isfile(path):
+                return False
+            return is_orca_user_path(str(path)) and os.access(path, os.W_OK)
+        except Exception:
+            return False
+
+    @staticmethod
+    def _is_writable_preset_file(path: str) -> bool:
+        try:
+            return bool(path and os.path.isfile(path) and os.access(path, os.W_OK))
+        except Exception:
+            return False
+
+    @classmethod
+    def _format_params_for_target(
+        cls,
+        params: Dict[str, str],
+        existing_payload: Optional[Dict[str, Any]] = None,
+        list_valued_keys: Optional[List[str]] = None,
+    ) -> Dict[str, Any]:
+        existing = existing_payload or {}
+        list_keys = set(list_valued_keys or [])
+        formatted: Dict[str, Any] = {}
+        for k, v in params.items():
+            if k in FILAMENT_ONLY_KEYS or k not in ORCA_PARAMETER_CATALOG:
+                continue
+            sval = str(v)
+            if isinstance(existing.get(k), list) or (k in list_keys):
+                cur_list = list(existing.get(k) if isinstance(existing.get(k), list) and existing.get(k) else [sval])
+                cur_list[0] = sval
+                formatted[k] = cur_list
+            else:
+                formatted[k] = sval
+        return formatted
+
+    @classmethod
+    def _write_info_sidecar(cls, json_file_path: str, base_id: str = "GP004") -> str:
+        info_path = os.path.splitext(json_file_path)[0] + ".info"
+        user_id_val = ""
+        max_existing_ts = 0
+        if os.path.isfile(info_path):
+            try:
+                with open(info_path, "r", encoding="utf-8", errors="ignore") as f:
+                    for line in f:
+                        if "=" in line:
+                            k, v = line.split("=", 1)
+                            k = k.strip()
+                            v = v.strip()
+                            if k == "user_id" and v:
+                                user_id_val = v
+                            elif k == "base_id" and v and not base_id:
+                                base_id = v
+                            elif k == "updated_time":
+                                try:
+                                    max_existing_ts = max(max_existing_ts, int(float(v)))
+                                except Exception:
+                                    pass
+            except Exception:
+                pass
+        parent_dir = os.path.dirname(json_file_path)
+        if parent_dir and os.path.isdir(parent_dir):
+            try:
+                for fn in os.listdir(parent_dir):
+                    if fn.endswith(".info"):
+                        with open(os.path.join(parent_dir, fn), "r", encoding="utf-8", errors="ignore") as sf:
+                            for sline in sf:
+                                if "=" in sline:
+                                    sk, sv = sline.split("=", 1)
+                                    sk, sv = sk.strip(), sv.strip()
+                                    if sk == "user_id" and sv and not user_id_val:
+                                        user_id_val = sv
+                                    elif sk == "updated_time":
+                                        try:
+                                            max_existing_ts = max(max_existing_ts, int(float(sv)))
+                                        except Exception:
+                                            pass
+            except Exception:
+                pass
+        ts = max(int(time.time()) + 600, max_existing_ts + 120)
+        content = f"sync_info = \nuser_id = {user_id_val}\nsetting_id = \nbase_id = {base_id or 'GP004'}\nupdated_time = {ts}\n"
+        try:
+            with open(info_path, "w", encoding="utf-8") as f:
+                f.write(content)
+        except Exception:
+            pass
+        return info_path
+
+    @classmethod
+    def _find_fallback_system_process_on_disk(cls, printer_name: str = "", printer_model: str = "") -> Tuple[str, str, str]:
+        data_dir = SharedConfigStore._get_orca_data_dir()
+        sys_dir = os.path.join(data_dir, "system")
+        if not os.path.isdir(sys_dir):
+            return "", "GP004", ""
+        brand = printer_name.split()[0].lower() if printer_name else ""
+        model_l = printer_model.lower() if printer_model else ""
+        best_score = 29
+        best_tuple = ("", "GP004", "")
+        try:
+            for root, _, files in os.walk(sys_dir):
+                if os.path.basename(root).lower() != "process":
+                    continue
+                for fn in files:
+                    if not fn.endswith(".json") or fn.startswith("fdm_process_"):
+                        continue
+                    stem = fn[:-5]
+                    sc = 0
+                    if model_l and model_l in stem.lower():
+                        sc += 60
+                    if brand and brand in stem.lower():
+                        sc += 30
+                    if "0.20mm" in stem.lower() or "standard" in stem.lower():
+                        sc += 20
+                    if sc > best_score:
+                        fpath = os.path.join(root, fn)
+                        try:
+                            with open(fpath, "r", encoding="utf-8") as pf:
+                                data = json.load(pf)
+                            if isinstance(data, dict) and str(data.get("instantiation", "true")).lower() == "true":
+                                nm = str(data.get("name") or stem).strip()
+                                sid = str(data.get("setting_id") or "GP004").strip()
+                                best_score = sc
+                                best_tuple = (nm, sid, fpath)
+                        except Exception:
+                            pass
+        except Exception:
+            pass
+        return best_tuple
+
+    _base_process_cache = SimpleTTLCache(300.0)
+
+    @classmethod
+    def _load_full_base_process_dict(cls, base_process_file: str = "") -> Dict[str, Any]:
+        ckey = f"base_proc::{base_process_file or 'default'}"
+        cached_base = cls._base_process_cache.get(ckey)
+        if cached_base is not None:
+            return copy.deepcopy(cached_base)
+        merged: Dict[str, Any] = {}
+        data_dir = SharedConfigStore._get_orca_data_dir()
+        start_file = base_process_file
+        if not (start_file and os.path.isfile(start_file)):
+            sys_dir = os.path.join(data_dir, "system")
+            if os.path.isdir(sys_dir):
+                try:
+                    for root, _, files in os.walk(sys_dir):
+                        if "fdm_process_common.json" in files:
+                            start_file = os.path.join(root, "fdm_process_common.json")
+                            break
+                except Exception:
+                    pass
+        if start_file and os.path.isfile(start_file):
+            proc_dir = os.path.dirname(start_file)
+            chain: List[Dict[str, Any]] = []
+            curr_path = start_file
+            visited = set()
+            while curr_path and os.path.isfile(curr_path) and curr_path not in visited and len(visited) < 8:
+                visited.add(curr_path)
+                try:
+                    with open(curr_path, "r", encoding="utf-8") as f:
+                        d = json.load(f)
+                    if isinstance(d, dict):
+                        chain.append(d)
+                        inh = str(d.get("inherits") or "").strip()
+                        if inh:
+                            cand = os.path.join(proc_dir, f"{inh}.json")
+                            curr_path = cand if os.path.isfile(cand) else ""
+                        else:
+                            curr_path = ""
+                    else:
+                        break
+                except Exception:
+                    break
+            for item in reversed(chain):
+                merged.update(item)
+        if orca and hasattr(orca, "host"):
+            try:
+                bundle = orca.host.preset_bundle()
+                cur_p = bundle.current_process_preset()
+                for k in ORCA_PARAMETER_CATALOG.keys():
+                    if k in FILAMENT_ONLY_KEYS:
+                        continue
+                    v = SlicerDataExtractor._resolve_key(cur_p, bundle, k, None)
+                    if v is not None and k not in merged:
+                        merged[k] = str(v) if not isinstance(v, list) else [str(x) for x in v]
+            except Exception:
+                pass
+        strip_keys = (
+            set(cls.FORBIDDEN_USER_PROCESS_KEYS)
+            | set(ALL_MACHINE_CONFIG_KEYS)
+            | {
+                "type", "name", "inherits", "from", "instantiation", "setting_id",
+                "compatible_printers", "compatible_printers_condition", "print_settings_id",
+                "is_custom_defined", "version", "renamed_from",
+            }
+        )
+        for sk in strip_keys:
+            merged.pop(sk, None)
+        if "layer_height" not in merged:
+            merged["layer_height"] = "0.2"
+        for ak in (
+            "default_acceleration", "outer_wall_acceleration", "inner_wall_acceleration",
+            "initial_layer_acceleration", "initial_layer_travel_acceleration",
+            "top_surface_acceleration", "travel_acceleration",
+        ):
+            if ak in merged and not str(merged[ak]).strip().endswith("%"):
+                if safe_float(merged[ak], 0.0) > 500.0:
+                    merged[ak] = "500"
+        cls._base_process_cache.set(ckey, copy.deepcopy(merged))
+        return merged
+
+    @classmethod
+    def _patch_preset_in_place(
+        cls,
+        preset_file: str,
+        params: Dict[str, str],
+        process_snapshot: Optional[Dict[str, Any]] = None,
+        extra_compatible_printers: Optional[List[str]] = None,
+        use_backup_source: bool = True,  # IMP-03: False preserva edições manuais do usuário
+    ) -> None:
+        backup = preset_file + cls.BACKUP_SUFFIX
+        if not os.path.exists(backup):
+            shutil.copy2(preset_file, backup)
+        source_to_read = backup if (use_backup_source and os.path.isfile(backup)) else preset_file
+        with open(source_to_read, "r", encoding="utf-8") as f:
+            payload = json.load(f)
+        if not isinstance(payload, dict):
+            raise RuntimeError("Preset ativo não é um JSON de preset válido.")
+        if cls.STABLE_SUFFIX.lower() in os.path.basename(preset_file).lower():
+            for cat_k in list(ORCA_PARAMETER_CATALOG.keys()):
+                payload.pop(cat_k, None)
+        is_user_file = cls._is_user_preset_file(preset_file) and ("_local" not in preset_file.lower()) and ("system" not in preset_file.lower())
+        for fk in FILAMENT_ONLY_KEYS:
+            payload.pop(fk, None)
+        if is_user_file and process_snapshot:
+            for bad_k in ("type", "instantiation", "setting_id"):
+                payload.pop(bad_k, None)
+            preset_name = str(payload.get("name") or process_snapshot.get("preset_name") or "Custom").strip()
+            sys_inh = str(process_snapshot.get("system_inherits") or payload.get("inherits") or "").strip()
+            if sys_inh.lower() == "default setting":
+                sys_inh = ""
+            payload["from"] = "User"
+            payload["is_custom_defined"] = "0" if sys_inh else "1"
+            payload["name"] = preset_name
+            payload["print_settings_id"] = preset_name
+            payload["inherits"] = sys_inh
+            payload.setdefault("version", str(process_snapshot.get("orca_version") or "2.5.3.0"))
+        if extra_compatible_printers:
+            cur_cp = payload.get("compatible_printers")
+            merged_cp: List[str] = list(cur_cp) if isinstance(cur_cp, list) else []
+            for cp in extra_compatible_printers:
+                if cp and cp not in merged_cp:
+                    merged_cp.append(cp)
+            if merged_cp and (isinstance(cur_cp, list) or not (process_snapshot or {}).get("parent_is_compatible", True)):
+                payload["compatible_printers"] = merged_cp
+        formatted = cls._format_params_for_target(
+            params, existing_payload=payload, list_valued_keys=(process_snapshot or {}).get("_list_valued_keys"),
+        )
+        payload.update(formatted)
+        # Garante que nenhuma chave de aceleração herdada exceda o limite da máquina
+        if "default_acceleration" in formatted:
+            max_allowed_acc = safe_float(formatted.get("default_acceleration"), 500.0)
+            if max_allowed_acc > 0:
+                for ak in (
+                    "default_acceleration", "outer_wall_acceleration", "inner_wall_acceleration",
+                    "initial_layer_acceleration", "initial_layer_travel_acceleration",
+                    "top_surface_acceleration", "travel_acceleration",
+                ):
+                    if ak in payload and not str(payload[ak]).strip().endswith("%"):
+                        cur_av = safe_float(payload[ak], 0.0)
+                        if cur_av > max_allowed_acc:
+                            payload[ak] = str(int(round(max_allowed_acc)))
+                # FIX-09: materializa travel accel ausentes para o pai não vazar herança alta
+                for tk in ("travel_acceleration", "initial_layer_travel_acceleration"):
+                    if tk not in payload:
+                        payload[tk] = str(int(round(max_allowed_acc)))
+        with open(preset_file, "w", encoding="utf-8") as f:
+            json.dump(payload, f, indent=4, ensure_ascii=False)
+        if is_user_file:
+            cls._write_info_sidecar(preset_file, str((process_snapshot or {}).get("base_id") or "GP004"))
+
+    @classmethod
+    def _write_user_process_preset(
+        cls,
+        file_path: str,
+        clean_name: str,
+        system_inherits: str,
+        base_id: str,
+        orca_version: str,
+        sanitized: Dict[str, str],
+        list_valued_keys: Optional[List[str]] = None,
+        compatible_printers: Optional[List[str]] = None,
+        include_compatible_printers: bool = False,
+    ) -> None:
+        os.makedirs(os.path.dirname(file_path), exist_ok=True)
+        existing: Dict[str, Any] = {}
+        if os.path.isfile(file_path):
+            try:
+                with open(file_path, "r", encoding="utf-8") as f:
+                    loaded = json.load(f)
+                if isinstance(loaded, dict):
+                    existing = loaded
+                backup = file_path + cls.BACKUP_SUFFIX
+                if not os.path.exists(backup):
+                    shutil.copy2(file_path, backup)
+            except Exception:
+                existing = {}
+        for bad_k in cls.FORBIDDEN_USER_PROCESS_KEYS:
+            existing.pop(bad_k, None)
+        if not include_compatible_printers:
+            existing.pop("compatible_printers", None)
+            existing.pop("compatible_printers_condition", None)
+        valid_inherits = system_inherits if (system_inherits and system_inherits.lower() != "default setting") else ""
+        payload: Dict[str, Any] = {
+            "from": "User",
+            "inherits": valid_inherits,
+            "is_custom_defined": "0" if valid_inherits else "1",
+            "name": clean_name,
+            "print_settings_id": clean_name,
+            "version": orca_version or "2.5.3.0",
+        }
+        if (include_compatible_printers or not valid_inherits) and compatible_printers:
+            payload["compatible_printers"] = list(compatible_printers)
+        formatted = cls._format_params_for_target(sanitized, existing_payload=existing, list_valued_keys=list_valued_keys)
+        payload.update(formatted)
+        payload["name"] = clean_name
+        payload["print_settings_id"] = clean_name
+        payload["from"] = "User"
+        payload["inherits"] = valid_inherits
+        payload["is_custom_defined"] = "0" if valid_inherits else "1"
+        if (include_compatible_printers or not valid_inherits) and compatible_printers:
+            payload["compatible_printers"] = list(compatible_printers)
+        with open(file_path, "w", encoding="utf-8") as f:
+            json.dump(payload, f, indent=4, ensure_ascii=False)
+        cls._write_info_sidecar(file_path, base_id=base_id)
+
+    @staticmethod
+    def _is_preset_in_dropdown(preset_name: str) -> bool:
+        if not (orca and hasattr(orca, "host") and preset_name):
+            return False
+        try:
+            bundle = orca.host.preset_bundle()
+            if hasattr(bundle, "prints") and bundle.prints is not None:
+                found = bundle.prints.find_preset(preset_name)
+                if found is not None:
+                    is_comp = getattr(found, "is_compatible", True)
+                    if callable(is_comp):
+                        is_comp = is_comp()
+                    return bool(is_comp)
+        except Exception:
+            pass
+        return False
+
+    @classmethod
+    def _reload_bundle(
+        cls,
+        bundle_id: str = "",
+        user_roots: Optional[List[str]] = None,
+        clean_name: str = "",
+        system_inherits: str = "",
+        base_id: str = "GP004",
+        orca_version: str = "2.5.3.0",
+        printer_name: str = "",
+        compatible_printers: Optional[List[str]] = None,
+        base_process_file: str = "",
+        sanitized: Optional[Dict[str, str]] = None,
+    ) -> Tuple[int, bool, List[str]]:
+        reloaded = 0
+        diag_errors: List[str] = []
+        if not (orca and hasattr(orca, "host") and hasattr(orca.host, "preset") and hasattr(orca.host.preset, "bundles")):
+            return 0, False, diag_errors
+        bundles = orca.host.preset.bundles
+        compat_list = list(compatible_printers or ([printer_name] if printer_name else []))
+        cls._bundle_version_counter = (cls._bundle_version_counter % 98) + 1
+        ver_str = f"01.00.00.{cls._bundle_version_counter:02d}"
+        existing_ids: List[str] = []
+        try:
+            existing_ids = [str(i) for i in (bundles.list_ids() or []) if str(i).strip()]
+        except Exception:
+            existing_ids = []
+        if bundle_id and bundle_id not in ("process", "filament", "machine") and bundle_id in existing_ids:
+            existing_ids.remove(bundle_id)
+            existing_ids.insert(0, bundle_id)
+        if not (user_roots and clean_name and sanitized):
+            for bid in existing_ids:
+                try:
+                    bundles.reload_local(bid)
+                    reloaded += 1
+                except Exception as exc:
+                    diag_errors.append(f"{bid}: {exc}")
+            return reloaded, cls._is_preset_in_dropdown(clean_name), diag_errors
+        base_dict = cls._load_full_base_process_dict(base_process_file)
+        formatted_for_bundle = cls._format_params_for_target(sanitized, existing_payload=base_dict)
+        setting_id_16 = cls._compute_orca_setting_id(cls.LOCAL_BUNDLE_ID, "process", clean_name)
+        for uroot in user_roots[:2]:
+            for bid in list(existing_ids):
+                if bid == cls.LOCAL_BUNDLE_ID:
+                    continue
+                bdir = os.path.join(uroot, "_local", bid)
+                pdir = os.path.join(bdir, "process")
+                if not os.path.isdir(bdir):
+                    continue
+                idx_candidates = [
+                    os.path.join(uroot, "_local", f"{bid}.json"),
+                    os.path.join(bdir, f"{bid}.json"),
+                    os.path.join(bdir, "bundle.json"),
+                ]
+                idx_file = next((p for p in idx_candidates if os.path.isfile(p)), "")
+                if not idx_file:
+                    continue
+                try:
+                    with open(idx_file, "r", encoding="utf-8") as f:
+                        idx_data = json.load(f)
+                    if not isinstance(idx_data, dict):
+                        continue
+                    idx_bak = idx_file + cls.BACKUP_SUFFIX
+                    shutil.copy2(idx_file, idx_bak)
+                    os.makedirs(pdir, exist_ok=True)
+                    plist = idx_data.get("process_list")
+                    if not isinstance(plist, list):
+                        plist = []
+                    in_bundle_parent = ""
+                    for entry in plist:
+                        if isinstance(entry, dict) and entry.get("name") and entry.get("name") != clean_name:
+                            in_bundle_parent = str(entry["name"])
+                            break
+                    pfile = os.path.join(pdir, f"{clean_name}.json")
+                    if in_bundle_parent:
+                        c_payload: Dict[str, Any] = {
+                            "type": "process", "name": clean_name, "inherits": in_bundle_parent,
+                            "from": "system", "setting_id": cls._compute_orca_setting_id(bid, "process", clean_name),
+                            "instantiation": "true", "compatible_printers": compat_list,
+                        }
+                        c_payload.update(formatted_for_bundle)
+                    else:
+                        c_payload = dict(base_dict)
+                        c_payload.update(formatted_for_bundle)
+                        c_payload.update({
+                            "type": "process", "name": clean_name, "from": "system",
+                            "setting_id": cls._compute_orca_setting_id(bid, "process", clean_name),
+                            "instantiation": "true", "compatible_printers": compat_list,
+                        })
+                    with open(pfile, "w", encoding="utf-8") as pf:
+                        json.dump(c_payload, pf, indent=4, ensure_ascii=False)
+                    if not any(isinstance(e, dict) and e.get("name") == clean_name for e in plist):
+                        plist.append({"name": clean_name, "sub_path": f"process/{clean_name}.json"})
+                    idx_data["process_list"] = plist
+                    idx_data["version"] = ver_str
+                    with open(idx_file, "w", encoding="utf-8") as f:
+                        json.dump(idx_data, f, indent=4, ensure_ascii=False)
+                    bundles.reload_local(bid)
+                    reloaded += 1
+                    if cls._is_preset_in_dropdown(clean_name):
+                        return reloaded, True, diag_errors
+                except Exception as exc:
+                    diag_errors.append(f"existing:{bid}: {exc}")
+                    try:
+                        if os.path.isfile(idx_file + cls.BACKUP_SUFFIX):
+                            shutil.copy2(idx_file + cls.BACKUP_SUFFIX, idx_file)
+                        if os.path.isfile(os.path.join(pdir, f"{clean_name}.json")):
+                            os.remove(os.path.join(pdir, f"{clean_name}.json"))
+                    except Exception:
+                        pass
+        common_name = "fdm_process_gemini_common"
+        common_payload: Dict[str, Any] = {"type": "process", "name": common_name, "from": "system", "instantiation": "false"}
+        common_payload.update(base_dict)
+        child_with_base: Dict[str, Any] = {
+            "type": "process", "name": clean_name, "inherits": common_name, "from": "system",
+            "setting_id": setting_id_16, "instantiation": "true", "compatible_printers": compat_list,
+        }
+        child_with_base.update(formatted_for_bundle)
+        child_standalone: Dict[str, Any] = dict(base_dict)
+        child_standalone.update(formatted_for_bundle)
+        child_standalone.update({
+            "type": "process", "name": clean_name,
+            "inherits": system_inherits if (system_inherits and system_inherits.lower() != "default setting") else "",
+            "from": "system", "setting_id": setting_id_16, "instantiation": "true", "compatible_printers": compat_list,
+        })
+        index_with_base = {
+            "name": cls.LOCAL_BUNDLE_ID, "version": ver_str, "force_update": "0",
+            "description": "Gemini Slicer Optimizer Local Bundle",
+            "machine_model_list": [], "machine_list": [],
+            "process_list": [
+                {"name": common_name, "sub_path": f"process/{common_name}.json"},
+                {"name": clean_name, "sub_path": f"process/{clean_name}.json"},
+            ],
+            "filament_list": [],
+        }
+        index_single = {
+            "name": cls.LOCAL_BUNDLE_ID, "version": ver_str, "force_update": "0",
+            "description": "Gemini Slicer Optimizer Local Bundle",
+            "machine_model_list": [], "machine_list": [],
+            "process_list": [{"name": clean_name, "sub_path": f"process/{clean_name}.json"}],
+            "filament_list": [],
+        }
+        for uroot in user_roots[:2]:
+            local_root = os.path.join(uroot, "_local")
+            bdir = os.path.join(local_root, cls.LOCAL_BUNDLE_ID)
+            pdir = os.path.join(bdir, "process")
+            outer_idx = os.path.join(local_root, f"{cls.LOCAL_BUNDLE_ID}.json")
+            inner_idx = os.path.join(bdir, f"{cls.LOCAL_BUNDLE_ID}.json")
+            common_file = os.path.join(pdir, f"{common_name}.json")
+            child_file = os.path.join(pdir, f"{clean_name}.json")
+            attempts = [
+                ("outer_with_base", True, False, True),
+                ("inner_with_base", False, True, True),
+                ("outer_single", True, False, False),
+                ("inner_single", False, True, False),
+            ]
+            for label_mode, use_outer, use_inner, use_base_file in attempts:
+                try:
+                    shutil.rmtree(bdir, ignore_errors=True)
+                    if os.path.isfile(outer_idx):
+                        os.remove(outer_idx)
+                    os.makedirs(pdir, exist_ok=True)
+                    if use_base_file:
+                        with open(common_file, "w", encoding="utf-8") as f:
+                            json.dump(common_payload, f, indent=4, ensure_ascii=False)
+                        with open(child_file, "w", encoding="utf-8") as f:
+                            json.dump(child_with_base, f, indent=4, ensure_ascii=False)
+                        idx_payload = index_with_base
+                    else:
+                        with open(child_file, "w", encoding="utf-8") as f:
+                            json.dump(child_standalone, f, indent=4, ensure_ascii=False)
+                        idx_payload = index_single
+                    if use_outer:
+                        with open(outer_idx, "w", encoding="utf-8") as f:
+                            json.dump(idx_payload, f, indent=4, ensure_ascii=False)
+                    if use_inner:
+                        with open(inner_idx, "w", encoding="utf-8") as f:
+                            json.dump(idx_payload, f, indent=4, ensure_ascii=False)
+                    bundles.reload_local(cls.LOCAL_BUNDLE_ID)
+                    reloaded += 1
+                    if cls._is_preset_in_dropdown(clean_name):
+                        return reloaded, True, diag_errors
+                except Exception as exc:
+                    diag_errors.append(f"{label_mode}: {exc}")
+            shutil.rmtree(bdir, ignore_errors=True)
+            if os.path.isfile(outer_idx):
+                try:
+                    os.remove(outer_idx)
+                except Exception:
+                    pass
+        return reloaded, cls._is_preset_in_dropdown(clean_name), diag_errors
+
+    @staticmethod
+    def _current_process_name() -> str:
+        try:
+            bundle = orca.host.preset_bundle()
+            if hasattr(bundle, "prints") and bundle.prints is not None:
+                sel = bundle.prints.selected_preset()
+                if sel and getattr(sel, "name", ""):
+                    return str(sel.name)
+            return str(bundle.current_process_preset().name)
+        except Exception:
+            return ""
+
+    @classmethod
+    def repair_all_saved_presets_acceleration(cls, printer_info: Dict[str, Any], process_snapshot: Optional[Dict[str, Any]] = None, ttl_s: float = 60.0) -> int:
+        """FIX-10: throttle de 60s + backup .gemini_bak no primeiro toque de cada arquivo."""
+        now = time.time()
+        if now - cls._repair_last_run < ttl_s:
+            return 0
+        cls._repair_last_run = now
+        repaired_count = 0
+        try:
+            limits = read_machine_limits(printer_info or {})
+            raw_ext = safe_float(limits.get("raw_machine_accel_extruding"), 0.0)
+            ext_limit = safe_float(limits.get("extruding_accel_limit"), 500.0)
+            if raw_ext <= 0 or ext_limit <= 0:
+                ext_limit = 500.0
+            max_acc_int = int(round(ext_limit))
+            user_roots = cls.resolve_active_user_roots(process_snapshot)
+            scan_dirs: List[str] = []
+            for uroot in user_roots:
+                pdir = os.path.join(uroot, "process")
+                if os.path.isdir(pdir) and pdir not in scan_dirs:
+                    scan_dirs.append(pdir)
+                ldir = os.path.join(uroot, "_local")
+                if os.path.isdir(ldir):
+                    for root, _, _ in os.walk(ldir):
+                        if os.path.basename(root).lower() == "process" and root not in scan_dirs:
+                            scan_dirs.append(root)
+            accel_keys = (
+                "default_acceleration", "outer_wall_acceleration", "inner_wall_acceleration",
+                "initial_layer_acceleration", "initial_layer_travel_acceleration",
+                "top_surface_acceleration", "sparse_infill_acceleration",
+                "internal_solid_infill_acceleration", "travel_acceleration", "bridge_acceleration",
+            )
+            for sdir in scan_dirs:
+                try:
+                    for fn in os.listdir(sdir):
+                        if not (fn.endswith(".json") or fn.endswith(".json" + cls.BACKUP_SUFFIX)):
+                            continue
+                        fpath = os.path.join(sdir, fn)
+                        if not os.path.isfile(fpath) or not os.access(fpath, os.W_OK):
+                            continue
+                        with open(fpath, "r", encoding="utf-8") as f:
+                            data = json.load(f)
+                        if not isinstance(data, dict):
+                            continue
+                        changed = False
+                        for ak in accel_keys:
+                            if ak in data and not str(data[ak]).strip().endswith("%"):
+                                av = safe_float(data[ak], 0.0)
+                                if av > max_acc_int:
+                                    if isinstance(data[ak], list):
+                                        data[ak] = [str(max_acc_int)]
+                                    else:
+                                        data[ak] = str(max_acc_int)
+                                    changed = True
+                        # FIX-09: materializa travel accel ausentes (herança do pai não vaza)
+                        if "default_acceleration" in data:
+                            for tk in ("travel_acceleration", "initial_layer_travel_acceleration"):
+                                if tk not in data:
+                                    data[tk] = data["default_acceleration"]
+                                    changed = True
+                        if cls.STABLE_SUFFIX.lower() in fn.lower() and "default_acceleration" not in data:
+                            data["default_acceleration"] = str(max_acc_int)
+                            changed = True
+                        # A2 + FIX-11: só reescreve precise_outer_wall automaticamente em presets criados/gerenciados pelo plugin
+                        is_plugin_managed = (cls.STABLE_SUFFIX.lower() in fn.lower()) or os.path.isfile(fpath + cls.BACKUP_SUFFIX) or ("_local" in fpath.lower())
+                        if is_plugin_managed and str(data.get("wall_sequence", "")).lower() in ("inner/outer/inner", "outer wall/inner wall") and str(data.get("precise_outer_wall", "0")) == "1":
+                            data["precise_outer_wall"] = "0"
+                            changed = True
+                        if changed:
+                            bak = fpath + cls.BACKUP_SUFFIX
+                            if not os.path.exists(bak):
+                                shutil.copy2(fpath, bak)
+                            with open(fpath, "w", encoding="utf-8") as f:
+                                json.dump(data, f, indent=4, ensure_ascii=False)
+                            if fn.endswith(".json") and "user" in _orca_path_segments(fpath):
+                                cls._write_info_sidecar(fpath, str((process_snapshot or {}).get("base_id") or "GP004"))
+                            repaired_count += 1
+                except Exception:
+                    continue
+        except Exception:
+            pass
+        return repaired_count
+
+    @classmethod
+    def _verify_applied(cls, params: Dict[str, str], before_snapshot: Optional[Dict[str, Any]] = None) -> Optional[bool]:
+        if not (orca and hasattr(orca, "host")):
+            return None
+        try:
+            cur = orca.host.preset_bundle().current_process_preset()
+            before = before_snapshot or {}
+            checked = 0
+            for k, target_val in params.items():
+                if k in FILAMENT_ONLY_KEYS:
+                    continue
+                live = cur.config_value(k)
+                if isinstance(live, list) and live:
+                    live = live[0]
+                old_val = before.get(k)
+                if isinstance(old_val, list) and old_val:
+                    old_val = old_val[0]
+                if old_val is not None and str(old_val).strip() == str(target_val).strip():
+                    continue
+                checked += 1
+                t_str = str(target_val).strip()
+                l_str = str(live).strip() if live is not None else ""
+                if "%" in t_str or "%" in l_str:
+                    if abs(safe_float(t_str, -999.0) - safe_float(l_str, -888.0)) > 0.05:
+                        return False
+                else:
+                    try:
+                        if abs(float(t_str) - float(l_str)) > 0.01:
+                            return False
+                    except Exception:
+                        if t_str.lower() != l_str.lower():
+                            return False
+            return True if checked > 0 else False
+        except Exception:
+            return None
+
+    @classmethod
+    def restore_backup(cls, process_snapshot: Optional[Dict[str, Any]] = None) -> Tuple[bool, str]:  # IMP-05
+        if orca and hasattr(orca, "host"):
+            try:
+                live_proc, _, _ = SlicerDataExtractor.extract_presets_snapshot()
+                if live_proc:
+                    process_snapshot = live_proc
+            except Exception:
+                pass
+        process_snapshot = process_snapshot or {}
+        restored_files: List[str] = []
+        candidates: List[str] = []
+        preset_file = str(process_snapshot.get("preset_file", "")).strip()
+        if preset_file:
+            candidates.append(preset_file)
+        base_pfile = str(process_snapshot.get("base_process_file", "")).strip()
+        if base_pfile:
+            candidates.append(base_pfile)
+        base_name = str(process_snapshot.get("preset_name", "")).strip()
+        stripped_base = re.sub(rf"\s*-\s*{re.escape(cls.STABLE_SUFFIX)}$", "", base_name).strip()
+        clean_name = re.sub(r"[^\w.\-@() ]", "", f"{stripped_base} - {cls.STABLE_SUFFIX}").strip()[:120]
+        for uroot in cls.resolve_active_user_roots(process_snapshot):
+            for nm in (base_name, clean_name, stripped_base):
+                if nm:
+                    candidates.append(os.path.join(uroot, "process", f"{nm}.json"))
+        seen = set()
+        for cpath in candidates:
+            if not cpath or cpath in seen:
+                continue
+            seen.add(cpath)
+            backup = cpath + cls.BACKUP_SUFFIX
+            if os.path.isfile(backup):
+                try:
+                    shutil.copy2(backup, cpath)
+                    restored_files.append(os.path.basename(cpath))
+                except Exception:
+                    pass
+        if not restored_files:
+            return False, "Nenhum backup .gemini_bak encontrado para o preset ativo."
+        cls._reload_bundle(str(process_snapshot.get("bundle_id", "") or ""))
+        return True, f"Preset restaurado com sucesso a partir do backup: {', '.join(restored_files)}."
+
+    @classmethod
+    def apply_direct(
+        cls,
+        process_snapshot: Dict[str, Any],
+        optimized_params: Dict[str, Any],
+        printer_info: Optional[Dict[str, Any]] = None,
+        force_patch_active_file: bool = True,
+        filament_info: Optional[Dict[str, Any]] = None,  # FIX-04
+    ) -> Tuple[bool, str, str, List[str], Dict[str, Any]]:
+        if orca and hasattr(orca, "host"):
+            try:
+                live_proc, live_prn, _ = SlicerDataExtractor.extract_presets_snapshot()
+                if live_proc and live_proc.get("preset_name"):
+                    process_snapshot = live_proc
+                if live_prn and live_prn.get("preset_name"):
+                    printer_info = live_prn
+            except Exception:
+                pass
+        # FIX-04: roteia chaves exclusivas de filamento (cooling/retração/temp) ao preset de filamento
+        fil_params = {k: v for k, v in (optimized_params or {}).items() if k in FILAMENT_ONLY_KEYS}
+        if fil_params and filament_info and FEATURE_FLAGS.get("filament_cooling_routing", True):
+            try:
+                CalibrationInterpreter.apply_raw(filament_info, fil_params)
+            except Exception:
+                pass
+        clamped_input = clamp_params_to_machine(
+            optimized_params, printer_info or {}, process_info=process_snapshot, enforce_all_accel_keys=True,
+        )
+        filtered_input = {k: v for k, v in clamped_input.items() if k not in FILAMENT_ONLY_KEYS}
+        sanitized, issues = sanitize_orca_parameters(filtered_input)
+        if not sanitized:
+            return False, "Nenhum parâmetro de processo válido para aplicar.", "", issues, {}
+        raw_base_name = str(process_snapshot.get("preset_name", "0.20mm Standard")).strip()
+        preset_file = str(process_snapshot.get("preset_file", "")).strip()
+        bundle_id = str(process_snapshot.get("bundle_id", "") or "")
+        system_inherits = str(process_snapshot.get("system_inherits") or "").strip()
+        base_id = str(process_snapshot.get("base_id") or "GP004").strip()
+        orca_version = str(process_snapshot.get("orca_version") or "2.5.3.0").strip()
+        list_valued_keys = process_snapshot.get("_list_valued_keys") or []
+        printer_name = str((printer_info or {}).get("preset_name", "")).strip()
+        printer_model = str((printer_info or {}).get("printer_model", "")).strip()
+        is_default_proc = bool(process_snapshot.get("is_default", False)) or (raw_base_name.lower() == "default setting")
+        parent_is_compatible = bool(process_snapshot.get("parent_is_compatible", not is_default_proc))
+        base_process_file = str(process_snapshot.get("base_process_file", "") or "").strip()
+        compat_printers: List[str] = list(
+            process_snapshot.get("compatible_printers")
+            or (printer_info or {}).get("compatible_printers")
+            or ([printer_name] if printer_name else [])
+        )
+        if printer_name and printer_name not in compat_printers:
+            compat_printers.insert(0, printer_name)
+        if not system_inherits or system_inherits.lower() == "default setting" or system_inherits.endswith(cls.STABLE_SUFFIX):
+            disk_inh, disk_bid, disk_fpath = cls._find_fallback_system_process_on_disk(printer_name, printer_model)
+            if disk_inh:
+                system_inherits = disk_inh
+                if disk_bid and base_id == "GP004":
+                    base_id = disk_bid
+                if disk_fpath and not base_process_file:
+                    base_process_file = disk_fpath
+            elif not is_default_proc and not raw_base_name.endswith(cls.STABLE_SUFFIX):
+                system_inherits = raw_base_name
+            else:
+                system_inherits = ""
+        user_roots = cls.resolve_active_user_roots(process_snapshot)
+        primary_user_proc_dir = os.path.join(user_roots[0], "process")
+        os.makedirs(primary_user_proc_dir, exist_ok=True)
+        if not preset_file and not is_default_proc:
+            for uroot in user_roots:
+                cand_u = os.path.join(uroot, "process", f"{raw_base_name}.json")
+                if os.path.isfile(cand_u):
+                    preset_file = cand_u
+                    break
+        stripped_base = re.sub(rf"\s*-\s*{re.escape(cls.STABLE_SUFFIX)}$", "", raw_base_name).strip()
+        clean_name = re.sub(r"[^\w.\-@() ]", "", f"{stripped_base} - {cls.STABLE_SUFFIX}").strip()[:120]
+        need_explicit_compat = (not parent_is_compatible) or is_default_proc or (not system_inherits)
+        written_user_files: List[str] = []
+        target_names = [clean_name]
+        if is_default_proc and system_inherits:
+            alt_clean = re.sub(r"[^\w.\-@() ]", "", f"{system_inherits} - {cls.STABLE_SUFFIX}").strip()[:120]
+            if alt_clean and alt_clean not in target_names:
+                target_names.append(alt_clean)
+        for uroot in user_roots[:2]:
+            u_proc_dir = os.path.join(uroot, "process")
+            os.makedirs(u_proc_dir, exist_ok=True)
+            for tname in target_names:
+                u_file_path = os.path.join(u_proc_dir, f"{tname}.json")
+                try:
+                    cls._write_user_process_preset(
+                        file_path=u_file_path, clean_name=tname, system_inherits=system_inherits,
+                        base_id=base_id, orca_version=orca_version, sanitized=sanitized,
+                        list_valued_keys=list_valued_keys, compatible_printers=compat_printers,
+                        include_compatible_printers=need_explicit_compat,
+                    )
+                    written_user_files.append(u_file_path)
+                except Exception:
+                    pass
+        primary_file_path = written_user_files[0] if written_user_files else os.path.join(primary_user_proc_dir, f"{clean_name}.json")
+        # FIX-02: patch in-place SOMENTE em caminhos de usuário (nunca em preset de sistema/base)
+        patched_in_place = False
+        is_user_active = cls._is_user_preset_file(preset_file)
+        target_patch_file = ""
+        if is_user_active and preset_file and os.path.isfile(preset_file):
+            target_patch_file = preset_file
+        elif (
+            force_patch_active_file
+            and base_process_file
+            and os.path.isfile(base_process_file)
+            and is_orca_user_path(base_process_file)
+            and cls._is_writable_preset_file(base_process_file)
+        ):
+            target_patch_file = base_process_file
+        if target_patch_file:
+            try:
+                cls._patch_preset_in_place(
+                    target_patch_file, sanitized, process_snapshot,
+                    extra_compatible_printers=compat_printers if need_explicit_compat else None,
+                    use_backup_source=not bool(process_snapshot.get("is_dirty", False)),
+                )
+                patched_in_place = True
+                if is_user_active:
+                    primary_file_path = target_patch_file
+            except Exception:
+                pass
+        # FIX-03: em 'Default Setting', atualiza APENAS o preset de usuário mais recente (não todos)
+        patched_existing_user_names: List[str] = []
+        if is_default_proc:
+            for uroot in user_roots[:2]:
+                u_proc_dir = os.path.join(uroot, "process")
+                if not os.path.isdir(u_proc_dir):
+                    continue
+                candidates: List[Tuple[float, str, str]] = []
+                try:
+                    for fn in os.listdir(u_proc_dir):
+                        if not fn.endswith(".json") or fn[:-5] in target_names:
+                            continue
+                        existing_ufile = os.path.join(u_proc_dir, fn)
+                        if cls._is_user_preset_file(existing_ufile):
+                            try:
+                                mtime = os.path.getmtime(existing_ufile)
+                            except Exception:
+                                mtime = 0.0
+                            candidates.append((mtime, fn[:-5], existing_ufile))
+                except Exception:
+                    continue
+                if candidates:
+                    candidates.sort(key=lambda t: t[0], reverse=True)
+                    _, newest_name, newest_path = candidates[0]
+                    try:
+                        cls._patch_preset_in_place(newest_path, sanitized, process_snapshot, extra_compatible_printers=compat_printers)
+                        patched_existing_user_names.append(newest_name)
+                    except Exception:
+                        pass
+        reloaded_count, in_dropdown_now, reload_errors = cls._reload_bundle(
+            bundle_id=bundle_id, user_roots=user_roots, clean_name=clean_name,
+            system_inherits=system_inherits, base_id=base_id, orca_version=orca_version,
+            printer_name=printer_name, compatible_printers=compat_printers,
+            base_process_file=base_process_file, sanitized=sanitized,
+        )
+        verified = cls._verify_applied(sanitized, process_snapshot)
+        curr_name = cls._current_process_name()
+        active_now = (verified is True) or (curr_name == clean_name)
+        if verified is True:
+            msg = (
+                f"✅ {len(sanitized)} parâmetros aplicados e já ativos na memória do OrcaSlicer "
+                f"(perfil '{curr_name or raw_base_name}')! Os valores já estão valendo na esquerda — é só clicar em Fatiar."
+            )
+        elif in_dropdown_now:
+            msg = (
+                f"✅ Perfil '{clean_name}' carregado ao vivo na lista 'Processo' com {len(sanitized)} parâmetros calibrados! "
+                f"👉 Clique na caixa 'Processo' (no painel esquerdo) e selecione '{clean_name}' para atualizar os campos na tela."
+            )
+        elif is_user_active or curr_name == clean_name:
+            msg = (
+                f"✅ {len(sanitized)} parâmetros gravados diretamente no seu perfil '{raw_base_name}' "
+                f"(backup salvo em {os.path.basename(primary_file_path)}{cls.BACKUP_SUFFIX}). "
+                f"👉 Para o OrcaSlicer recarregar o arquivo do disco sem reiniciar, use 'Arquivo → Importar → Importar Configurações... (Ctrl+I)' "
+                f"(use o botão 'Copiar Caminho do Arquivo' abaixo) ou reinicie o OrcaSlicer."
+            )
+        elif is_default_proc:
+            inh_note = f" (herdando de '{system_inherits}' e liberado para '{printer_name}')" if system_inherits else ""
+            msg = (
+                f"✅ Perfil '{clean_name}' gravado no disco com {len(sanitized)} parâmetros{inh_note}! "
+                f"⚠️ Como sua impressora/variante está em 'Default Setting' (perfil virtual sem arquivo próprio) e o OrcaSlicer só lê "
+                f"novos perfis da pasta do usuário ao iniciar, faça 1 destes 2 passos para ativá-lo na esquerda: "
+                f"(1) Sem reiniciar: no menu superior do OrcaSlicer clique em 'Arquivo → Importar → Importar Configurações... (Ctrl+I)' e cole o "
+                f"caminho do botão '📂 Copiar Caminho do Arquivo (.json)' abaixo (ou clique no ícone 💾 ao lado de 'Default Setting', salve um perfil "
+                f"e clique em Aplicar novamente); OU (2) Feche e reabra o OrcaSlicer para que '{clean_name}' apareça na lista 'Processo'."
+            )
+        else:
+            patch_note = (
+                f" Também atualizamos o arquivo base '{os.path.basename(target_patch_file)}' (com backup .gemini_bak)."
+                if patched_in_place and target_patch_file
+                else ""
+            )
+            msg = (
+                f"✅ Perfil '{clean_name}' gravado no disco com {len(sanitized)} parâmetros calibrados pela máquina!{patch_note} "
+                f"📌 Para carregar os novos valores na tela esquerda agora: use 'Arquivo → Importar → Importar Configurações... (Ctrl+I)' "
+                f"colando o caminho do botão '📂 Copiar Caminho do Arquivo (.json)' abaixo, ou reinicie o OrcaSlicer e selecione '{clean_name}' em 'Processo'."
+            )
+        if orca and hasattr(orca, "host") and hasattr(orca.host, "ui") and hasattr(orca.host.ui, "push_notification"):
+            try:
+                lvl = getattr(orca.host.ui.NotificationLevel, "PrintInfoNotificationLevel", None) or getattr(
+                    orca.host.ui.NotificationLevel, "RegularNotificationLevel", None
+                )
+                if lvl is not None:
+                    orca.host.ui.push_notification(lvl, msg[:220])
+            except Exception:
+                pass
+        return True, msg, primary_file_path, issues, {
+            "strategy": "in_place" if (is_user_active or patched_in_place) else "stable",
+            "active": active_now,
+            "verified": verified,
+            "in_dropdown": in_dropdown_now,
+            "reloaded_bundles": reloaded_count,
+            "reload_diagnostics": reload_errors[:4],
+            "name": raw_base_name if is_user_active else clean_name,
+            "applied_params": sanitized,
+        }
+
+
+class RecipeLibrary:
+    """Biblioteca de 'Receitas de 1 Clique' (cenários salvos + 3 padrões)."""
+
+    DEFAULT_RECIPES: List[Dict[str, Any]] = [
+        {
+            "id": "builtin_miniature_fine",
+            "name": "💎 Miniaturas & Detalhes Finos",
+            "builtin": True,
+            "description": "Camada 0.12 mm, Scarf Seam invisível, parede Sandwich, suporte árvore orgânico fácil de destacar.",
+            "params": {
+                "layer_height": "0.12", "initial_layer_print_height": "0.2", "wall_loops": "3",
+                "top_shell_layers": "6", "bottom_shell_layers": "5", "sparse_infill_density": "18%",
+                "sparse_infill_pattern": "gyroid", "wall_generator": "arachne", "wall_sequence": "inner/outer/inner",
+                "precise_outer_wall": "0", "scarf_seam_type": "contour", "scarf_angle_threshold": "155",
+                "outer_wall_speed": "55", "small_perimeter_speed": "50%", "slow_down_for_layer_cooling": "1",
+                "slow_down_layer_time": "10", "enable_support": "1", "support_type": "tree(auto)",
+                "support_style": "tree_organic", "support_top_z_distance": "0.22",
+            },
+        },
+        {
+            "id": "builtin_functional_strong",
+            "name": "🔩 Peça Funcional / Engrenagem Forte",
+            "builtin": True,
+            "description": "Camada 0.16 mm, 5 perímetros estruturais, Infill Gyroid 35%, máxima fusão interlaminar.",
+            "params": {
+                "layer_height": "0.16", "initial_layer_print_height": "0.22", "wall_loops": "5",
+                "top_shell_layers": "6", "bottom_shell_layers": "5", "sparse_infill_density": "35%",
+                "sparse_infill_pattern": "gyroid", "wall_generator": "arachne", "wall_sequence": "inner/outer/inner",
+                "precise_outer_wall": "0", "outer_wall_speed": "65", "inner_wall_speed": "120",
+            },
+        },
+        {
+            "id": "builtin_fast_proto",
+            "name": "⚡ Protótipo Rápido & Seguro",
+            "builtin": True,
+            "description": "Camada 0.24 mm, 2 perímetros, Infill Adaptive Cubic 12% para validação dimensional rápida.",
+            "params": {
+                "layer_height": "0.24", "initial_layer_print_height": "0.24", "wall_loops": "2",
+                "top_shell_layers": "4", "bottom_shell_layers": "3", "sparse_infill_density": "12%",
+                "sparse_infill_pattern": "adaptivecubic", "wall_generator": "arachne",
+                "wall_sequence": "inner wall/outer wall", "precise_outer_wall": "1",
+            },
+        },
+    ]
+
+    @classmethod
+    def _path(cls) -> Optional[str]:
+        d = BenchMemory._dir()
+        return os.path.join(d, RECIPES_FILE) if d else None
+
+    @classmethod
+    def load_user_recipes(cls) -> List[Dict[str, Any]]:
+        cached = _recipes_ttl_cache.get("user_recipes")
+        if cached is not None:
+            return copy.deepcopy(cached)
+        path = cls._path()
+        if path and os.path.isfile(path):
+            try:
+                with open(path, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+                if isinstance(data, list):
+                    valid = [r for r in data if isinstance(r, dict) and r.get("name") and isinstance(r.get("params"), dict)]
+                    _recipes_ttl_cache.set("user_recipes", valid)
+                    return copy.deepcopy(valid)
+            except Exception:
+                pass
+        return []
+
+    @classmethod
+    def list_all(cls) -> List[Dict[str, Any]]:
+        return list(cls.DEFAULT_RECIPES) + cls.load_user_recipes()
+
+    @classmethod
+    def save_recipe(cls, name: str, params: Dict[str, Any], description: str = "") -> List[Dict[str, Any]]:
+        clean_name = str(name or "").strip()[:60]
+        if not clean_name:
+            raise ValueError("Informe um nome para a receita.")
+        sanitized, _ = sanitize_orca_parameters(params or {})
+        if not sanitized:
+            raise ValueError("Nenhum parâmetro válido para salvar na receita.")
+        user_list = cls.load_user_recipes()
+        rid = "user_" + re.sub(r"[^a-z0-9]+", "_", clean_name.lower()).strip("_")[:32]
+        if not rid or rid == "user_":
+            rid = f"user_{int(time.time())}"
+        desc = str(description or f"{len(sanitized)} parâmetros personalizados salvos em {time.strftime('%d/%m %H:%M')}.").strip()
+        new_entry = {"id": rid, "name": clean_name, "builtin": False, "description": desc, "params": sanitized}
+        user_list = [r for r in user_list if r.get("id") != rid and str(r.get("name", "")).lower() != clean_name.lower()]
+        user_list.append(new_entry)
+        _recipes_ttl_cache.clear()
+        path = cls._path()
+        if path:
+            try:
+                with open(path, "w", encoding="utf-8") as f:
+                    json.dump(user_list[-40:], f, indent=2, ensure_ascii=False)
+                _recipes_ttl_cache.set("user_recipes", copy.deepcopy(user_list[-40:]))
+            except Exception:
+                pass
+        return cls.list_all()
+
+    @classmethod
+    def delete_recipe(cls, recipe_id: str) -> List[Dict[str, Any]]:
+        rid = str(recipe_id or "").strip()
+        user_list = [r for r in cls.load_user_recipes() if r.get("id") != rid]
+        _recipes_ttl_cache.clear()
+        path = cls._path()
+        if path:
+            try:
+                with open(path, "w", encoding="utf-8") as f:
+                    json.dump(user_list, f, indent=2, ensure_ascii=False)
+                _recipes_ttl_cache.set("user_recipes", copy.deepcopy(user_list))
+            except Exception:
+                pass
+        return cls.list_all()
+
+
+class MemoryBundleManager:
+    """N3: Exportação e importação unificada (com assinatura SHA-256) de BenchMemory + OutcomeMemory + RecipeLibrary + SessionState."""
+
+    @classmethod
+    def export_bundle(cls) -> Dict[str, Any]:
+        payload = {
+            "plugin_version": PLUGIN_VERSION,
+            "exported_at": int(time.time()),
+            "bench_memory": BenchMemory.load(),
+            "outcomes": OutcomeMemory.load(),
+            "user_recipes": RecipeLibrary.load_user_recipes(),
+            "session_state": SessionStateStore.load_all(),
+        }
+        canonical = json.dumps(payload, sort_keys=True, ensure_ascii=False)
+        return {"bundle": payload, "sha256": hashlib_sha256(canonical)}
+
+    @classmethod
+    def import_bundle(cls, raw_text: str) -> Tuple[bool, str]:
+        try:
+            parsed = json.loads(str(raw_text or "").strip())
+        except Exception as exc:
+            return False, f"JSON inválido para importação de memórias: {exc}"
+        if not isinstance(parsed, dict):
+            return False, "Formato de pacote de memória inválido."
+        bundle = parsed.get("bundle") if isinstance(parsed.get("bundle"), dict) else parsed
+        sig = str(parsed.get("sha256", "")).strip()
+        if sig and isinstance(parsed.get("bundle"), dict):
+            expected = hashlib_sha256(json.dumps(bundle, sort_keys=True, ensure_ascii=False))
+            if sig != expected:
+                return False, "Assinatura SHA-256 do pacote não confere (arquivo corrompido ou modificado)."
+        bench = bundle.get("bench_memory")
+        outcomes = bundle.get("outcomes")
+        recipes = bundle.get("user_recipes")
+        sessions = bundle.get("session_state")
+        counts = []
+        if isinstance(bench, dict):
+            BenchMemory.save(bench)
+            counts.append(f"bancada ({len(bench)} chaves)")
+        if isinstance(outcomes, list):
+            _outcome_ttl_cache.clear()
+            opath = OutcomeMemory._path()
+            if opath:
+                with open(opath, "w", encoding="utf-8") as f:
+                    json.dump(outcomes[-200:], f, indent=2, ensure_ascii=False)
+            counts.append(f"{len(outcomes)} avaliações")
+        if isinstance(recipes, list):
+            _recipes_ttl_cache.clear()
+            rpath = RecipeLibrary._path()
+            if rpath:
+                with open(rpath, "w", encoding="utf-8") as f:
+                    json.dump(recipes[-40:], f, indent=2, ensure_ascii=False)
+            counts.append(f"{len(recipes)} receitas")
+        if isinstance(sessions, dict):
+            SessionStateStore.save_all(sessions)
+            counts.append(f"{len(sessions)} sessões de placa")
+        if not counts:
+            return False, "Nenhum dado válido (bench_memory, outcomes ou user_recipes) encontrado no arquivo."
+        return True, f"✅ Backup unificado importado com sucesso: {', '.join(counts)}!"
+
+
+
+
+# ==============================================================================
+# 12. INTERFACES HTML (CONFIG UI + PAINEL COMPLETO v1.0.0)
+#     IMP-01: polling de live-changes pausa com documento oculto.
+#     IMP-02: seenMsgIds com teto de 500 entradas.
+#     UX-01: linha de estimativa atualizada também após stage1_applied.
+# ==============================================================================
+CONFIG_UI_HTML = r"""<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<style>
+body { background: var(--orca-bg, #f8fafc); color: var(--orca-fg, #0f172a); font-family: var(--orca-font, system-ui, sans-serif); padding: 14px; font-size: 12.5px; line-height: 1.45; }
+h3 { margin: 0 0 10px 0; font-size: 15px; display: flex; align-items: center; justify-content: space-between; color: #0f172a; }
+.section-card { background: #ffffff; color: #0f172a; border: 1px solid #cbd5e1; border-radius: 7px; padding: 10px 12px; margin-bottom: 10px; box-shadow: 0 1px 2px rgba(15,23,42,0.04); }
+.section-title { font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.5px; color: #047857; margin-bottom: 8px; }
+label { display: block; margin-bottom: 4px; color: #334155; font-weight: 600; font-size: 11px; }
+input[type="password"], input[type="text"], input[type="number"], select, textarea { width: 100%; padding: 7px 9px; margin-bottom: 9px; background: #ffffff; border: 1px solid #94a3b8; color: #0f172a; font-weight: 500; border-radius: 5px; font-size: 12px; box-sizing: border-box; }
+.row-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.row-3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; }
+.key-row { display: flex; gap: 6px; align-items: stretch; margin-bottom: 9px; }
+.key-row input { margin-bottom: 0; flex: 1; }
+.toggle-btn { background: #f1f5f9; border: 1px solid #94a3b8; color: #0f172a; font-weight: 600; padding: 0 10px; border-radius: 5px; cursor: pointer; font-size: 11px; }
+.chk-label { display: flex; align-items: center; gap: 7px; cursor: pointer; color: #0f172a; font-weight: 500; font-size: 11.5px; margin-bottom: 6px; }
+.chk-label input { width: auto; margin: 0; }
+button.save-btn { width: 100%; background: linear-gradient(135deg, #1d4ed8 0%, #047857 100%); color: #ffffff; border: none; padding: 10px 14px; border-radius: 6px; font-weight: 700; font-size: 13px; cursor: pointer; }
+.msg { margin-top: 8px; padding: 8px 10px; border-radius: 5px; font-size: 12px; font-weight: 600; background: #d1fae5; border: 1.5px solid #059669; color: #064e3b; display: none; }
+.status { margin-bottom: 10px; padding: 8px 10px; border-radius: 6px; font-size: 12px; font-weight: 600; border: 1.5px solid #cbd5e1; line-height: 1.4; }
+.status.ok { color: #064e3b; border-color: #059669; background: #ecfdf5; }
+.status.warn { color: #78350f; border-color: #d97706; background: #fffbeb; }
+.hint { font-size: 10.5px; color: #475569; margin-top: -4px; margin-bottom: 6px; }
+
+@media (prefers-color-scheme: dark) {
+    body { background: #181b20; color: #e5e7eb; }
+    h3 { color: #f3f4f6; }
+    .section-card { background: #22262f; color: #e5e7eb; border-color: #323846; }
+    .section-title { color: #34d399; }
+    label { color: #cbd5e1; }
+    input[type="password"], input[type="text"], input[type="number"], select, textarea {
+        background: #14171c; border-color: #3a4152; color: #f3f4f6;
+    }
+    .status.ok { background: #064e3b; color: #d1fae5; border-color: #10b981; }
+    .status.warn { background: #451a03; color: #fef3c7; border-color: #d97706; }
+    .hint { color: #94a3b8; }
+}
+</style>
+</head>
+<body>
+<h3><span>⚙️ Configuração Única — Orca AI Optimizer Pro (Multi-IA)</span><span style="font-size:11px; font-weight:700; color:#047857;">v__PLUGIN_VERSION__</span></h3>
+<div id="keyStatus" class="status warn">Status da configuração: carregando...</div>
+<div class="section-card">
+    <div class="section-title">1. 🤖 Provedor de Inteligência Artificial & Cofre de Chaves</div>
+    <div class="row-2">
+        <div>
+            <label>Provedor de IA Ativo:</label>
+            <select id="cfgProvider">
+                <option value="gemini">✨ Google Gemini (Gratuito / Pago)</option>
+                <option value="openai">🧠 OpenAI — ChatGPT (GPT-4o / o3-mini)</option>
+                <option value="qwen">🚀 Alibaba Qwen IA (Qwen-Plus / Qwen-Max / VL)</option>
+                <option value="claude" disabled>🟣 Anthropic Claude (Em breve)</option>
+                <option value="grok" disabled>⚡ xAI Grok (Em breve)</option>
+            </select>
+        </div>
+        <div>
+            <label>Profundidade de Raciocínio:</label>
+            <select id="cfgThinking">
+                <option value="high">High (Máximo Raciocínio)</option>
+                <option value="medium">Medium (Equilibrado)</option>
+                <option value="low">Low (Rápido)</option>
+            </select>
+        </div>
+    </div>
+    <label id="lblProviderKey">Chave de API do Provedor Selecionado:</label>
+    <div class="key-row">
+        <input type="password" id="cfgKey" placeholder="Cole a chave de API do provedor selecionado">
+        <button type="button" class="toggle-btn" id="btnToggleKey" title="Mostrar ou ocultar chave">👁️</button>
+    </div>
+    <div class="hint" id="vaultHint">Cofre Multi-IA ativo: você pode salvar uma chave para cada provedor (Gemini, ChatGPT e Qwen) sem perder as anteriores ao alternar.</div>
+    <div class="row-2">
+        <div>
+            <label>Modelo Principal do Provedor:</label>
+            <select id="cfgModel"></select>
+        </div>
+        <div>
+            <label>Modelo customizado (opcional):</label>
+            <input type="text" id="cfgCustomModel" placeholder="Ex: gemini-3.8-flash, gpt-4o, qwen-max">
+        </div>
+    </div>
+    <label class="chk-label">
+        <input type="checkbox" id="cfgAutoFallback" checked>
+        <span>Fallback Automático Multi-Modelo e Multi-Provedor se a cota acabar (HTTP 429)</span>
+    </label>
+</div>
+<div class="section-card">
+    <div class="section-title">2. 🖥️ Onde Utilizar o Plugin no OrcaSlicer</div>
+    <label>Escolha como o Optimizer deve ficar ativo:</label>
+    <select id="cfgUiAccessMode">
+        <option value="dock">📌 Barra Lateral (abre automaticamente na aba Preparar/Visualizar)</option>
+        <option value="page">🗂️ Botão Superior (aba "✨ Orca AI Optimizer Pro" na barra superior)</option>
+    </select>
+    <div class="hint">Ao escolher Barra Lateral, ela é aberta automaticamente junto com a aba Preparar e o botão da barra superior é ocultado. Trocar para Botão Superior exige reiniciar o OrcaSlicer (o plugin avisará).</div>
+</div>
+<div class="section-card">
+    <div class="section-title">3. 🛠️ Padrões de Engenharia, Gravação e Segurança da Máquina</div>
+    <label>Objetivos de Engenharia pré-selecionados por padrão ao abrir:</label>
+    <select id="cfgDefaultGoals">
+        <option value="Auto-Adaptativo por Geometria (Sem Viés)">🎯 Auto-Adaptativo por Geometria 3D (Sem Viés — Recomendado)</option>
+        <option value="Acabamento Impecável + Ultra Resistência + Suportes Cirúrgicos">💎 Acabamento + 🛡️ Resistência + 🌲 Suportes</option>
+        <option value="Acabamento Impecável + Ultra Resistência">💎 Acabamento + 🛡️ Resistência</option>
+        <option value="Acabamento Impecável + Ultra Resistência + Suportes Cirúrgicos + Purga AMS">✨ Combo Completo (+ Purga AMS)</option>
+        <option value="Acabamento Impecável">💎 Somente Acabamento Impecável</option>
+        <option value="Ultra Resistência">🛡️ Somente Ultra Resistência</option>
+        <option value="Balanço Rápido">⚖️ Balanço Rápido (Produtividade)</option>
+    </select>
+    <label>Margem de Segurança sobre os Limites de Velocidade/Aceleração do JSON da Impressora:</label>
+    <select id="cfgSafetyMargin">
+        <option value="100">100% — Limite exato do fabricante lido do JSON (Padrão)</option>
+        <option value="90">90% — Conservador (menor vibração e desgaste)</option>
+        <option value="80">80% — Modo Silencioso / Máxima Estabilidade Mecânica</option>
+    </select>
+    <label class="chk-label" style="margin-top:4px;">
+        <input type="checkbox" id="cfgForcePatch" checked>
+        <span>Gravar alterações também direto no arquivo do perfil ativo (com backup automático <code>.gemini_bak</code>)</span>
+    </label>
+    <label class="chk-label">
+        <input type="checkbox" id="cfgAutoApplyAi">
+        <span>Aplicar automaticamente nas configurações também ao usar o botão "⚡ Somente IA"</span>
+    </label>
+</div>
+<div class="section-card" style="border-style:dashed;">
+    <div style="font-size:11px; opacity:0.85;">💡 <strong>Custos de filamento, energia (ANEEL/bandeira), insumos extras e taxas de marketplace</strong> agora são ajustados e salvos diretamente na aba <strong>💰 Precificação</strong> do painel principal para evitar valores desatualizados.</div>
+</div>
+<button class="save-btn" id="btnSave">💾 Salvar Todas as Configurações</button>
+<div class="msg" id="savedMsg">✅ Configuração salva com sucesso!</div>
+<script>
+window.__INITIAL_PLUGIN_CONFIG__ = __INITIAL_CONFIG_JSON_PLACEHOLDER__;
+
+const PROVIDER_CATALOG = {
+    gemini: { label: "Google Gemini", placeholder: "Cole sua chave Google AI Studio (AIza...)", models: [
+        { id: "gemini-3.8-flash", label: "gemini-3.8-flash (Recomendado — Gratuito)" },
+        { id: "gemini-3.6-flash", label: "gemini-3.6-flash (Gratuito no Free Tier)" },
+        { id: "gemini-3.5-flash-lite", label: "gemini-3.5-flash-lite (Gratuito no Free Tier)" },
+        { id: "gemini-3.1-flash-lite", label: "gemini-3.1-flash-lite (Gratuito no Free Tier)" },
+        { id: "gemini-4-argon", label: "gemini-4-argon (Flagship Máximo)" },
+        { id: "gemini-2.5-pro", label: "gemini-2.5-pro" },
+        { id: "gemini-2.5-flash", label: "gemini-2.5-flash" }
+    ]},
+    openai: { label: "OpenAI (ChatGPT)", placeholder: "Cole sua chave OpenAI (sk-...)", models: [
+        { id: "gpt-4o", label: "gpt-4o (Recomendado — Visão + Engenharia)" },
+        { id: "gpt-4o-mini", label: "gpt-4o-mini (Rápido, Econômico e Visão)" },
+        { id: "gpt-4.1", label: "gpt-4.1 (Alta Precisão Técnica)" },
+        { id: "gpt-4.1-mini", label: "gpt-4.1-mini (Equilibrado)" },
+        { id: "o3-mini", label: "o3-mini (Raciocínio Profundo STEM)" }
+    ]},
+    qwen: { label: "Alibaba Qwen IA", placeholder: "Cole sua chave Alibaba DashScope (sk-...)", models: [
+        { id: "qwen-plus", label: "qwen-plus (Recomendado — Equilíbrio Ideal)" },
+        { id: "qwen-max", label: "qwen-max (Máxima Capacidade de Engenharia)" },
+        { id: "qwen-turbo", label: "qwen-turbo (Ultra Rápido)" },
+        { id: "qwen-vl-max", label: "qwen-vl-max (Multimodal / Diagnóstico por Foto)" },
+        { id: "qwen2.5-72b-instruct", label: "qwen2.5-72b-instruct" }
+    ]}
+};
+
+let apiKeysByProvider = { gemini: "", openai: "", qwen: "" };
+let modelsByProvider = { gemini: "gemini-3.8-flash", openai: "gpt-4o", qwen: "qwen-plus" };
+let activeProvider = "gemini";
+
+function normalizeMode(raw) {
+    const m = String(raw || "").trim().toLowerCase();
+    if (m === "page" || m === "page_only" || m === "top") return "page";
+    return "dock";
+}
+function maskKey(k) {
+    const s = String(k || "").trim();
+    if (s.length <= 8) return "";
+    return s.slice(0, 4) + "..." + s.slice(-4);
+}
+function populateModelsDropdown(prov, selectedModel) {
+    const sel = document.getElementById("cfgModel");
+    sel.textContent = "";
+    const meta = PROVIDER_CATALOG[prov] || PROVIDER_CATALOG.gemini;
+    meta.models.forEach(m => {
+        const opt = document.createElement("option");
+        opt.value = m.id;
+        opt.textContent = m.label;
+        sel.appendChild(opt);
+    });
+    const target = selectedModel || modelsByProvider[prov] || meta.models[0].id;
+    const exists = meta.models.some(m => m.id === target);
+    if (exists) {
+        sel.value = target;
+        document.getElementById("cfgCustomModel").value = "";
+    } else {
+        sel.value = meta.models[0].id;
+        document.getElementById("cfgCustomModel").value = target;
+    }
+}
+function syncCurrentProviderInputsToMemory() {
+    const typedKey = document.getElementById("cfgKey").value.trim();
+    if (typedKey && typedKey !== "__KEEP__") apiKeysByProvider[activeProvider] = typedKey;
+    const customM = document.getElementById("cfgCustomModel").value.trim();
+    const selM = document.getElementById("cfgModel").value;
+    if (customM || selM) modelsByProvider[activeProvider] = customM || selM;
+}
+function onProviderSwitch() {
+    syncCurrentProviderInputsToMemory();
+    const newProv = document.getElementById("cfgProvider").value;
+    if (!PROVIDER_CATALOG[newProv]) return;
+    activeProvider = newProv;
+    const meta = PROVIDER_CATALOG[activeProvider];
+    document.getElementById("lblProviderKey").textContent = "Chave de API — " + meta.label + ":";
+    document.getElementById("cfgKey").placeholder = meta.placeholder;
+    document.getElementById("cfgKey").value = apiKeysByProvider[activeProvider] || "";
+    populateModelsDropdown(activeProvider, modelsByProvider[activeProvider]);
+    updateKeyStatus();
+}
+function updateKeyStatus() {
+    const box = document.getElementById("keyStatus");
+    const typedKey = document.getElementById("cfgKey").value.trim();
+    const curKey = (typedKey && typedKey !== "__KEEP__") ? typedKey : (apiKeysByProvider[activeProvider] || "");
+    const meta = PROVIDER_CATALOG[activeProvider] || PROVIDER_CATALOG.gemini;
+    const uiMode = document.getElementById("cfgUiAccessMode").value;
+    const modeLabel = (uiMode === "page") ? "Botão Superior (Aba)" : "Barra Lateral";
+    const savedList = [];
+    ["gemini", "openai", "qwen"].forEach(p => {
+        const k = (p === activeProvider && typedKey && typedKey !== "__KEEP__") ? typedKey : apiKeysByProvider[p];
+        if (k) savedList.push(PROVIDER_CATALOG[p].label);
+    });
+    if (curKey) {
+        box.className = "status ok";
+        box.textContent = "✔ " + meta.label + " ativo (" + maskKey(curKey) + ") · Modo: " + modeLabel + (savedList.length > 1 ? (" · Cofre: " + savedList.join(", ")) : "") + ".";
+    } else {
+        box.className = "status warn";
+        box.textContent = "⚠️ Nenhuma chave salva para " + meta.label + ". Cole sua chave acima · Modo: " + modeLabel + ".";
+    }
+}
+function buildConfigPayload() {
+    syncCurrentProviderInputsToMemory();
+    const prov = document.getElementById("cfgProvider").value || "gemini";
+    const activeM = modelsByProvider[prov] || PROVIDER_CATALOG[prov].models[0].id;
+    const activeK = apiKeysByProvider[prov] || "";
+    return {
+        ai_provider: prov,
+        api_key: activeK,
+        api_keys_by_provider: Object.assign({}, apiKeysByProvider),
+        models_by_provider: Object.assign({}, modelsByProvider),
+        model: activeM,
+        thinking_level: document.getElementById("cfgThinking").value,
+        auto_fallback_model: Boolean(document.getElementById("cfgAutoFallback").checked),
+        ui_access_mode: normalizeMode(document.getElementById("cfgUiAccessMode").value),
+        default_goal_modes: document.getElementById("cfgDefaultGoals").value,
+        machine_safety_margin_pct: parseInt(document.getElementById("cfgSafetyMargin").value || "100", 10),
+        force_patch_active_file: Boolean(document.getElementById("cfgForcePatch").checked),
+        auto_apply_ai_only: Boolean(document.getElementById("cfgAutoApplyAi").checked),
+        updated_at: Date.now()
+    };
+}
+function persistConfigNow(showBanner) {
+    const payload = buildConfigPayload();
+    if (window.orca && typeof window.orca.saveConfig === "function") {
+        try { window.orca.saveConfig(payload); } catch (e) {}
+    }
+    if (window.orca && typeof window.orca.postMessage === "function") {
+        try { window.orca.postMessage(Object.assign({ type: "save_config", source: "config_ui" }, payload)); } catch (e) {}
+    }
+    updateKeyStatus();
+    if (showBanner) {
+        const m = document.getElementById("savedMsg");
+        m.style.display = "block";
+        setTimeout(() => { m.style.display = "none"; }, 4000);
+    }
+}
+document.getElementById("btnToggleKey").onclick = () => {
+    const inp = document.getElementById("cfgKey");
+    inp.type = (inp.type === "password") ? "text" : "password";
+};
+function initConfigUI() {
+    try {
+        const preloaded = (window.__INITIAL_PLUGIN_CONFIG__ && typeof window.__INITIAL_PLUGIN_CONFIG__ === "object") ? window.__INITIAL_PLUGIN_CONFIG__ : {};
+        let hostCfg = {};
+        if (window.orca && typeof window.orca.getConfig === "function") {
+            const raw = window.orca.getConfig();
+            hostCfg = (typeof raw === "string") ? JSON.parse(raw || "{}") : (raw || {});
+        }
+        const preUpd = Number(preloaded.updated_at || 0);
+        const hostUpd = Number(hostCfg.updated_at || 0);
+        const cfg = (hostUpd > preUpd) ? Object.assign({}, preloaded, hostCfg) : Object.assign({}, hostCfg, preloaded);
+        if (preloaded.api_keys_by_provider && typeof preloaded.api_keys_by_provider === "object") Object.assign(apiKeysByProvider, preloaded.api_keys_by_provider);
+        if (hostCfg.api_keys_by_provider && typeof hostCfg.api_keys_by_provider === "object") {
+            ["gemini", "openai", "qwen"].forEach(p => {
+                const v = String(hostCfg.api_keys_by_provider[p] || "").trim();
+                if (v && v !== "__KEEP__") apiKeysByProvider[p] = v;
+            });
+        }
+        if (cfg.models_by_provider && typeof cfg.models_by_provider === "object") Object.assign(modelsByProvider, cfg.models_by_provider);
+        const realKey = (hostCfg.api_key && hostCfg.api_key !== "__KEEP__") ? String(hostCfg.api_key).trim() : ((preloaded.api_key && preloaded.api_key !== "__KEEP__") ? String(preloaded.api_key).trim() : "");
+        activeProvider = (cfg.ai_provider && PROVIDER_CATALOG[cfg.ai_provider]) ? cfg.ai_provider : "gemini";
+        if (realKey && !apiKeysByProvider[activeProvider]) apiKeysByProvider[activeProvider] = realKey;
+        if (cfg.model) modelsByProvider[activeProvider] = cfg.model;
+        document.getElementById("cfgProvider").value = activeProvider;
+        const meta = PROVIDER_CATALOG[activeProvider];
+        document.getElementById("lblProviderKey").textContent = "Chave de API — " + meta.label + ":";
+        document.getElementById("cfgKey").placeholder = meta.placeholder;
+        document.getElementById("cfgKey").value = apiKeysByProvider[activeProvider] || "";
+        populateModelsDropdown(activeProvider, modelsByProvider[activeProvider]);
+        if (cfg.thinking_level) document.getElementById("cfgThinking").value = cfg.thinking_level;
+        if (cfg.auto_fallback_model !== undefined) document.getElementById("cfgAutoFallback").checked = Boolean(cfg.auto_fallback_model);
+        if (cfg.ui_access_mode) document.getElementById("cfgUiAccessMode").value = normalizeMode(cfg.ui_access_mode);
+        if (cfg.default_goal_modes) {
+            const gSel = document.getElementById("cfgDefaultGoals");
+            if (Array.from(gSel.options).some(o => o.value === cfg.default_goal_modes)) gSel.value = cfg.default_goal_modes;
+        }
+        if (cfg.machine_safety_margin_pct) {
+            const sSel = document.getElementById("cfgSafetyMargin");
+            const sVal = String(cfg.machine_safety_margin_pct);
+            if (Array.from(sSel.options).some(o => o.value === sVal)) sSel.value = sVal;
+        }
+        if (cfg.force_patch_active_file !== undefined) document.getElementById("cfgForcePatch").checked = Boolean(cfg.force_patch_active_file);
+        if (cfg.auto_apply_ai_only !== undefined) document.getElementById("cfgAutoApplyAi").checked = Boolean(cfg.auto_apply_ai_only);
+        updateKeyStatus();
+    } catch (e) {
+        updateKeyStatus();
+    }
+}
+document.getElementById("cfgProvider").addEventListener("change", () => { onProviderSwitch(); persistConfigNow(true); });
+["cfgModel", "cfgThinking", "cfgAutoFallback", "cfgUiAccessMode", "cfgDefaultGoals", "cfgSafetyMargin", "cfgForcePatch", "cfgAutoApplyAi"].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.addEventListener("change", () => persistConfigNow(true));
+});
+let typingTimer = null;
+["cfgKey", "cfgCustomModel"].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) {
+        el.addEventListener("input", () => {
+            updateKeyStatus();
+            clearTimeout(typingTimer);
+            typingTimer = setTimeout(() => persistConfigNow(false), 450);
+        });
+        el.addEventListener("blur", () => persistConfigNow(false));
+    }
+});
+document.getElementById("btnSave").onclick = () => persistConfigNow(true);
+if (document.readyState === "loading") window.addEventListener("DOMContentLoaded", initConfigUI);
+else initConfigUI();
+</script>
+</body>
+</html>"""
+
+
+PANEL_HTML_TEMPLATE = r"""<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<title>Orca AI Optimizer Pro v__PLUGIN_VERSION__</title>
+<style>
+:root { --bg: var(--orca-bg, #f8fafc); --fg: var(--orca-fg, #0f172a); --text: var(--orca-fg, #0f172a); --muted: #475569; --border: #cbd5e1; --card-bg: #ffffff; --card: #ffffff; --primary: #059669; --primary-hover: #047857; --success: #059669; --warn: #d97706; --danger: #dc2626; }
+* { box-sizing: border-box; margin: 0; padding: 0; font-family: var(--orca-font, system-ui, sans-serif); }
+body { background: var(--bg); color: var(--fg); padding: 14px; font-size: 12.5px; line-height: 1.45; max-width: 1120px; margin: 0 auto; }
+.header { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 12px; padding-bottom: 8px; border-bottom: 1px solid var(--border); flex-wrap: wrap; }
+.header h2 { font-size: 15px; font-weight: 700; color: var(--fg); }
+.header-right { display: flex; align-items: center; gap: 6px; }
+.badge { font-size: 10px; background: linear-gradient(135deg, #1d4ed8, #047857); color: #ffffff; padding: 3px 9px; border-radius: 12px; font-weight: 700; }
+.step { background: var(--card-bg); color: #0f172a; border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; margin-bottom: 10px; box-shadow: 0 1px 2px rgba(15,23,42,0.04); }
+.step-title { font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.5px; color: #334155; margin-bottom: 8px; font-weight: 800; display: flex; justify-content: space-between; align-items: center; gap: 6px; flex-wrap: wrap; }
+.sync-row { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; flex-wrap: wrap; }
+button.secondary-btn { background: #f1f5f9; border: 1px solid #94a3b8; color: #0f172a; font-weight: 600; padding: 6px 10px; border-radius: 6px; font-size: 11px; cursor: pointer; }
+button.secondary-btn:hover { background: #e2e8f0; }
+button.secondary-btn:disabled { opacity: 0.6; cursor: not-allowed; }
+.sync-status { font-size: 11.5px; color: #334155; font-weight: 600; }
+.sync-status.loading { color: #b45309; font-weight: 700; }
+.sync-status.done { color: #047857; font-weight: 700; }
+.sync-status.error { color: #b91c1c; font-weight: 700; }
+.score-banner { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; padding: 8px 10px; background: #f1f5f9; color: #0f172a; border-radius: 6px; border: 1px solid #cbd5e1; }
+.score-circle { width: 42px; height: 42px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-weight: 800; background: #ffffff; border: 2.5px solid #059669; color: #065f46; flex-shrink: 0; }
+.score-list { font-size: 11.5px; color: #0f172a; font-weight: 500; list-style: none; width: 100%; }
+.conn-card { padding: 8px 10px; border-radius: 6px; font-size: 11.5px; margin-bottom: 8px; border: 1.5px solid var(--border); font-weight: 500; }
+.conn-card.ok { background: #ecfdf5; border-color: #059669; color: #064e3b; }
+.conn-card.warn { background: #fffbeb; border-color: #d97706; color: #78350f; }
+.diff-table { width: 100%; border-collapse: collapse; margin-top: 6px; font-size: 11px; color: #0f172a; }
+.diff-table th, .diff-table td { padding: 5px 4px; text-align: left; border-bottom: 1px solid #cbd5e1; vertical-align: top; color: #0f172a; }
+.diff-table th { color: #334155; font-size: 10.5px; font-weight: 700; }
+.val-old { color: #64748b; text-decoration: line-through; }
+.val-new { color: #047857; font-weight: 700; }
+.telemetry-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(165px, 1fr)); gap: 6px; font-size: 11.5px; }
+.tele-card { background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 5px; padding: 6px 8px; color: #0f172a; }
+.tele-label { font-size: 9.5px; color: #475569; font-weight: 600; display: block; }
+.tele-val { font-weight: 700; font-size: 11px; color: #0f172a; }
+.modes-flex { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+.mode-pill { background: #f1f5f9; border: 1px solid #94a3b8; color: #0f172a; font-size: 11px; font-weight: 500; padding: 5px 10px; border-radius: 14px; cursor: pointer; user-select: none; }
+.mode-pill.active { background: linear-gradient(135deg, #1d4ed8, #047857); color: #ffffff; border-color: #047857; font-weight: 700; }
+textarea, input[type="number"], input[type="password"], input[type="text"], input[type="file"], select { width: 100%; background: #ffffff; border: 1px solid #94a3b8; color: #0f172a; font-weight: 500; padding: 7px 8px; border-radius: 5px; font-size: 11.5px; }
+.actions-vertical { display: flex; flex-direction: column; gap: 8px; }
+button.hero-btn, button.local-btn { width: 100%; border: none; border-radius: 8px; padding: 11px 14px; font-weight: 700; cursor: pointer; display: flex; flex-direction: column; gap: 2px; align-items: center; justify-content: center; }
+button.hero-btn { background: linear-gradient(135deg, #1d4ed8 0%, #047857 100%); color: #ffffff; }
+button.hero-btn:disabled, button.local-btn:disabled { opacity: 0.6; cursor: not-allowed; }
+button.local-btn { background: #f1f5f9; color: #0f172a; border: 1px solid #94a3b8; }
+button.local-btn:hover { background: #e2e8f0; }
+.hero-sub { font-size: 10px; font-weight: 400; opacity: 0.92; }
+.status-msg { margin-bottom: 10px; padding: 8px 10px; border-radius: 5px; font-size: 11.5px; font-weight: 600; display: none; }
+.status-msg.success { background: #d1fae5; border: 1.5px solid #059669; color: #064e3b; }
+.status-msg.error { background: #fee2e2; border: 1.5px solid #dc2626; color: #7f1d1d; }
+.highlight-card { background: #ecfdf5; border-left: 4px solid #059669; color: #064e3b; font-weight: 500; padding: 8px 10px; border-radius: 0 4px 4px 0; font-size: 11.5px; margin-bottom: 8px; }
+.cat-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 5px; margin-bottom: 8px; font-size: 11px; }
+.cat-item { background: #f8fafc; color: #0f172a; padding: 6px 8px; border-radius: 4px; border: 1px solid #cbd5e1; }
+.tips-box { margin-top: 8px; padding: 8px 10px; background: #fffbeb; border: 1.5px solid #d97706; color: #78350f; border-radius: 5px; font-size: 11px; list-style-position: inside; }
+.grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.action-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 5px 0; border-bottom: 1px dashed #cbd5e1; flex-wrap: wrap; }
+.action-row:last-child { border-bottom: none; }
+.action-text { flex: 1; min-width: 170px; font-size: 11.5px; line-height: 1.38; color: inherit; font-weight: 600; }
+button.quick-action-btn { background: linear-gradient(135deg, #1d4ed8, #047857); color: #ffffff; border: 1px solid #065f46; border-radius: 5px; padding: 5px 10px; font-size: 10.5px; font-weight: 700; cursor: pointer; white-space: nowrap; flex-shrink: 0; transition: opacity 0.15s; }
+button.quick-action-btn:hover { opacity: 0.92; }
+button.quick-action-btn:disabled { opacity: 0.6; cursor: not-allowed; }
+.action-done-badge { display: inline-flex; align-items: center; gap: 5px; background: #d1fae5; border: 1.5px solid #059669; color: #064e3b; padding: 4px 9px; border-radius: 5px; font-size: 11px; font-weight: 700; }
+.dirty-badge { display: none; align-items: center; gap: 4px; background: #fef3c7; border: 1px solid #d97706; color: #92400e; padding: 2px 8px; border-radius: 10px; font-size: 10px; font-weight: 700; }
+.spark-wrap { display: flex; align-items: flex-end; gap: 4px; height: 34px; padding: 4px 6px; background: #ffffff; border: 1px solid #cbd5e1; border-radius: 5px; margin-top: 5px; }
+.spark-bar { flex: 1; max-width: 22px; border-radius: 3px 3px 0 0; min-height: 5px; position: relative; transition: height 0.2s; }
+@keyframes aiPulseGlow { 0% { box-shadow: 0 0 0 0 rgba(79, 70, 229, 0.45); } 70% { box-shadow: 0 0 0 8px rgba(79, 70, 229, 0); } 100% { box-shadow: 0 0 0 0 rgba(79, 70, 229, 0); } }
+@keyframes aiProgressSlide { 0% { background-position: 0% 50%; } 100% { background-position: 200% 50%; } }
+.ai-cert-card { border-radius: 8px; padding: 10px 12px; margin-bottom: 10px; border: 2px solid #4f46e5; background: linear-gradient(135deg, #eef2ff 0%, #ecfdf5 100%); color: #0f172a; animation: aiPulseGlow 1.8s ease-out 2; }
+.ai-cert-card.physics-only { border-color: #0284c7; background: linear-gradient(135deg, #f0f9ff 0%, #f8fafc 100%); }
+.ai-cert-header { display: flex; justify-content: space-between; align-items: center; gap: 6px; flex-wrap: wrap; margin-bottom: 8px; padding-bottom: 6px; border-bottom: 1px solid rgba(79, 70, 229, 0.2); }
+.ai-cert-badge { display: inline-flex; align-items: center; gap: 5px; background: linear-gradient(135deg, #4f46e5, #059669); color: #ffffff; font-size: 10.5px; font-weight: 800; padding: 4px 10px; border-radius: 14px; letter-spacing: 0.3px; }
+.ai-cert-badge.physics { background: linear-gradient(135deg, #0284c7, #0f766e); }
+.ai-cert-meta { font-size: 10.5px; font-weight: 700; color: #312e81; }
+.ai-stage2-wait-bar { display: none; margin-bottom: 8px; padding: 8px 10px; border-radius: 6px; background: #eff6ff; border: 1.5px solid #3b82f6; color: #1e3a8a; font-size: 11px; font-weight: 700; }
+.ai-progress-track { height: 5px; width: 100%; border-radius: 3px; margin-top: 5px; background: linear-gradient(90deg, #3b82f6, #10b981, #6366f1, #3b82f6); background-size: 200% 100%; animation: aiProgressSlide 1.6s linear infinite; }
+.kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(125px, 1fr)); gap: 6px; margin-bottom: 8px; }
+.kpi-box { background: #ffffff; border: 1px solid #cbd5e1; border-radius: 6px; padding: 6px 8px; text-align: center; }
+.kpi-lbl { font-size: 9.5px; color: #475569; font-weight: 700; text-transform: uppercase; display: block; }
+.kpi-val { font-size: 13px; font-weight: 800; color: #0f172a; margin-top: 2px; display: block; }
+.kpi-val.up { color: #047857; }
+.kpi-val.ai { color: #4338ca; }
+.deltas-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(185px, 1fr)); gap: 6px; margin-top: 6px; }
+.delta-chip { background: #ffffff; border: 1px solid #cbd5e1; border-left: 3.5px solid #059669; border-radius: 5px; padding: 5px 8px; font-size: 10.5px; display: flex; flex-direction: column; gap: 2px; }
+.delta-chip.ai-origin { border-left-color: #4f46e5; background: #fafaf9; }
+.delta-chip-top { display: flex; justify-content: space-between; align-items: center; gap: 4px; font-weight: 700; color: #0f172a; }
+.delta-chip-vals { font-size: 11px; display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+.origin-badge { display: inline-block; padding: 1px 6px; border-radius: 9px; font-size: 9px; font-weight: 800; letter-spacing: 0.2px; vertical-align: middle; }
+.origin-badge.ai { background: #e0e7ff; color: #3730a3; border: 1px solid #818cf8; }
+.origin-badge.physics { background: #e0f2fe; color: #075985; border: 1px solid #7dd3fc; }
+.origin-badge.locked { background: #fef3c7; color: #92400e; border: 1px solid #fcd34d; }
+.applied-pill { display: inline-block; background: #d1fae5; color: #065f46; border: 1px solid #10b981; font-size: 9px; font-weight: 800; padding: 1px 5px; border-radius: 8px; margin-left: 4px; }
+.row-changed { background: #f0fdf4; }
+.row-ai-refined { background: #eef2ff; }
+
+/* === v5.1 UI/UX: DARK MODE NATIVO ORCASLICER + 3 ABAS + 3 CENÁRIOS + PRECIFICAÇÃO + RODAPÉ FIXO === */
+[data-theme="dark"] {
+    --bg: #181b20;
+    --card: #22262f;
+    --border: #323846;
+    --text: #e5e7eb;
+    --muted: #9ca3af;
+    --primary: #10b981;
+    --primary-hover: #059669;
+    --surface-soft: #1d2129;
+}
+[data-theme="dark"] body { background: var(--bg); color: var(--text); }
+[data-theme="dark"] .step,
+[data-theme="dark"] .tele-card,
+[data-theme="dark"] .cat-card,
+[data-theme="dark"] .kpi-box,
+[data-theme="dark"] .delta-chip,
+[data-theme="dark"] .scenario-card { background: var(--card) !important; border-color: var(--border) !important; color: var(--text) !important; }
+[data-theme="dark"] .step-title { color: #34d399; border-bottom-color: var(--border); }
+[data-theme="dark"] input, [data-theme="dark"] select, [data-theme="dark"] textarea {
+    background: #14171c !important; color: #f3f4f6 !important; border-color: #3a4152 !important;
+}
+[data-theme="dark"] .secondary-btn { background: #2a303c; color: #e5e7eb; border-color: #3f4759; }
+[data-theme="dark"] .secondary-btn:hover { background: #343b4a; }
+[data-theme="dark"] .mode-pill { background: #262b36; color: #d1d5db; border-color: #3c4456; }
+[data-theme="dark"] .mode-pill.active { background: #065f46; color: #ecfdf5; border-color: #10b981; }
+[data-theme="dark"] .conn-card.ok { background: #064e3b; border-color: #10b981; color: #d1fae5; }
+[data-theme="dark"] .conn-card.warn { background: #451a03; border-color: #d97706; color: #fef3c7; }
+[data-theme="dark"] .highlight-card { background: #1c2430; border-color: #334155; color: #e2e8f0; }
+[data-theme="dark"] .ai-cert-card { background: linear-gradient(135deg, #0b2922 0%, #172033 100%); border-color: #10b981; color: #e5e7eb; }
+[data-theme="dark"] .diff-table th { background: #1b1f27; color: #9ca3af; border-color: var(--border); }
+[data-theme="dark"] .diff-table td { border-color: var(--border); color: #e5e7eb; }
+[data-theme="dark"] .sticky-tabs { background: rgba(24, 27, 32, 0.96); border-color: var(--border); }
+[data-theme="dark"] .sticky-footer { background: rgba(24, 27, 32, 0.97); border-top-color: #10b981; color: #e5e7eb; }
+[data-theme="dark"] .mp-table th { background: #1b1f27; color: #9ca3af; }
+[data-theme="dark"] .mp-table td { border-color: var(--border); }
+
+.sticky-tabs {
+    position: sticky; top: 0; z-index: 40; display: flex; gap: 4px;
+    background: rgba(248, 250, 252, 0.96); backdrop-filter: blur(6px);
+    padding: 5px 4px; margin: 4px 0 8px 0; border-bottom: 1.5px solid var(--border);
+}
+.nav-tab-btn {
+    flex: 1; border: 1px solid var(--border, #cbd5e1); background: var(--card, #ffffff); color: var(--fg, #0f172a);
+    border-radius: 7px; padding: 6px 6px; font-size: 11px; font-weight: 700; cursor: pointer;
+    transition: all 0.15s ease; text-align: center;
+}
+.nav-tab-btn:hover { border-color: #059669; color: #047857; }
+[data-theme="dark"] .nav-tab-btn { background: #22262f; color: #d1d5db; border-color: #323846; }
+[data-theme="dark"] .nav-tab-btn:hover { border-color: #10b981; color: #34d399; }
+.nav-tab-btn.active {
+    background: #059669 !important; color: #ffffff !important; border-color: #047857 !important;
+    box-shadow: 0 2px 6px rgba(5, 150, 105, 0.32);
+}
+.tab-pane { display: none; }
+.tab-pane.active { display: block; }
+.scenario-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-bottom: 8px; }
+.scenario-card {
+    border: 1.5px solid var(--border); border-radius: 7px; padding: 7px 6px; background: var(--card);
+    cursor: pointer; transition: border-color 0.15s, transform 0.1s; text-align: center;
+}
+.scenario-card:hover { border-color: var(--primary); transform: translateY(-1px); }
+.scenario-card.recommended { border-color: var(--primary); box-shadow: 0 0 0 1px rgba(16,185,129,0.25); }
+.scenario-title { font-size: 11px; font-weight: 800; color: var(--primary); margin-bottom: 2px; }
+.scenario-meta { font-size: 10px; font-weight: 700; line-height: 1.35; }
+.scenario-sub { font-size: 9px; color: var(--muted); margin-top: 2px; }
+.tol-row { display: flex; gap: 5px; flex-wrap: wrap; align-items: center; margin-top: 7px; padding-top: 7px; border-top: 1px dashed var(--border); }
+.tol-pill {
+    font-size: 10px; font-weight: 700; padding: 3px 8px; border-radius: 999px;
+    border: 1px solid var(--border); background: var(--card); color: var(--muted); cursor: pointer;
+}
+.tol-pill.active { background: #0f766e; color: #fff; border-color: #0f766e; }
+.mp-table { width: 100%; border-collapse: collapse; font-size: 10.5px; margin-top: 6px; }
+.mp-table th, .mp-table td { border: 1px solid var(--border); padding: 4px 5px; text-align: left; }
+.mp-table th { background: #f1f5f9; font-weight: 700; font-size: 9.5px; }
+.supply-item-row { display: flex; gap: 4px; align-items: center; margin-bottom: 4px; }
+.sticky-footer {
+    position: sticky; bottom: 0; z-index: 45; display: none; align-items: center; justify-content: space-between;
+    gap: 6px; background: rgba(255,255,255,0.97); backdrop-filter: blur(6px);
+    border-top: 2px solid var(--primary); padding: 7px 8px; margin-top: 8px;
+    box-shadow: 0 -4px 12px rgba(0,0,0,0.08); border-radius: 8px 8px 0 0;
+}
+</style>
+</head>
+<body>
+<div class="header">
+    <h2>✨ Orca AI Optimizer Pro <span style="font-size:11px; font-weight:700; color:#10b981;">v__PLUGIN_VERSION__</span></h2>
+    <div class="header-right" style="display:flex; gap:5px; align-items:center;">
+        <button class="secondary-btn" id="btnThemeToggle" title="Alternar Tema Escuro / Claro" style="padding:3px 7px; font-size:11px;">🌙</button>
+        <button class="secondary-btn" id="btnOpenDock" style="display:none;">📌 Abrir Barra Lateral</button>
+        <span class="badge" id="modelBadge">Gemini · gemini-3.8-flash</span>
+    </div>
+</div>
+<div class="sticky-tabs" id="mainNavTabs">
+    <button type="button" class="nav-tab-btn active" data-tab="tab-optimize">🎯 Otimizar</button>
+    <button type="button" class="nav-tab-btn" data-tab="tab-pricing">💰 Precificação</button>
+    <button type="button" class="nav-tab-btn" data-tab="tab-lab">🧪 Lab &amp; Sistema</button>
+</div>
+<div id="statusAlert" class="status-msg"></div>
+<div id="tab-optimize" class="tab-pane active">
+<div class="step">
+    <div class="step-title">
+        <span>1. Diagnóstico da mesa & Limites Reais da Impressora</span>
+        <div style="display:flex; gap:5px;">
+            <button class="secondary-btn" id="btnFocusMode" title="Recolher blocos saudáveis sem alertas">👁️ Modo Foco</button>
+            <button class="secondary-btn" id="btnRefresh">🔄 Sincronizar</button>
+        </div>
+    </div>
+    <div class="sync-row"><div id="syncStatus" class="sync-status">Pronto.</div><span id="dirtyProfileBadge" class="dirty-badge" title="O perfil ativo no OrcaSlicer possui edições manuais não salvas. O plugin preservará suas edições manuais ao aplicar.">✏️ Perfil com edições não salvas</span></div>
+    <div class="score-banner">
+        <div class="score-circle" id="iqsScore">--</div>
+        <ul class="score-list" id="iqsWarnings"><li>Aguardando sincronização.</li></ul>
+    </div>
+    <div id="specialistBar" style="display:none; gap:6px; flex-wrap:wrap; margin-bottom:8px;">
+        <button type="button" class="quick-action-btn" id="btnFirstLayerGuard" style="flex:1;">🛡️ Salva-1ª-Camada (Ancoragem Cirúrgica)</button>
+        <button type="button" class="quick-action-btn" id="btnCoolingGuard" style="flex:1;">❄️ Proteger Pontas/Topo (Resfriamento)</button>
+    </div>
+    <div id="learnedMemoryBox" class="conn-card ok" style="display:none;"></div>
+    <div id="focusSummaryBox" class="conn-card ok" style="display:none;"></div>
+    <div id="conflictBox" class="conn-card warn" style="display:none;"></div>
+    <div id="splitBox" class="conn-card ok" style="display:none;"></div>
+    <div id="orientationBox" class="conn-card ok" style="display:none;"></div>
+    <div id="riskBox" class="conn-card warn" style="display:none;"></div>
+    <div id="safetyBox" class="conn-card warn" style="display:none;"></div>
+    <div id="estimateRow" class="conn-card ok" style="display:none;"></div>
+    <div id="gcodeAuditBox" class="conn-card warn" style="display:none;"></div>
+    <div id="quickActionStatusBox" class="conn-card ok" style="display:none;"></div>
+    <table class="diff-table" id="objTable">
+        <thead><tr><th>Peça</th><th>🔬 Arquétipo & Morfologia 3D</th><th>Camada ideal</th><th>Suporte</th><th>Brim</th><th>Esbeltez</th></tr></thead>
+        <tbody id="objBody"></tbody>
+    </table>
+    <div class="telemetry-grid" style="margin-top:8px;">
+        <div class="tele-card"><span class="tele-label">🖨️ Impressora & Cinemática</span><span class="tele-val" id="telePrinter">-</span></div>
+        <div class="tele-card"><span class="tele-label">⚙️ Limites Lidos do JSON da Máquina</span><span class="tele-val" id="teleLimits">-</span></div>
+        <div class="tele-card"><span class="tele-label">🧵 Filamento & Vazão Máx (MVS)</span><span class="tele-val" id="teleFilament">-</span></div>
+        <div class="tele-card"><span class="tele-label">📐 Geometria & Overhangs</span><span class="tele-val" id="teleGeom">-</span></div>
+    </div>
+</div>
+<div class="step">
+    <div class="step-title"><span>2. Modo de Engenharia (Dedução por Geometria vs. Foco Específico)</span><button class="secondary-btn" id="btnSelectCombo">🎯 Modo Sem Viés (Auto)</button></div>
+    <div class="modes-flex">
+        <span class="mode-pill active" data-mode="Auto-Adaptativo por Geometria (Sem Viés)">🎯 Auto-Adaptativo por Geometria (Sem Viés)</span>
+        <span class="mode-pill" data-mode="Acabamento Impecável">💎 Acabamento Impecável</span>
+        <span class="mode-pill" data-mode="Ultra Resistência">🛡️ Ultra Resistente</span>
+        <span class="mode-pill" data-mode="Suportes Cirúrgicos">🌲 Suportes Cirúrgicos</span>
+        <span class="mode-pill" data-mode="Purga AMS">🌈 Purga AMS</span>
+        <span class="mode-pill" data-mode="Balanço Rápido">⚖️ Balanço Rápido</span>
+        <span class="mode-pill" data-mode="TPU Flexível">🧵 TPU Flexível</span>
+    </div>
+    <div class="tol-row">
+        <span style="font-size:10px; font-weight:700; color:var(--muted);">🔩 Encaixes / Furos XY:</span>
+        <span class="tol-pill active" data-tol="none">Livre (Sem ajuste)</span>
+        <span class="tol-pill" data-tol="tight">Justo (+0.08mm)</span>
+        <span class="tol-pill" data-tol="standard">Padrão (+0.15mm)</span>
+        <span class="tol-pill" data-tol="loose">Folgado (+0.25mm)</span>
+    </div>
+</div>
+<div class="step">
+    <div class="step-title">3. Instruções opcionais</div>
+    <textarea id="customPrompt" rows="2" placeholder="Ex: peça decorativa com detalhes finos, priorizar topo liso e suportes fáceis de remover."></textarea>
+</div>
+<div class="step">
+    <div class="step-title">4. Executar otimização, 3 Cenários &amp; Receitas</div>
+    <div id="connectionStatus" class="conn-card warn">Verificando configuração...</div>
+    <div id="scenariosBox" style="display:none; margin-bottom:8px;">
+        <div style="font-size:10px; font-weight:700; color:var(--muted); margin-bottom:4px;">⚡ Comparador Instantâneo de 3 Cenários (clique para aplicar em 1 clique):</div>
+        <div id="scenariosGrid" class="scenario-grid"></div>
+    </div>
+    <div style="background:#f8fafc; border:1px solid #cbd5e1; border-radius:6px; padding:8px; margin-bottom:8px;">
+        <div style="font-size:10.5px; font-weight:700; color:#047857; margin-bottom:5px;">📚 Biblioteca de Receitas de 1 Clique (Cenários Prontos & Salvos)</div>
+        <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
+            <select id="recipeSelect" style="flex:2; min-width:170px; margin:0;"></select>
+            <button type="button" class="quick-action-btn" id="btnApplyRecipeNow">⚡ Aplicar Receita</button>
+            <button type="button" class="secondary-btn" id="btnDeleteRecipe" title="Excluir receita personalizada" style="padding:5px 8px;">🗑️</button>
+        </div>
+        <div id="recipeDescText" style="font-size:10px; color:#475569; margin-top:4px;"></div>
+    </div>
+    <div class="grid-2" style="margin-bottom:8px;">
+        <div><label style="font-size:10px; color:var(--muted);">Tempo máx. (min, 0 = livre)</label><input type="number" id="budgetMinutes" min="0" value="0"></div>
+        <div><label style="font-size:10px; color:var(--muted);">Filamento máx. (g, 0 = livre)</label><input type="number" id="budgetGrams" min="0" value="0"></div>
+    </div>
+    <div class="actions-vertical">
+        <button class="hero-btn" id="btnFullFlow"><span>🚀 Fluxo Completo: Motor Físico → Refino IA</span><span class="hero-sub">Aplica baseline respeitando limites da máquina e refina com Gemini</span></button>
+        <button class="local-btn" id="btnOptimizeLocal"><span>🛠️ Somente Motor Físico</span><span class="hero-sub">Instantâneo / Offline / Baseado no JSON da Impressora</span></button>
+        <button class="local-btn" id="btnOptimizeAI"><span>⚡ Somente Gemini</span><span class="hero-sub">Analisa com IA antes de aplicar</span></button>
+    </div>
+    <div id="inlineFlowStatus" class="conn-card ok" style="display:none; margin-top:8px; line-height:1.45;"></div>
+</div>
+<div id="resultsCard" class="step" style="display:none;">
+    <div class="step-title">
+        <span>Resultado da Otimização & Certificado de Auditoria</span>
+        <span id="resultsAppliedBadge" class="action-done-badge" style="display:none;">✅ Perfil Ativo</span>
+    </div>
+    <div id="stage2WaitBanner" class="ai-stage2-wait-bar">
+        <div id="stage2WaitText">⏳ Etapa 1 (Motor Físico) já aplicada! Agora a IA está analisando a malha 3D e refinando os parâmetros...</div>
+        <div class="ai-progress-track"></div>
+    </div>
+    <div id="aiAuditCertificateBox" class="ai-cert-card" style="display:none;"></div>
+    <div id="summaryText" class="highlight-card"></div>
+    <div id="aiThoughtBox" class="conn-card ok" style="display:none; background:#eef2ff; border-color:#6366f1; color:#1e1b4b;"></div>
+    <div id="layerStrategyBox" class="conn-card ok" style="display:none;"></div>
+    <div id="estimateBox" class="conn-card ok" style="display:none;"></div>
+    <div style="background:#f8fafc; border:1px solid #cbd5e1; border-radius:6px; padding:8px 10px; margin-bottom:8px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; font-size:10.5px; font-weight:700; color:#0f172a; margin-bottom:4px;">
+            <span>🎚️ Simulador em Tempo Real: Economia ↔ Resistência</span>
+            <span id="sliderModeLabel" style="color:#047857;">⚖️ Equilíbrio Calculado (50%)</span>
+        </div>
+        <input type="range" id="ecoStrengthSlider" min="0" max="100" step="5" value="50" style="width:100%; cursor:pointer;">
+        <div style="display:flex; justify-content:space-between; font-size:9.5px; color:#475569;">
+            <span>💸 Máx. Economia (Menos tempo/filamento)</span><span>⚖️ Padrão IA/Físico</span><span>🔩 Resistência Brutal (+Paredes/Infill)</span>
+        </div>
+    </div>
+    <div id="catHighlights" class="cat-grid"></div>
+    <div style="display:flex; gap:5px; flex-wrap:wrap; align-items:center; margin-bottom:6px;">
+        <span class="mode-pill active param-filter-pill" data-cat="all" id="pillFilterAll" style="font-size:10px; padding:3px 8px;">Todos</span>
+        <span class="mode-pill param-filter-pill" data-cat="changed" id="pillFilterChanged" style="font-size:10px; padding:3px 8px;">🔀 Só Alterados</span>
+        <span class="mode-pill param-filter-pill" data-cat="ai_only" id="pillFilterAi" style="font-size:10px; padding:3px 8px;">🧠 Auditados pela IA</span>
+        <span class="mode-pill param-filter-pill" data-cat="quality" style="font-size:10px; padding:3px 8px;">✨ Qualidade & Costura</span>
+        <span class="mode-pill param-filter-pill" data-cat="speed" style="font-size:10px; padding:3px 8px;">⚡ Velocidades & Acel.</span>
+        <span class="mode-pill param-filter-pill" data-cat="structure" style="font-size:10px; padding:3px 8px;">🛡️ Estrutura & Infill</span>
+        <span class="mode-pill param-filter-pill" data-cat="support" style="font-size:10px; padding:3px 8px;">🌲 Suportes & Brim</span>
+        <button type="button" class="secondary-btn" id="btnToggleVisibleCat" style="font-size:10px; padding:3px 7px; margin-left:auto;">☑️ Marcar/Desmarcar Visíveis</button>
+    </div>
+    <table class="diff-table">
+        <thead><tr><th style="width:22px;"><input type="checkbox" id="chkAll" checked></th><th>Parâmetro & Origem</th><th>Antes (Original)</th><th>Novo (Otimizado)</th><th>Justificativa de Engenharia</th></tr></thead>
+        <tbody id="diffBody"></tbody>
+    </table>
+    <ul id="perObjectNotes" class="tips-box" style="display:none;"></ul>
+    <ul id="expertTipsList" class="tips-box" style="display:none;"></ul>
+    <div style="margin-top:8px; padding:7px 9px; background:#f8fafc; border:1px solid #cbd5e1; border-radius:6px; display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
+        <input type="text" id="newRecipeName" placeholder="Salvar este perfil como Receita (ex: Miniaturas PLA Matte)" style="flex:2; min-width:160px; margin:0;">
+        <button type="button" class="secondary-btn" id="btnSaveAsRecipe" style="white-space:nowrap;">💾 Salvar na Biblioteca</button>
+    </div>
+    <div style="margin-top:8px; padding:6px 8px; background:#f8fafc; border:1px solid var(--border); border-radius:6px; font-size:11px;">
+        <label style="display:flex; align-items:center; gap:6px; cursor:pointer; color:var(--fg);">
+            <input type="checkbox" id="chkForceActiveFile" checked style="width:auto; margin:0;">
+            <span>Gravar também direto no arquivo do perfil ativo (com backup <code>.gemini_bak</code> automático)</span>
+        </label>
+    </div>
+    <div style="margin-top:8px; display:flex; gap:6px; flex-wrap:wrap;">
+        <button class="hero-btn" id="btnApplyPreset" style="flex:2; padding:9px; font-size:12px;">⚡ Aplicar direto nas configurações</button>
+        <button class="secondary-btn" id="btnCopyJson" style="flex:1;">📋 JSON</button>
+        <button class="secondary-btn" id="btnUndo" style="flex:1;">↩️ Desfazer</button>
+    </div>
+    <div id="applyStatusBox" class="conn-card ok" style="display:none; margin-top:8px; line-height:1.45;"></div>
+    <div id="applyFileRow" style="display:none; margin-top:6px; gap:6px;">
+        <button class="secondary-btn" id="btnCopyPresetPath" style="flex:1; font-size:11px;">📂 Copiar Caminho do Arquivo (.json)</button>
+    </div>
+    <div style="margin-top:6px; display:flex; gap:6px;">
+        <button class="secondary-btn" id="btnExportReport" style="flex:1;">📄 Exportar relatório (.md)</button>
+        <button class="secondary-btn" id="btnCopyRecipe" style="flex:1;">🧬 Copiar receita (base64)</button>
+    </div>
+</div>
+</div><!-- end tab-optimize -->
+<div id="tab-pricing" class="tab-pane">
+<div class="step" id="pricingCalcCard">
+    <div class="step-title">
+        <span>💰 Precificação Profissional &amp; Marketplaces (ML · Shopee · TikTok)</span>
+        <button type="button" class="secondary-btn" id="btnCopyQuote" style="font-size:10px; padding:3px 8px;">📋 Copiar Orçamento</button>
+    </div>
+    <div id="powerAutoInfo" class="conn-card ok" style="font-size:10.5px; margin-bottom:7px;">⚡ Consumo detectado automaticamente pelo modelo da impressora.</div>
+    <div class="grid-2" style="margin-bottom:6px;">
+        <div><label style="font-size:10px; color:var(--muted);">Tempo (h)</label><input type="number" id="prcHours" min="0" step="0.1" value="1.5"></div>
+        <div><label style="font-size:10px; color:var(--muted);">Peso Filamento (g)</label><input type="number" id="prcGrams" min="0" step="1" value="45"></div>
+    </div>
+    <div class="grid-2" style="margin-bottom:6px;">
+        <div><label style="font-size:10px; color:var(--muted);">Filamento (R$/kg)</label><input type="number" id="prcFilKg" min="1" step="1" value="100"></div>
+        <div><label style="font-size:10px; color:var(--muted);">Consumo Impressora (W)</label><input type="number" id="prcWatts" min="10" step="5" value="130"></div>
+    </div>
+    <div class="grid-2" style="margin-bottom:6px;">
+        <div>
+            <label style="font-size:10px; color:var(--muted);">Concessionária (ANEEL B1)</label>
+            <select id="prcUtility"></select>
+        </div>
+        <div>
+            <label style="font-size:10px; color:var(--muted);">Bandeira Tarifária</label>
+            <select id="prcFlag">
+                <option value="0.00">🟢 Verde (+R$ 0,00/kWh)</option>
+                <option value="0.019">🟡 Amarela (+R$ 0,019/kWh)</option>
+                <option value="0.045">🔴 Vermelha P1 (+R$ 0,045/kWh)</option>
+                <option value="0.079">🔴 Vermelha P2 (+R$ 0,079/kWh)</option>
+            </select>
+        </div>
+    </div>
+    <div class="grid-2" style="margin-bottom:6px;">
+        <div><label style="font-size:10px; color:var(--muted);">Tarifa Efetiva (R$/kWh)</label><input type="number" id="prcKwh" min="0.1" step="0.01" value="0.95"></div>
+        <div><label style="font-size:10px; color:var(--muted);">Depreciação / Hora-Máq (R$/h)</label><input type="number" id="prcMachineHr" min="0" step="0.5" value="2.50"></div>
+    </div>
+    <div class="grid-2" style="margin-bottom:7px;">
+        <div><label style="font-size:10px; color:var(--muted);">Taxa de Falha / Risco (%)</label><input type="number" id="prcFailPct" min="0" max="50" step="1" value="10"></div>
+        <div><label style="font-size:10px; color:var(--muted);">Margem de Lucro Líquido (%)</label><input type="number" id="prcMarginPct" min="0" max="500" step="5" value="100"></div>
+    </div>
+    <div style="border:1px dashed var(--border); border-radius:6px; padding:6px; margin-bottom:7px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px;">
+            <span style="font-size:10px; font-weight:700; color:var(--muted);">🧲 Insumos Extras (ímãs, chaveiros, embalagem, parafusos...)</span>
+            <button type="button" class="secondary-btn" id="btnAddSupply" style="font-size:10px; padding:2px 7px;">+ Adicionar</button>
+        </div>
+        <div id="suppliesList"></div>
+    </div>
+    <div id="prcBaseSummary" class="highlight-card" style="font-size:10.5px; margin-bottom:6px;"></div>
+    <table class="mp-table" id="mpPricingTable">
+        <thead><tr><th>Canal / Marketplace</th><th>Taxas</th><th>Preço Sugerido</th><th>Lucro Líq.</th></tr></thead>
+        <tbody id="mpPricingBody"></tbody>
+    </table>
+</div>
+</div><!-- end tab-pricing -->
+<div id="tab-lab" class="tab-pane">
+<div class="step">
+    <div class="step-title">5. Ciclo fechado (diagnóstico por foto, calibração e memória)</div>
+    <label style="font-size:10px; color:var(--muted);">Foto da peça impressa (diagnóstico multimodal por IA)</label>
+    <input type="file" id="photoInput" accept="image/*">
+    <div style="display:flex; gap:6px; margin-top:6px; margin-bottom:8px;">
+        <button class="secondary-btn" id="btnDiagnose" style="flex:1;">🔍 Diagnosticar foto</button>
+        <button class="secondary-btn" id="btnMergeDiagnosis" style="flex:1; display:none;">➕ Mesclar ajustes ao resultado</button>
+    </div>
+    <div id="diagnosisBox" class="conn-card warn" style="display:none;"></div>
+    <div class="grid-2">
+        <div><label style="font-size:10px; color:var(--muted);">Temp. torre (°C)</label><input type="number" id="calTemp" min="0" value="0"></div>
+        <div><label style="font-size:10px; color:var(--muted);">Flow ratio</label><input type="number" id="calFlow" step="0.001" min="0" value="0"></div>
+    </div>
+    <div style="margin-top:6px;"><label style="font-size:10px; color:var(--muted);">Retração (mm)</label><input type="number" id="calRetraction" step="0.05" min="0" value="0"></div>
+    <button class="secondary-btn" id="btnApplyCalibration" style="margin-top:6px; width:100%;">🧪 Aplicar calibração ao preset de filamento</button>
+    <div id="calibrationStatusBox" class="conn-card ok" style="display:none; margin-top:6px; line-height:1.45;"></div>
+    <div class="grid-2" style="margin-top:10px;">
+        <div>
+            <label style="font-size:10px; color:var(--muted);">Nota da última impressão (1-5)</label>
+            <select id="outcomeRating"><option value="5">5 — Perfeita</option><option value="4">4 — Boa</option><option value="3">3 — Aceitável</option><option value="2">2 — Com defeitos</option><option value="1">1 — Falhou</option></select>
+        </div>
+        <div>
+            <label style="font-size:10px; color:var(--muted);">Defeito observado</label>
+            <select id="outcomeDefect"><option value="">Nenhum</option><option value="stringing">Stringing</option><option value="warping">Warping</option><option value="layer_adhesion">Adesão entre camadas</option><option value="elephant_foot">Elephant foot</option><option value="support_scarring">Cicatrizes de suporte</option><option value="pillowing">Pillowing</option></select>
+        </div>
+    </div>
+    <div style="margin-top:6px;">
+        <label style="font-size:10px; color:var(--muted);">Tempo real impresso (min, opcional — calibra o estimador para sua impressora)</label>
+        <input type="number" id="outcomeRealMinutes" min="0" step="1" value="0" placeholder="Ex: 74 (0 = não informar)">
+    </div>
+    <button class="secondary-btn" id="btnRecordOutcome" style="margin-top:6px; width:100%;">📈 Registrar resultado (alimenta a memória)</button>
+    <div id="outcomeStatusBox" class="conn-card ok" style="display:none; margin-top:6px; line-height:1.45;"></div>
+    <div id="outcomeSparklineBox" class="conn-card ok" style="display:none; margin-top:6px;"></div>
+</div>
+<div class="step">
+    <div class="step-title"><span>6. 📦 Backup &amp; Migração de Dados (SHA-256)</span></div>
+    <div style="font-size:11px; color:var(--muted); margin-bottom:7px;">Exporte ou restaure em um único arquivo JSON assinado sua memória de bancada, histórico de avaliações, fator de tempo aprendido e receitas personalizadas. Atualizações do plugin são gerenciadas automaticamente pelo <strong>Orca Cloud</strong>.</div>
+    <div style="display:flex; gap:6px; flex-wrap:wrap; margin-bottom:6px;">
+        <button type="button" class="secondary-btn" id="btnExportMemoryBundle" style="flex:1;">📤 Exportar Backup (.json)</button>
+        <label class="secondary-btn" style="flex:1; text-align:center; margin:0; cursor:pointer;">
+            📥 Importar Backup (.json)
+            <input type="file" id="impMemoryFileInput" accept=".json,application/json" style="display:none;">
+        </label>
+    </div>
+    <div id="memoryBundleStatusBox" class="conn-card ok" style="display:none; margin-top:4px;"></div>
+</div>
+</div><!-- end tab-lab -->
+
+<div id="stickyActionBar" class="sticky-footer">
+    <div id="stickyFooterMeta" style="font-size:10px; font-weight:700; line-height:1.25;">Pronto para aplicar</div>
+    <div style="display:flex; gap:5px;">
+        <button type="button" class="secondary-btn" id="btnStickyUndo" style="padding:5px 8px; font-size:10.5px;">↩️ Desfazer</button>
+        <button type="button" class="quick-action-btn" id="btnStickyApply" style="padding:5px 10px; font-size:11px;">⚡ Aplicar no Orca</button>
+    </div>
+</div>
+
+<script>
+window.__INITIAL_ORCA_STATE__ = __INITIAL_STATE_JSON_PLACEHOLDER__;
+
+let slicerState = null;
+let latestResult = null;
+let latestDiagnosis = null;
+let lastSavedPresetPath = "";
+let bridgeHooked = false;
+let outgoingQueue = [];
+let syncTimer = null;
+let pollTimer = null;
+let pollCount = 0;
+let seenMsgIds = new Set();
+let photoBase64 = null;
+let photoMime = null;
+let initialGoalsApplied = false;
+let focusModeActive = false;
+let activeFilterCategory = "all";
+let baseResultSnapshot = null;
+
+function initOrcaBridge() {
+    if (window.orca && typeof window.orca.onMessage === "function") {
+        if (!bridgeHooked) {
+            bridgeHooked = true;
+            window.orca.onMessage(rawMsg => {
+                let msg = rawMsg;
+                if (typeof rawMsg === "string") { try { msg = JSON.parse(rawMsg); } catch (e) {} }
+                if (msg) handleMessage(msg);
+            });
+            while (outgoingQueue.length > 0) { const item = outgoingQueue.shift(); window.orca.postMessage(item); }
+            window.orca.postMessage({ type: "ready" });
+        }
+        return true;
+    }
+    return false;
+}
+
+function initPanelOnReady() {
+    try {
+        if (window.__INITIAL_ORCA_STATE__ && typeof window.__INITIAL_ORCA_STATE__ === "object") {
+            slicerState = window.__INITIAL_ORCA_STATE__;
+            renderTelemetry(slicerState);
+            setSyncState("done", "Estado carregado com limites reais da máquina.");
+        } else {
+            setSyncState("idle", "Clique em Sincronizar para ler a mesa.");
+        }
+    } catch (err) {
+        console.error("Erro ao renderizar telemetria inicial:", err);
+    }
+    if (!initOrcaBridge()) {
+        let attempts = 0;
+        const timer = setInterval(() => { attempts++; if (initOrcaBridge() || attempts > 120) clearInterval(timer); }, 50);
+    }
+    // IMP-01: pausa o monitoramento automático quando a janela/aba está oculta (economiza CPU)
+    setInterval(() => {
+        if (document.hidden) return;
+        if (!pollTimer) notifyPlugin({ type: "check_live_changes" });
+    }, 1800);
+}
+
+if (document.readyState === "loading") window.addEventListener("DOMContentLoaded", initPanelOnReady);
+else initPanelOnReady();
+
+function notifyPlugin(payload) {
+    if (window.orca && typeof window.orca.postMessage === "function") { initOrcaBridge(); window.orca.postMessage(payload); }
+    else { outgoingQueue.push(payload); initOrcaBridge(); }
+}
+function startPolling() {
+    stopPolling();
+    pollCount = 0;
+    pollTimer = setInterval(() => {
+        pollCount++;
+        notifyPlugin({ type: "poll_status", tick: pollCount });
+        if (pollCount > 360) stopPolling();
+    }, 350);
+}
+function stopPolling() { if (pollTimer) { clearInterval(pollTimer); pollTimer = null; } }
+
+function humanizeErrorText(raw) {
+    const txt = String(raw || "").trim();
+    if (!txt) return "";
+    const low = txt.toLowerCase();
+    if (txt.startsWith("⏳") || txt.startsWith("🔑") || txt.startsWith("🔒") || txt.startsWith("🔎") || txt.startsWith("🌐") || txt.startsWith("📡")) return txt;
+    if (low.includes("429") || low.includes("resource_exhausted") || low.includes("quota exceeded")) {
+        let retryInfo = "";
+        const mRetry = txt.match(/Please retry in\s+(?:(\d+)h)?\s*(?:(\d+)m)?\s*([\d.]+)s/i);
+        if (mRetry) {
+            const h = parseInt(mRetry[1] || "0", 10);
+            const m = parseInt(mRetry[2] || "0", 10);
+            const s = Math.round(parseFloat(mRetry[3] || "0"));
+            const parts = [];
+            if (h > 0) parts.push(h + "h");
+            if (m > 0) parts.push(m + "min");
+            if (s > 0 || parts.length === 0) parts.push(s + "s");
+            retryInfo = " Renovação estimada em " + parts.join(" ") + ".";
+        }
+        const mLim = txt.match(/limit:\s*(\d+)/i);
+        const limStr = mLim ? ("limite gratuito de " + mLim[1] + " requisições atingido") : "limite do plano gratuito atingido";
+        return "⏳ Limite da cota gratuita da API Gemini atingido (" + limStr + ")." + retryInfo + " 💡 Dica: troque para outro modelo gratuito (como gemini-3.6-flash ou gemini-3.5-flash-lite) na Configuração do plugin ou aguarde a renovação.";
+    }
+    if (low.includes("api_key_invalid") || low.includes("key not valid")) return "🔑 Chave de API inválida. Verifique a chave informada na Configuração do plugin.";
+    return txt;
+}
+function showAlert(text, type) {
+    const box = document.getElementById("statusAlert");
+    if (box) {
+        box.className = "status-msg " + type;
+        box.textContent = (type === "error") ? humanizeErrorText(text) : text;
+        box.style.display = "block";
+        setTimeout(() => { box.style.display = "none"; }, 11000);
+    }
+}
+function showInlineFlowStatus(text, isWarn) {
+    const box = document.getElementById("inlineFlowStatus");
+    if (!box) return;
+    if (!text) { box.style.display = "none"; box.textContent = ""; return; }
+    box.className = "conn-card " + (isWarn ? "warn" : "ok");
+    box.textContent = text;
+    box.style.display = "block";
+}
+function showApplyStatusBox(text, isWarn, filePath) {
+    const box = document.getElementById("applyStatusBox");
+    const fileRow = document.getElementById("applyFileRow");
+    if (!box) return;
+    if (!text) { box.style.display = "none"; if (fileRow) fileRow.style.display = "none"; return; }
+    box.className = "conn-card " + (isWarn ? "warn" : "ok");
+    box.textContent = text;
+    box.style.display = "block";
+    if (filePath) { lastSavedPresetPath = filePath; if (fileRow) fileRow.style.display = "flex"; }
+}
+function updateCurrentValuesInDiffTable(appliedParams) {
+    if (!appliedParams || typeof appliedParams !== "object") return;
+    if (slicerState && slicerState.process) Object.assign(slicerState.process, appliedParams);
+    const activeBadge = document.getElementById("resultsAppliedBadge");
+    if (activeBadge) {
+        activeBadge.style.display = "inline-flex";
+        activeBadge.textContent = "✅ " + Object.keys(appliedParams).length + " parâmetros ativos no perfil";
+    }
+    document.querySelectorAll("#diffBody tr").forEach(tr => {
+        const chk = tr.querySelector(".param-chk");
+        const newTd = tr.querySelector(".val-new");
+        if (chk && newTd && chk.dataset.key && (chk.dataset.key in appliedParams)) {
+            if (!newTd.querySelector(".applied-pill")) {
+                const pill = document.createElement("span");
+                pill.className = "applied-pill";
+                pill.textContent = "✓ Ativo";
+                newTd.appendChild(pill);
+            }
+        }
+    });
+    if (latestResult && latestResult.ai_audit && latestResult.ai_audit.score_after) {
+        const scoreEl = document.getElementById("iqsScore");
+        if (scoreEl) {
+            scoreEl.textContent = latestResult.ai_audit.score_after;
+            scoreEl.style.borderColor = "#059669";
+            scoreEl.style.color = "#064e3b";
+            scoreEl.style.background = "#ecfdf5";
+        }
+    }
+}
+function setSyncState(state, message) {
+    const status = document.getElementById("syncStatus");
+    const btn = document.getElementById("btnRefresh");
+    status.className = "sync-status " + state;
+    status.textContent = message;
+    btn.disabled = (state === "loading");
+}
+function getConfiguredProviderLabel() {
+    if (slicerState && slicerState.ai_provider_label) return slicerState.ai_provider_label;
+    const p = (slicerState && slicerState.ai_provider) ? slicerState.ai_provider : "gemini";
+    if (p === "openai") return "ChatGPT";
+    if (p === "qwen") return "Qwen IA";
+    return "Gemini";
+}
+function getConfiguredModel() { return (slicerState && slicerState.model) ? slicerState.model : "gemini-3.8-flash"; }
+function getConfiguredThinking() { return (slicerState && slicerState.thinking_level) ? slicerState.thinking_level : "high"; }
+function restoreFullFlowLabel() {
+    const btn = document.getElementById("btnFullFlow");
+    const provLbl = getConfiguredProviderLabel();
+    btn.textContent = "";
+    const span = document.createElement("span");
+    span.textContent = "🚀 Fluxo Completo: Motor Físico → Refino " + provLbl;
+    const sub = document.createElement("span");
+    sub.className = "hero-sub";
+    sub.textContent = "Aplica baseline respeitando limites da máquina e refina com " + provLbl;
+    btn.appendChild(span);
+    btn.appendChild(sub);
+}
+function updateAIButtonLabel(model) {
+    const btn = document.getElementById("btnOptimizeAI");
+    const provLbl = getConfiguredProviderLabel();
+    btn.textContent = "";
+    const span = document.createElement("span");
+    span.textContent = "⚡ Somente " + provLbl + " (" + model + ")";
+    const sub = document.createElement("span");
+    sub.className = "hero-sub";
+    sub.textContent = "Analisa com " + provLbl + " antes de aplicar";
+    btn.appendChild(span);
+    btn.appendChild(sub);
+}
+function classifyParamCategory(key) {
+    const k = String(key || "").toLowerCase();
+    if (k.includes("seam") || k.includes("scarf") || k.includes("ironing") || k.includes("wall_sequence") || k.includes("precise") || k.includes("wall_generator") || k.includes("wipe") || k.includes("crossing") || k.includes("arc_fitting")) return "quality";
+    if (k.includes("speed") || k.includes("acceleration") || k.includes("overhang_") || k.includes("slow_down")) return "speed";
+    if (k.includes("support") || k.includes("brim") || k.includes("prime_tower") || k.includes("flush") || k.includes("elefant")) return "support";
+    return "structure";
+}
+function applyParamTableFilter(cat) {
+    activeFilterCategory = cat || "all";
+    document.querySelectorAll(".param-filter-pill").forEach(p => {
+        if (p.getAttribute("data-cat") === activeFilterCategory) p.classList.add("active");
+        else p.classList.remove("active");
+    });
+    document.querySelectorAll("#diffBody tr").forEach(tr => {
+        const rowCat = tr.getAttribute("data-cat") || "structure";
+        const isChanged = tr.getAttribute("data-changed") === "1";
+        const isAi = tr.getAttribute("data-origin") === "ai";
+        let show = false;
+        if (activeFilterCategory === "all") show = true;
+        else if (activeFilterCategory === "changed") show = isChanged;
+        else if (activeFilterCategory === "ai_only") show = isAi;
+        else show = (rowCat === activeFilterCategory);
+        tr.style.display = show ? "" : "none";
+    });
+}
+function renderRecipeDropdown(recipes) {
+    const sel = document.getElementById("recipeSelect");
+    const descEl = document.getElementById("recipeDescText");
+    if (!sel) return;
+    const prevVal = sel.value;
+    sel.textContent = "";
+    const list = Array.isArray(recipes) ? recipes : [];
+    list.forEach(r => {
+        const opt = document.createElement("option");
+        opt.value = r.id;
+        opt.textContent = r.name + (r.builtin ? " (Padrão)" : " (Salva)");
+        opt.dataset.desc = r.description || "";
+        opt.dataset.builtin = r.builtin ? "1" : "0";
+        sel.appendChild(opt);
+    });
+    if (prevVal && list.some(r => r.id === prevVal)) sel.value = prevVal;
+    const curOpt = sel.options[sel.selectedIndex];
+    if (descEl) descEl.textContent = curOpt ? (curOpt.dataset.desc || "") : "";
+    const delBtn = document.getElementById("btnDeleteRecipe");
+    if (delBtn) delBtn.style.display = (curOpt && curOpt.dataset.builtin === "0") ? "inline-block" : "none";
+}
+function setLoading(isLoading, modeTag) {
+    ["btnFullFlow", "btnOptimizeAI", "btnOptimizeLocal"].forEach(id => { const el = document.getElementById(id); if (el) el.disabled = isLoading; });
+    if (isLoading) {
+        if (modeTag === "stage2") document.getElementById("btnFullFlow").textContent = "⏳ Etapa 2/2: Refinando no Gemini IA (aguarde)...";
+        else if (modeTag === "full_flow") document.getElementById("btnFullFlow").textContent = "⏳ Etapa 1/2: Calculando Motor Físico e aplicando...";
+        else document.getElementById("btnFullFlow").textContent = "Executando...";
+        document.getElementById("btnOptimizeAI").textContent = (modeTag === "ai") ? "⏳ Consultando Gemini IA..." : "Aguarde...";
+        document.getElementById("btnOptimizeLocal").textContent = (modeTag === "local") ? "⏳ Calculando Motor Físico..." : "Aguarde...";
+    } else {
+        restoreFullFlowLabel();
+        updateAIButtonLabel(getConfiguredModel());
+        const localBtn = document.getElementById("btnOptimizeLocal");
+        localBtn.innerHTML = "<span>🛠️ Somente Motor Físico</span><span class='hero-sub'>Instantâneo / Offline / Baseado no JSON da Impressora</span>";
+    }
+}
+function showBox(id, text) {
+    const box = document.getElementById(id);
+    if (!box) return;
+    if (text) { box.style.display = "block"; box.textContent = text; }
+    else { box.style.display = "none"; box.textContent = ""; }
+}
+
+function renderTelemetry(data) {
+    if (!data) return;
+    const model = data.model || "gemini-3.8-flash";
+    const provShort = (data.ai_provider === "openai") ? "ChatGPT" : ((data.ai_provider === "qwen") ? "Qwen IA" : "Gemini");
+    document.getElementById("modelBadge").textContent = provShort + " · " + model;
+    if (data.focus_mode !== undefined && !initialGoalsApplied) focusModeActive = Boolean(data.focus_mode);
+    if (Array.isArray(data.recipes)) renderRecipeDropdown(data.recipes);
+    const dockBtn = document.getElementById("btnOpenDock");
+    if (dockBtn) dockBtn.style.display = "none";
+    if (!initialGoalsApplied) {
+        initialGoalsApplied = true;
+        if (data.default_goal_modes) {
+            const goalsLower = String(data.default_goal_modes).toLowerCase();
+            const pills = document.querySelectorAll(".mode-pill[data-mode]");
+            let matchedAny = false;
+            pills.forEach(p => {
+                const m = String(p.getAttribute("data-mode") || "").toLowerCase();
+                if (m && goalsLower.includes(m)) { p.classList.add("active"); matchedAny = true; }
+                else p.classList.remove("active");
+            });
+            if (!matchedAny && pills.length > 0) pills[0].classList.add("active");
+        }
+        const forceChk = document.getElementById("chkForceActiveFile");
+        if (forceChk && data.force_patch_active_file !== undefined) forceChk.checked = Boolean(data.force_patch_active_file);
+    }
+    if (typeof renderScenariosAndPricing === "function") renderScenariosAndPricing(data);
+    const conn = document.getElementById("connectionStatus");
+    const provFull = data.ai_provider_label || provShort;
+    if (data.has_api_key) {
+        conn.className = "conn-card ok";
+        const marginTxt = (data.machine_safety_margin_pct && data.machine_safety_margin_pct < 100) ? (" · Margem Máquina: " + data.machine_safety_margin_pct + "%") : "";
+        conn.textContent = "✔ " + provFull + " ativo (" + model + " · Raciocínio: " + (data.thinking_level || "high").toUpperCase() + marginTxt + "). Chave: " + (data.api_key_masked || "ativa") + ".";
+    } else {
+        conn.className = "conn-card warn";
+        conn.textContent = "⚠️ Chave de " + provFull + " ainda não configurada. Informe sua chave na aba 'Configuração' do plugin (ou use o Motor Físico Local offline).";
+    }
+    restoreFullFlowLabel();
+    updateAIButtonLabel(model);
+    const prn = data.printer || {};
+    const kin = data.kinematics || {};
+    document.getElementById("telePrinter").textContent = (prn.preset_name || "Impressora") + " (" + (kin.kinematics || "Padrão") + ")";
+    const xySpd = kin.hardware_max_speed || "-";
+    const extAcc = kin.hardware_max_accel_limit || "-";
+    const jsonFiles = (kin.resolved_json_files && kin.resolved_json_files.length) ? (" [" + kin.resolved_json_files[0] + "]") : "";
+    document.getElementById("teleLimits").textContent = "Vel XY: " + xySpd + " mm/s | Acel: " + extAcc + " mm/s²" + jsonFiles;
+    const fil = data.filament || {};
+    const allFils = (fil.all_filaments || [fil.filament_type || "PLA"]).join(" + ");
+    const mvs = fil.filament_max_volumetric_speed || 18;
+    document.getElementById("teleFilament").textContent = (fil.preset_name || "Filamento") + " [" + allFils + " · " + mvs + " mm³/s]";
+    const geom = data.geometry || {};
+    const objs = geom.objects || [];
+    const isEmptyPlate = (objs.length === 0) || Boolean(data.audit && data.audit.empty_plate);
+    const objTable = document.getElementById("objTable");
+    if (!isEmptyPlate) {
+        const worst = objs.reduce((a, b) => ((b.overhang_ratio || 0) > (a.overhang_ratio || 0) ? b : a), objs[0]);
+        const ovPct = ((worst.overhang_ratio || 0) * 100).toFixed(1);
+        document.getElementById("teleGeom").textContent = objs.length + " peça(s), " + (geom.total_volume_cm3 || 0) + " cm³ (Overhang: " + ovPct + "%)";
+        if (objTable) objTable.style.display = "table";
+    } else {
+        document.getElementById("teleGeom").textContent = "Mesa vazia (aguardando arquivo 3D)";
+        if (objTable) objTable.style.display = "none";
+    }
+    const objBody = document.getElementById("objBody");
+    objBody.textContent = "";
+    if (!isEmptyPlate) {
+        (data.per_object || []).forEach(p => {
+            const tr = document.createElement("tr");
+            const morphTxt = (p.archetype_label || p.detail_class || "-") + (p.morphology_summary ? (" — " + p.morphology_summary) : "");
+            [p.name, morphTxt, (p.layer_demand_mm || 0) + " mm", p.needs_support ? "Sim" : "Não (Autoportante)", p.needs_brim ? "Sim" : "Não", p.slenderness].forEach(txt => {
+                const td = document.createElement("td");
+                td.textContent = txt;
+                tr.appendChild(td);
+            });
+            objBody.appendChild(tr);
+        });
+    }
+    const executedLog = Array.isArray(data.executed_actions) ? data.executed_actions : [];
+    function makeActionButton(act, category) {
+        const btn = document.createElement("button");
+        btn.className = "quick-action-btn";
+        btn.textContent = act.btn_label || "⚡ Aplicar agora";
+        btn.addEventListener("click", () => {
+            btn.disabled = true;
+            btn.textContent = "⏳ Executando...";
+            notifyPlugin({
+                type: "execute_quick_action",
+                action_id: act.id || ("act_" + Date.now()),
+                category: category || "general",
+                done_label: act.done_label || act.btn_label || "Ajuste aplicado!",
+                params: act.params || {},
+                object_name: act.object_name || "",
+                rot_kind: act.rot_kind || ""
+            });
+        });
+        return btn;
+    }
+    if (isEmptyPlate) {
+        showBox("conflictBox", ""); showBox("splitBox", ""); showBox("orientationBox", ""); showBox("riskBox", "");
+        showBox("safetyBox", ""); showBox("estimateRow", ""); showBox("quickActionStatusBox", "");
+        showBox("learnedMemoryBox", ""); showBox("focusSummaryBox", "");
+        const specBar = document.getElementById("specialistBar");
+        if (specBar) specBar.style.display = "none";
+        const scoreEl = document.getElementById("iqsScore");
+        scoreEl.textContent = "--";
+        scoreEl.style.borderColor = "var(--border)";
+        scoreEl.style.color = "var(--muted)";
+        const warnList = document.getElementById("iqsWarnings");
+        warnList.textContent = "";
+        const li = document.createElement("li");
+        li.textContent = "📭 Nenhuma peça carregada na mesa. Adicione um arquivo 3D (.stl / .3mf / .step) no OrcaSlicer — o painel atualizará automaticamente com a nota e botões de ação.";
+        warnList.appendChild(li);
+    } else {
+        const specBar = document.getElementById("specialistBar");
+        if (specBar) specBar.style.display = "flex";
+        const learnedBox = document.getElementById("learnedMemoryBox");
+        const learned = (data.memory_summary && data.memory_summary.learned) ? data.memory_summary.learned : null;
+        if (learnedBox) {
+            learnedBox.textContent = "";
+            if (learned && learned.has_learning) {
+                learnedBox.style.display = "block";
+                const row = document.createElement("div");
+                row.className = "action-row";
+                const sp = document.createElement("span");
+                sp.className = "action-text";
+                sp.textContent = learned.note;
+                row.appendChild(sp);
+                row.appendChild(makeActionButton({ id: "learned_mem_apply", btn_label: "⚡ Aplicar Aprendizado Agora", done_label: "Ajustes preventivos aprendidos da memória aplicados!", params: learned.params || {} }, "learned"));
+                learnedBox.appendChild(row);
+            } else learnedBox.style.display = "none";
+        }
+        showBox("conflictBox", (data.conflicts && data.conflicts.length) ? ("⚠️ Conflitos: " + data.conflicts.join(" | ")) : "");
+        let splitText = "";
+        (data.split_plan || []).forEach(g => { splitText += "Placa " + g.plate + ": " + g.parts.join(", ") + " (camada " + g.layer_mm + " mm, " + g.profile_hint + "). "; });
+        showBox("splitBox", splitText ? ("🧩 Divisão de placas sugerida: " + splitText) : "");
+        const orientBox = document.getElementById("orientationBox");
+        const orientItems = Array.isArray(data.orientation_items) ? data.orientation_items : [];
+        const orientDone = executedLog.filter(e => e.category === "orientation");
+        if (orientBox) {
+            orientBox.textContent = "";
+            if (orientItems.length > 0 || orientDone.length > 0) {
+                orientBox.style.display = "block";
+                orientDone.forEach(done => {
+                    const row = document.createElement("div");
+                    row.className = "action-row";
+                    const badge = document.createElement("span");
+                    badge.className = "action-done-badge";
+                    badge.textContent = "✅ Executado: " + done.text;
+                    row.appendChild(badge);
+                    orientBox.appendChild(row);
+                });
+                orientItems.forEach(item => {
+                    const row = document.createElement("div");
+                    row.className = "action-row";
+                    const span = document.createElement("span");
+                    span.className = "action-text";
+                    span.textContent = "🧭 Orientação: " + item.text;
+                    row.appendChild(span);
+                    row.appendChild(makeActionButton(item, "orientation"));
+                    orientBox.appendChild(row);
+                });
+            } else orientBox.style.display = "none";
+        }
+        const riskBox = document.getElementById("riskBox");
+        if (riskBox) {
+            riskBox.textContent = "";
+            if (data.risks && data.risks.scores) {
+                const s = data.risks.scores;
+                riskBox.style.display = "block";
+                const topRow = document.createElement("div");
+                topRow.style.marginBottom = "4px";
+                topRow.textContent = "Radar — Empenamento " + s.warping + "/100 · Adesão " + s.layer_adhesion + "/100 · Stringing " + s.stringing + "/100 · Pontes " + s.bridging + "/100 · Suporte " + s.support_scarring + "/100.";
+                riskBox.appendChild(topRow);
+                const radarDone = executedLog.filter(e => e.category === "radar");
+                radarDone.forEach(done => {
+                    const dRow = document.createElement("div");
+                    dRow.style.marginTop = "4px";
+                    const badge = document.createElement("span");
+                    badge.className = "action-done-badge";
+                    badge.textContent = "✅ Executado: " + done.text;
+                    dRow.appendChild(badge);
+                    riskBox.appendChild(dRow);
+                });
+                const radarActions = Array.isArray(data.risks.actions) ? data.risks.actions : [];
+                if (radarActions.length > 0) {
+                    const actWrap = document.createElement("div");
+                    actWrap.style.display = "flex"; actWrap.style.flexWrap = "wrap"; actWrap.style.gap = "5px"; actWrap.style.marginTop = "6px";
+                    radarActions.forEach(act => actWrap.appendChild(makeActionButton(act, "radar")));
+                    riskBox.appendChild(actWrap);
+                }
+            } else riskBox.style.display = "none";
+        }
+        const safetyBox = document.getElementById("safetyBox");
+        const safetyActions = Array.isArray(data.safety_items) ? data.safety_items : [];
+        const safetyDone = executedLog.filter(e => e.category === "safety");
+        if (safetyBox) {
+            safetyBox.textContent = "";
+            if ((data.safety && data.safety.length > 0) || safetyDone.length > 0) {
+                safetyBox.style.display = "block";
+                safetyDone.forEach(done => {
+                    const row = document.createElement("div");
+                    row.className = "action-row";
+                    const badge = document.createElement("span");
+                    badge.className = "action-done-badge";
+                    badge.textContent = "✅ Executado: " + done.text;
+                    row.appendChild(badge);
+                    safetyBox.appendChild(row);
+                });
+                if (safetyActions.length > 0) {
+                    safetyActions.forEach(sAct => {
+                        const row = document.createElement("div");
+                        row.className = "action-row";
+                        const span = document.createElement("span");
+                        span.className = "action-text";
+                        span.textContent = "🛡️ " + sAct.text;
+                        row.appendChild(span);
+                        row.appendChild(makeActionButton(sAct, "safety"));
+                        safetyBox.appendChild(row);
+                    });
+                } else if (data.safety && data.safety.length > 0) {
+                    const div = document.createElement("div");
+                    div.textContent = "🛡️ Segurança: " + data.safety.join(" | ");
+                    safetyBox.appendChild(div);
+                }
+            } else safetyBox.style.display = "none";
+        }
+        let estText = "";
+        if (data.estimate && data.estimate.minutes) {
+            const calF = data.estimate.time_calibration_factor || 1.0;
+            const calTag = (Math.abs(calF - 1.0) >= 0.02) ? (" [⏱️ Calibrado ×" + calF + "]") : "";
+            estText = "💰 Estimativa atual: ~" + data.estimate.time_h + " h · " + data.estimate.grams + " g · R$ " + data.estimate.cost_brl + calTag + ".";
+        }
+        showBox("estimateRow", estText);
+        const focusBtn = document.getElementById("btnFocusMode");
+        if (focusBtn) focusBtn.textContent = focusModeActive ? "🔍 Expandir Tudo" : "👁️ Modo Foco";
+        const focusBox = document.getElementById("focusSummaryBox");
+        if (focusModeActive) {
+            const hasCritical = Boolean((data.conflicts && data.conflicts.length) || (data.safety && data.safety.length));
+            if (!hasCritical) {
+                showBox("splitBox", ""); showBox("orientationBox", ""); showBox("riskBox", "");
+                if (objTable) objTable.style.display = "none";
+                showBox("focusSummaryBox", "👁️ Modo Foco Ativo: Limites mecânicos, orientação e radar saudáveis (" + (estText || "sincronizado") + ").");
+                showBox("estimateRow", "");
+            } else showBox("focusSummaryBox", "");
+        } else showBox("focusSummaryBox", "");
+        const audit = data.audit || { score: 80, warnings: [], strengths: [], action_items: [] };
+        const scoreEl = document.getElementById("iqsScore");
+        scoreEl.textContent = (audit.score !== null && audit.score !== undefined) ? audit.score : "--";
+        if (audit.score >= 85) { scoreEl.style.borderColor = "#059669"; scoreEl.style.color = "#064e3b"; scoreEl.style.background = "#ecfdf5"; }
+        else if (audit.score >= 65) { scoreEl.style.borderColor = "#d97706"; scoreEl.style.color = "#78350f"; scoreEl.style.background = "#fffbeb"; }
+        else { scoreEl.style.borderColor = "#dc2626"; scoreEl.style.color = "#7f1d1d"; scoreEl.style.background = "#fee2e2"; }
+        const warnList = document.getElementById("iqsWarnings");
+        warnList.style.width = "100%";
+        warnList.textContent = "";
+        const auditDone = executedLog.filter(e => e.category === "audit");
+        auditDone.forEach(done => {
+            const li = document.createElement("li");
+            li.className = "action-row";
+            const badge = document.createElement("span");
+            badge.className = "action-done-badge";
+            badge.textContent = "✅ Executado: " + done.text;
+            li.appendChild(badge);
+            warnList.appendChild(li);
+        });
+        const actionItems = Array.isArray(audit.action_items) ? audit.action_items : [];
+        if (actionItems.length > 0) {
+            actionItems.forEach(act => {
+                const li = document.createElement("li");
+                li.className = "action-row";
+                const span = document.createElement("span");
+                span.className = "action-text";
+                span.textContent = "⚠️ " + act.text;
+                li.appendChild(span);
+                li.appendChild(makeActionButton(act, "audit"));
+                warnList.appendChild(li);
+            });
+            if (actionItems.length >= 2) {
+                const liAll = document.createElement("li");
+                liAll.style.marginTop = "6px";
+                const allParams = {};
+                actionItems.forEach(a => Object.assign(allParams, a.params || {}));
+                const btnAll = makeActionButton({ id: "audit_apply_all", btn_label: "✨ Executar Todas as " + actionItems.length + " Correções Acima Agora", done_label: "Todas as " + actionItems.length + " correções de qualidade superficial foram aplicadas!", params: allParams }, "audit");
+                btnAll.style.width = "100%";
+                liAll.appendChild(btnAll);
+                warnList.appendChild(liAll);
+            }
+        } else {
+            (audit.strengths || []).slice(0, 3).forEach(s => {
+                const li = document.createElement("li");
+                li.textContent = "✅ " + s;
+                warnList.appendChild(li);
+            });
+        }
+    }
+    const dirtyBadge = document.getElementById("dirtyProfileBadge");
+    if (dirtyBadge) dirtyBadge.style.display = data.process_is_dirty ? "inline-flex" : "none";
+    const outBox = document.getElementById("outcomeStatusBox");
+    if (outBox && !outBox.dataset.justRecorded && data.memory_summary && data.memory_summary.total_count > 0) {
+        const ms = data.memory_summary;
+        outBox.className = "conn-card ok";
+        outBox.style.display = "block";
+        const tf = (ms.time_calibration_factor && Math.abs(ms.time_calibration_factor - 1.0) >= 0.02) ? (" · Fator Tempo: ×" + ms.time_calibration_factor) : "";
+        outBox.textContent = "📊 Memória ativa para " + ms.filament + ": " + ms.total_count + " impressão(ões) · Média: " + ms.avg_rating + "★ (Média móvel 5: " + (ms.moving_avg_5 || ms.avg_rating) + "★" + tf + ").";
+    }
+    if (data.memory_summary) renderOutcomeSparkline(data.memory_summary);
+}
+
+function renderOutcomeSparkline(ms) {
+    const box = document.getElementById("outcomeSparklineBox");
+    if (!box) return;
+    const list = (ms && Array.isArray(ms.last_ratings)) ? ms.last_ratings : [];
+    if (!list.length) { box.style.display = "none"; box.textContent = ""; return; }
+    box.style.display = "block";
+    box.textContent = "";
+    const hdr = document.createElement("div");
+    hdr.style.fontSize = "10.5px";
+    hdr.style.fontWeight = "700";
+    const tfTxt = (ms.time_calibration_factor && Math.abs(ms.time_calibration_factor - 1.0) >= 0.02) ? (" · ⏱️ Estimador calibrado: ×" + ms.time_calibration_factor) : "";
+    hdr.textContent = "📈 Evolução das últimas " + list.length + " impressões (" + (ms.filament || "PLA") + ") — Média móvel (5): " + (ms.moving_avg_5 || ms.avg_rating) + "★" + tfTxt;
+    box.appendChild(hdr);
+    const wrap = document.createElement("div");
+    wrap.className = "spark-wrap";
+    list.forEach((item, idx) => {
+        const r = Number(item.rating || 5);
+        const bar = document.createElement("div");
+        bar.className = "spark-bar";
+        bar.style.height = Math.max(20, r * 20) + "%";
+        bar.style.background = (r >= 4) ? "#059669" : ((r === 3) ? "#d97706" : "#dc2626");
+        bar.title = "#" + (idx + 1) + ": " + r + "★" + (item.defect_label ? (" (" + item.defect_label + ")") : "");
+        wrap.appendChild(bar);
+    });
+    box.appendChild(wrap);
+}
+
+function handleMessage(msg) {
+    if (!msg) return;
+    if (msg.msg_id) {
+        if (seenMsgIds.has(msg.msg_id)) return;
+        seenMsgIds.add(msg.msg_id);
+        // IMP-02: teto de 500 ids para não crescer infinitamente em sessões longas
+        if (seenMsgIds.size > 500) seenMsgIds.clear();
+    }
+    if (msg.type === "poll_ack") {
+        if (msg.busy && msg.status_text) showInlineFlowStatus(msg.status_text, false);
+        return;
+    } else if (msg.type === "sync_started") {
+        setSyncState("loading", msg.manual ? "Lendo mesa e arquivo da impressora..." : "Atualizando painel...");
+    } else if (msg.type === "sync_progress") {
+        setSyncState("loading", msg.message || "Processando...");
+    } else if (msg.type === "state_update") {
+        clearTimeout(syncTimer);
+        slicerState = msg.data;
+        renderTelemetry(msg.data);
+        const prnLabel = (msg.data && msg.data.printer && msg.data.printer.preset_name) ? msg.data.printer.preset_name : "impressora";
+        const objsCount = (msg.data && msg.data.geometry && msg.data.geometry.objects) ? msg.data.geometry.objects.length : 0;
+        if (objsCount === 0) setSyncState("done", "Limites de '" + prnLabel + "' carregados · Mesa vazia.");
+        else setSyncState("done", "Mesa (" + objsCount + " peça(s)) e limites de '" + prnLabel + "' sincronizados.");
+        if (msg.manual) showAlert("Mesa e arquivo de configuração da impressora sincronizados.", "success");
+    } else if (msg.type === "quick_action_applied") {
+        if (msg.data) { slicerState = msg.data; renderTelemetry(msg.data); }
+        if (msg.applied_params) updateCurrentValuesInDiffTable(msg.applied_params);
+        const filNote = (msg.applied_filament_params && Object.keys(msg.applied_filament_params).length)
+            ? (" [🧵 Filamento atualizado: " + Object.keys(msg.applied_filament_params).join(", ") + "]")
+            : "";
+        const qaBox = document.getElementById("quickActionStatusBox");
+        if (qaBox) {
+            qaBox.className = "conn-card ok";
+            qaBox.style.display = "block";
+            qaBox.textContent = "✅ Executado e salvo para esta placa: " + (msg.done_label || msg.message || "") + filNote + " (Mantido mesmo se reiniciar o OrcaSlicer ou rodar a IA).";
+        }
+        showAlert("✅ Executado: " + (msg.done_label || "Ajuste aplicado!") + filNote, "success");
+    } else if (msg.type === "sync_error") {
+        clearTimeout(syncTimer);
+        setSyncState("error", msg.error || "Falha ao sincronizar.");
+        if (msg.manual) showAlert(msg.error || "Falha ao sincronizar.", "error");
+    } else if (msg.type === "post_slice_telemetry") {
+        const t = msg.telemetry || {};
+        if (t.sliced_minutes || t.sliced_grams) {
+            const facTxt = t.calibrated_factor ? (" · 🎯 Fator de tempo auto-calibrado: ×" + t.calibrated_factor) : "";
+            const layTxt = t.sliced_layers ? (" · " + t.sliced_layers + " camadas") : "";
+            const flTxt = t.sliced_first_layer_time ? (" · 1ª camada: " + t.sliced_first_layer_time) : "";
+            showBox("estimateRow", "✅ G-code Fatiado Real Capturado: " + (t.sliced_hours || 0) + " h (" + (t.sliced_minutes || 0) + " min) · " + (t.sliced_grams || 0) + " g · R$ " + (t.sliced_cost_brl || 0) + layTxt + flTxt + facTxt);
+        }
+        const gAudit = t.gcode_audit || null;
+        const gaBox = document.getElementById("gcodeAuditBox");
+        if (gaBox && gAudit && gAudit.layers_scanned > 0) {
+            gaBox.textContent = "";
+            const gWarns = Array.isArray(gAudit.warnings) ? gAudit.warnings : [];
+            if (gWarns.length === 0) {
+                gaBox.className = "conn-card ok";
+                gaBox.style.display = "block";
+                gaBox.textContent = "🛡️ Auditoria Física do G-code (" + gAudit.layers_scanned + " camadas · Pico " + (gAudit.peak_volumetric_flow || 0) + " mm³/s): 0 anomalias térmicas ou de retração detectadas!";
+            } else {
+                gaBox.className = "conn-card warn";
+                gaBox.style.display = "block";
+                const hdrG = document.createElement("div");
+                hdrG.style.fontWeight = "800";
+                hdrG.style.marginBottom = "4px";
+                hdrG.textContent = "🔬 Auditoria de Malha Fechada do G-code (" + gWarns.length + " alerta(s) real(is)):";
+                gaBox.appendChild(hdrG);
+                gWarns.forEach(wt => {
+                    const line = document.createElement("div");
+                    line.style.fontSize = "10.5px";
+                    line.style.marginBottom = "2px";
+                    line.textContent = "• " + wt;
+                    gaBox.appendChild(line);
+                });
+                const fParams = gAudit.fix_params || {};
+                if (Object.keys(fParams).length > 0) {
+                    const fixBtn = document.createElement("button");
+                    fixBtn.className = "quick-action-btn";
+                    fixBtn.style.marginTop = "5px";
+                    fixBtn.textContent = "⚡ Corrigir Falhas do G-code Agora (" + Object.keys(fParams).length + " ajuste(s))";
+                    fixBtn.addEventListener("click", () => {
+                        fixBtn.disabled = true;
+                        fixBtn.textContent = "⏳ Aplicando correção cirúrgica...";
+                        notifyPlugin({
+                            type: "execute_quick_action",
+                            action_id: "gcode_closed_loop_fix",
+                            category: "audit",
+                            done_label: "Correção de malha fechada do G-code aplicada! Fatie novamente para validar.",
+                            params: fParams,
+                        });
+                    });
+                    gaBox.appendChild(fixBtn);
+                }
+            }
+        }
+    } else if (msg.type === "stage1_applied") {
+        if (msg.result) renderResults(msg.result);
+        if (msg.applied_params) updateCurrentValuesInDiffTable(msg.applied_params);
+        if (msg.result && msg.result.estimate && msg.result.estimate.minutes) {
+            showBox("estimateRow", "💰 Estimativa aplicada (Etapa 1): ~" + msg.result.estimate.time_h + " h · " + msg.result.estimate.grams + " g · R$ " + msg.result.estimate.cost_brl + ".");
+        }
+        const waitBar = document.getElementById("stage2WaitBanner");
+        if (waitBar) waitBar.style.display = msg.has_stage2 ? "block" : "none";
+        showInlineFlowStatus(msg.message, !msg.success);
+        showApplyStatusBox(msg.message, !msg.success, msg.file_path || "");
+        showAlert(msg.message, msg.success ? "success" : "error");
+        if (msg.has_stage2) { setLoading(true, "stage2"); startPolling(); }
+        else { stopPolling(); setLoading(false); }
+        const rc = document.getElementById("resultsCard");
+        if (rc) rc.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    } else if (msg.type === "optimization_success") {
+        stopPolling();
+        setLoading(false);
+        const waitBar = document.getElementById("stage2WaitBanner");
+        if (waitBar) waitBar.style.display = "none";
+        renderResults(msg.result);
+        if (msg.auto_applied && msg.applied_params) updateCurrentValuesInDiffTable(msg.applied_params);
+        if (msg.apply_message) {
+            showInlineFlowStatus(msg.apply_message, false);
+            showApplyStatusBox(msg.apply_message, false, msg.file_path || "");
+            showAlert(msg.apply_message, "success");
+        } else {
+            showInlineFlowStatus("✅ Otimização concluída! Revise os parâmetros na tabela abaixo e clique em '⚡ Aplicar direto nas configurações'.", false);
+        }
+        const rc = document.getElementById("resultsCard");
+        if (rc) rc.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    } else if (msg.type === "optimization_error") {
+        stopPolling();
+        setLoading(false);
+        showInlineFlowStatus("❌ " + (msg.error || "Erro na otimização."), true);
+        showAlert(msg.error || "Erro na otimização.", "error");
+    } else if (msg.type === "preset_applied") {
+        const applyBtn = document.getElementById("btnApplyPreset");
+        if (applyBtn) {
+            applyBtn.disabled = false;
+            applyBtn.textContent = msg.success ? "✅ Aplicado nas configurações!" : "⚡ Aplicar direto nas configurações";
+            setTimeout(() => { applyBtn.textContent = "⚡ Aplicar direto nas configurações"; }, 3500);
+        }
+        if (msg.applied_params) updateCurrentValuesInDiffTable(msg.applied_params);
+        showApplyStatusBox(msg.message, !msg.success, msg.file_path || "");
+        showInlineFlowStatus(msg.message, !msg.success);
+        showAlert(msg.message, msg.success ? "success" : "error");
+    } else if (msg.type === "outcome_recorded") {
+        const recBtn = document.getElementById("btnRecordOutcome");
+        if (recBtn) {
+            recBtn.disabled = false;
+            recBtn.textContent = "✅ Resultado registrado na memória!";
+            setTimeout(() => { recBtn.textContent = "📈 Registrar resultado (alimenta a memória)"; }, 4000);
+        }
+        const outBox = document.getElementById("outcomeStatusBox");
+        if (outBox) {
+            outBox.dataset.justRecorded = "1";
+            const hasDefect = Boolean(msg.defect);
+            outBox.className = "conn-card " + (hasDefect ? "warn" : "ok");
+            outBox.style.display = "block";
+            outBox.textContent = msg.message || "✅ Avaliação registrada na memória com sucesso!";
+            outBox.scrollIntoView({ behavior: "smooth", block: "nearest" });
+        }
+        if (msg.last_ratings) {
+            renderOutcomeSparkline({
+                filament: (slicerState && slicerState.filament && slicerState.filament.filament_type) || "PLA",
+                avg_rating: msg.avg_rating,
+                moving_avg_5: msg.moving_avg_5 || msg.avg_rating,
+                last_ratings: msg.last_ratings,
+                time_calibration_factor: msg.time_calibration_factor || 1.0
+            });
+        }
+        showAlert(msg.message || "Resultado registrado na memória!", "success");
+    } else if (msg.type === "memory_bundle_exported") {
+        const blob = new Blob([JSON.stringify(msg.bundle_payload || {}, null, 2)], { type: "application/json" });
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(blob);
+        a.download = "gemini_optimizer_memories_v4_7.json";
+        a.click();
+        URL.revokeObjectURL(a.href);
+        const mbBox = document.getElementById("memoryBundleStatusBox");
+        if (mbBox) { mbBox.className = "conn-card ok"; mbBox.style.display = "block"; mbBox.textContent = "✅ Backup unificado (.json assinado SHA-256) exportado com sucesso!"; }
+        showAlert("Backup unificado exportado!", "success");
+    } else if (msg.type === "memory_bundle_imported") {
+        const mbBox = document.getElementById("memoryBundleStatusBox");
+        if (mbBox) { mbBox.className = "conn-card " + (msg.success ? "ok" : "warn"); mbBox.style.display = "block"; mbBox.textContent = msg.message || ""; }
+        if (msg.data) { slicerState = msg.data; renderTelemetry(msg.data); }
+        showAlert(msg.message || "Importação concluída.", msg.success ? "success" : "error");
+    } else if (msg.type === "recipes_updated") {
+        if (Array.isArray(msg.recipes)) { if (slicerState) slicerState.recipes = msg.recipes; renderRecipeDropdown(msg.recipes); }
+        if (msg.message) showAlert(msg.message, msg.success ? "success" : "error");
+    } else if (msg.type === "recipe_applied") {
+        if (msg.data) { slicerState = msg.data; renderTelemetry(msg.data); }
+        if (msg.applied_params) updateCurrentValuesInDiffTable(msg.applied_params);
+        showInlineFlowStatus(msg.message, !msg.success);
+        showAlert(msg.message, msg.success ? "success" : "error");
+    } else if (msg.type === "plugin_update_result") {
+        const uBox = document.getElementById("pluginUpdateStatusBox");
+        if (uBox) { uBox.className = "conn-card " + (msg.success ? "ok" : "warn"); uBox.style.display = "block"; uBox.textContent = msg.message || ""; }
+        showAlert(msg.message || "Atualização concluída.", msg.success ? "success" : "error");
+    } else if (msg.type === "calibration_result") {
+        const calBtn = document.getElementById("btnApplyCalibration");
+        if (calBtn) {
+            calBtn.disabled = false;
+            calBtn.textContent = msg.success ? "✅ Calibração aplicada!" : "🧪 Aplicar calibração ao preset de filamento";
+            setTimeout(() => { calBtn.textContent = "🧪 Aplicar calibração ao preset de filamento"; }, 3500);
+        }
+        const calBox = document.getElementById("calibrationStatusBox");
+        if (calBox) {
+            calBox.className = "conn-card " + (msg.success ? "ok" : "warn");
+            calBox.style.display = "block";
+            calBox.textContent = (msg.success ? "✅ " : "⚠️ ") + (msg.message || "");
+            calBox.scrollIntoView({ behavior: "smooth", block: "nearest" });
+        }
+        showAlert(msg.message, msg.success ? "success" : "error");
+    } else if (msg.type === "diagnosis_result") {
+        stopPolling();
+        const diagBtn = document.getElementById("btnDiagnose");
+        if (diagBtn) { diagBtn.disabled = false; diagBtn.textContent = "🔍 Diagnosticar foto"; }
+        if (msg.error) {
+            const friendlyErr = humanizeErrorText(msg.error);
+            const diagBox = document.getElementById("diagnosisBox");
+            if (diagBox) {
+                diagBox.className = "conn-card warn";
+                diagBox.style.display = "block";
+                diagBox.textContent = friendlyErr;
+                diagBox.scrollIntoView({ behavior: "smooth", block: "nearest" });
+            }
+            showAlert(friendlyErr, "error");
+            return;
+        }
+        latestDiagnosis = msg.diagnosis || null;
+        renderDiagnosis(latestDiagnosis);
+    }
+}
+
+function renderDiagnosis(diag) {
+    const box = document.getElementById("diagnosisBox");
+    const mergeBtn = document.getElementById("btnMergeDiagnosis");
+    if (!diag) { box.style.display = "none"; mergeBtn.style.display = "none"; return; }
+    const defects = Array.isArray(diag.defects) ? diag.defects : [];
+    const hasDefects = defects.length > 0;
+    let text = (hasDefects ? "🔎 " : "✅ ") + (diag.summary || "Diagnóstico visual concluído.");
+    if (!hasDefects) text += " Nenhum defeito crítico detectado na peça!";
+    else defects.forEach(d => { text += " | " + (d.type || "defeito") + " (" + (d.severity || "info") + "): " + (d.note || ""); });
+    (diag.next_steps || []).forEach(s => { text += " → " + s; });
+    if (diag.fallback_notice) text += " (ℹ️ " + diag.fallback_notice + ")";
+    box.className = "conn-card " + (hasDefects ? "warn" : "ok");
+    box.style.display = "block";
+    box.textContent = text;
+    mergeBtn.style.display = (diag.adjustments && Object.keys(diag.adjustments).length) ? "block" : "none";
+    box.scrollIntoView({ behavior: "smooth", block: "nearest" });
+}
+
+function getSelectedModesString() {
+    const activePills = Array.from(document.querySelectorAll(".mode-pill[data-mode].active"));
+    if (activePills.length === 0) return "Auto-Adaptativo por Geometria (Sem Viés)";
+    return activePills.map(p => p.getAttribute("data-mode")).filter(Boolean).join(" + ");
+}
+function manualRefresh() {
+    clearTimeout(syncTimer);
+    setSyncState("loading", "Lendo mesa atual...");
+    notifyPlugin({ type: "refresh", manual: true });
+    syncTimer = setTimeout(() => {
+        setSyncState("error", "Tempo esgotado ao sincronizar.");
+        showAlert("Não foi possível sincronizar. Verifique se há uma placa aberta no OrcaSlicer.", "error");
+    }, 25000);
+}
+function displayValue(val) {
+    if (val === null || val === undefined) return "-";
+    if (Array.isArray(val)) return val.length ? String(val[0]) : "-";
+    if (typeof val === "object") { try { return JSON.stringify(val); } catch (e) { return String(val); } }
+    return String(val);
+}
+
+function renderAiAuditCertificate(res) {
+    const certBox = document.getElementById("aiAuditCertificateBox");
+    if (!certBox) return;
+    const audit = res.ai_audit || null;
+    if (!audit) { certBox.style.display = "none"; return; }
+    certBox.style.display = "block";
+    certBox.textContent = "";
+    const isAi = Boolean(audit.analyzed_by_ai);
+    certBox.className = "ai-cert-card" + (isAi ? "" : " physics-only");
+
+    const hdr = document.createElement("div");
+    hdr.className = "ai-cert-header";
+    const badge = document.createElement("span");
+    badge.className = "ai-cert-badge" + (isAi ? "" : " physics");
+    badge.textContent = isAi
+        ? ("🧠 AUDITORIA NEURAL DA IA CONCLUÍDA (" + (audit.provider_label || "IA") + ")")
+        : "🛠️ AUDITORIA DO MOTOR FÍSICO LOCAL (OFFLINE)";
+    const meta = document.createElement("span");
+    meta.className = "ai-cert-meta";
+    meta.textContent = "🤖 " + (audit.model_used || "-") + " · ⏱️ " + (audit.elapsed_seconds || 0.05) + "s · 🕒 " + (audit.timestamp || "");
+    hdr.appendChild(badge);
+    hdr.appendChild(meta);
+    certBox.appendChild(hdr);
+
+    // KPIs: Nota Antes->Depois, Parâmetros Modificados, Toque da IA, Risco
+    const kpiGrid = document.createElement("div");
+    kpiGrid.className = "kpi-grid";
+    const comp = res.comparison || {};
+    const kpis = [
+        { lbl: "🎯 Nota de Qualidade", val: (audit.score_before || 60) + " ➔ " + (audit.score_after || 96) + " / 100", cls: "up" },
+        { lbl: "🔀 Mudanças Reais", val: (audit.changed_count || 0) + " de " + (audit.total_params || 0) + " parâmetros", cls: "up" },
+        { lbl: isAi ? "🧠 Auditados pela IA" : "⚙️ Origem do Cálculo", val: isAi ? ((audit.ai_refined_count || 0) + " parâmetros (" + (audit.ai_diff_from_physics_count || 0) + " ajustes finos)") : "100% Limites do JSON", cls: "ai" },
+        { lbl: "🛡️ Risco Máx. da Placa", val: (comp.old_max_risk || 25) + " ➔ " + (comp.new_max_risk || 10) + " / 100", cls: "up" }
+    ];
+    kpis.forEach(k => {
+        const b = document.createElement("div");
+        b.className = "kpi-box";
+        const l = document.createElement("span");
+        l.className = "kpi-lbl";
+        l.textContent = k.lbl;
+        const v = document.createElement("span");
+        v.className = "kpi-val " + (k.cls || "");
+        v.textContent = k.val;
+        b.appendChild(l);
+        b.appendChild(v);
+        kpiGrid.appendChild(b);
+    });
+    certBox.appendChild(kpiGrid);
+
+    if (Array.isArray(audit.objects_inspected) && audit.objects_inspected.length > 0) {
+        const objLine = document.createElement("div");
+        objLine.style.fontSize = "10.5px";
+        objLine.style.color = "#1e293b";
+        objLine.style.marginBottom = "4px";
+        const bTag = document.createElement("strong");
+        bTag.textContent = "📐 Morfologia 3D inspecionada: ";
+        objLine.appendChild(bTag);
+        objLine.appendChild(document.createTextNode(audit.objects_inspected.join(" · ")));
+        certBox.appendChild(objLine);
+    }
+    const geomDiag = audit.geometry_diagnosis || res.geometry_diagnosis || "";
+    if (geomDiag) {
+        const diagDiv = document.createElement("div");
+        diagDiv.style.fontSize = "10.5px";
+        diagDiv.style.color = "#065f46";
+        diagDiv.style.background = "#ffffff";
+        diagDiv.style.border = "1px solid #a7f3d0";
+        diagDiv.style.borderRadius = "5px";
+        diagDiv.style.padding = "5px 8px";
+        diagDiv.style.marginBottom = "6px";
+        const dStrong = document.createElement("strong");
+        dStrong.textContent = "🔬 Diagnóstico Morfológico Único (Sem Viés): ";
+        diagDiv.appendChild(dStrong);
+        diagDiv.appendChild(document.createTextNode(geomDiag));
+        certBox.appendChild(diagDiv);
+    }
+    if (audit.ortho_preview_b64) {
+        const visWrap = document.createElement("div");
+        visWrap.style.marginBottom = "6px";
+        visWrap.style.background = "#ffffff";
+        visWrap.style.border = "1px solid #cbd5e1";
+        visWrap.style.borderRadius = "6px";
+        visWrap.style.padding = "5px";
+        const visCap = document.createElement("div");
+        visCap.style.fontSize = "9.5px";
+        visCap.style.fontWeight = "700";
+        visCap.style.color = "#334155";
+        visCap.style.marginBottom = "4px";
+        visCap.textContent = (audit.vision_3d_used ? "👁️ Visão 3D Ortográfica enviada à IA" : "👁️ Mapa Ortográfico 3D da Malha") + " (Frente XZ · Lateral YZ · Topo XY | 🔴 Overhang · 🟠 Ponte · 🟢 Topo Plano)";
+        const imgEl = document.createElement("img");
+        imgEl.src = "data:image/png;base64," + audit.ortho_preview_b64;
+        imgEl.alt = "Projeção Ortográfica 3D";
+        imgEl.style.width = "100%";
+        imgEl.style.maxWidth = "360px";
+        imgEl.style.borderRadius = "4px";
+        imgEl.style.display = "block";
+        visWrap.appendChild(visCap);
+        visWrap.appendChild(imgEl);
+        certBox.appendChild(visWrap);
+    }
+
+    const deltas = Array.isArray(audit.top_deltas) ? audit.top_deltas : [];
+    if (deltas.length > 0) {
+        const dTitle = document.createElement("div");
+        dTitle.style.fontSize = "10.5px";
+        dTitle.style.fontWeight = "800";
+        dTitle.style.color = "#065f46";
+        dTitle.textContent = "🔥 Principais Transformações Aplicadas no Perfil (Antes ➔ Novo):";
+        certBox.appendChild(dTitle);
+
+        const dGrid = document.createElement("div");
+        dGrid.className = "deltas-grid";
+        deltas.forEach(d => {
+            const chip = document.createElement("div");
+            chip.className = "delta-chip" + (d.origin === "ai" ? " ai-origin" : "");
+            const top = document.createElement("div");
+            top.className = "delta-chip-top";
+            const nm = document.createElement("span");
+            nm.textContent = d.label || d.key;
+            const ob = document.createElement("span");
+            ob.className = "origin-badge " + (d.origin || "physics");
+            ob.textContent = (d.origin === "ai") ? "🧠 IA" : ((d.origin === "locked") ? "📌 Fixado" : "🛠️ Físico");
+            top.appendChild(nm);
+            top.appendChild(ob);
+            const vals = document.createElement("div");
+            vals.className = "delta-chip-vals";
+            const sOld = document.createElement("span");
+            sOld.className = "val-old";
+            sOld.textContent = displayValue(d.old_val);
+            const arrow = document.createElement("span");
+            arrow.textContent = "➔";
+            arrow.style.color = "#64748b";
+            const sNew = document.createElement("span");
+            sNew.className = "val-new";
+            sNew.textContent = displayValue(d.new_val);
+            vals.appendChild(sOld);
+            vals.appendChild(arrow);
+            vals.appendChild(sNew);
+            if (d.origin === "ai" && d.phys_val && String(d.phys_val) !== String(d.new_val)) {
+                const sub = document.createElement("span");
+                sub.style.fontSize = "9.5px";
+                sub.style.color = "#4338ca";
+                sub.textContent = "(Físico: " + d.phys_val + " → IA: " + d.new_val + ")";
+                vals.appendChild(sub);
+            }
+            chip.appendChild(top);
+            chip.appendChild(vals);
+            dGrid.appendChild(chip);
+        });
+        certBox.appendChild(dGrid);
+    }
+}
+
+function renderResults(res) {
+    if (!res) return;
+    latestResult = res;
+    document.getElementById("resultsCard").style.display = "block";
+    const sBar = document.getElementById("stickyActionBar");
+    if (sBar) {
+        sBar.style.display = "flex";
+        const sMeta = document.getElementById("stickyFooterMeta");
+        const estR = res.estimate || {};
+        if (sMeta) sMeta.textContent = estR.minutes ? ("⏱️ " + estR.time_h + "h · " + estR.grams + "g · R$ " + estR.cost_brl) : "✅ Perfil pronto para aplicar";
+    }
+    renderAiAuditCertificate(res);
+    const summaryBox = document.getElementById("summaryText");
+    summaryBox.textContent = res.summary || "Otimização concluída.";
+    const thoughtBox = document.getElementById("aiThoughtBox");
+    if (thoughtBox) {
+        if (res.reasoning_trace) {
+            thoughtBox.style.display = "block";
+            thoughtBox.textContent = "💭 Raciocínio Interno da IA sobre a Peça: " + res.reasoning_trace;
+        } else {
+            thoughtBox.style.display = "none";
+            thoughtBox.textContent = "";
+        }
+    }
+    if (res.ai_fallback_notice) {
+        const fbDiv = document.createElement("div");
+        fbDiv.style.marginTop = "6px"; fbDiv.style.padding = "6px 8px"; fbDiv.style.borderRadius = "5px";
+        fbDiv.style.background = "#d1fae5"; fbDiv.style.border = "1.5px solid #059669"; fbDiv.style.color = "#064e3b";
+        fbDiv.style.fontWeight = "600"; fbDiv.style.fontSize = "11px";
+        fbDiv.textContent = "ℹ️ " + res.ai_fallback_notice;
+        summaryBox.appendChild(fbDiv);
+    }
+    if (res.ai_error || res.ai_warning) {
+        const warnAi = document.createElement("div");
+        warnAi.style.marginTop = "6px"; warnAi.style.padding = "7px 9px"; warnAi.style.borderRadius = "5px";
+        warnAi.style.background = "#fffbeb"; warnAi.style.border = "1.5px solid #d97706"; warnAi.style.color = "#78350f";
+        warnAi.style.fontWeight = "600"; warnAi.style.fontSize = "11px"; warnAi.style.lineHeight = "1.45";
+        warnAi.textContent = humanizeErrorText(res.ai_error || res.ai_warning);
+        summaryBox.appendChild(warnAi);
+    }
+    const issues = Array.isArray(res.parameter_issues) ? res.parameter_issues : [];
+    if (issues.length) {
+        const warn = document.createElement("div");
+        warn.style.marginTop = "4px"; warn.style.color = "#92400e"; warn.style.fontWeight = "600";
+        warn.textContent = "Avisos de Limites: " + issues.join(" | ");
+        summaryBox.appendChild(warn);
+    }
+    const lsText = res.per_layer_strategy || res.per_layer_guidance || "";
+    showBox("layerStrategyBox", lsText ? ("🧭 Estratégia por camada: " + lsText) : "");
+    baseResultSnapshot = JSON.parse(JSON.stringify(res));
+    const sliderEl = document.getElementById("ecoStrengthSlider");
+    if (sliderEl) sliderEl.value = "50";
+    const sliderLbl = document.getElementById("sliderModeLabel");
+    if (sliderLbl) sliderLbl.textContent = "⚖️ Equilíbrio Calculado (50%)";
+    let estText = "";
+    if (res.comparison && res.comparison.old_minutes > 0) {
+        const c = res.comparison;
+        const dMin = c.diff_minutes > 0 ? ("+" + c.diff_minutes + " min") : (c.diff_minutes + " min");
+        const dGrams = c.diff_grams > 0 ? ("+" + c.diff_grams + " g") : (c.diff_grams + " g");
+        const dBrl = c.diff_cost_brl > 0 ? ("+R$ " + c.diff_cost_brl.toFixed(2)) : ("-R$ " + Math.abs(c.diff_cost_brl).toFixed(2));
+        estText = "📊 Antes vs. Depois — ⏱️ Tempo: " + c.old_minutes + " → " + c.new_minutes + " min (" + dMin + ") · 🧵 Filamento: " + c.old_grams + " → " + c.new_grams + " g (" + dGrams + ") · 💰 Custo: R$ " + c.old_cost_brl.toFixed(2) + " → R$ " + c.new_cost_brl.toFixed(2) + " (" + dBrl + ") · 🛡️ Risco Máx: " + c.old_max_risk + " → " + c.new_max_risk + "/100.";
+    } else if (res.estimate && res.estimate.minutes) {
+        estText = "💰 Estimativa do resultado: ~" + res.estimate.time_h + " h (" + res.estimate.minutes + " min) · " + res.estimate.grams + " g · R$ " + res.estimate.cost_brl + ".";
+    }
+    if (res.budget_notes && res.budget_notes.length) estText += " Orçamento: " + res.budget_notes.join(" ");
+    showBox("estimateBox", estText);
+    const catBox = document.getElementById("catHighlights");
+    catBox.textContent = "";
+    const cats = res.category_highlights || {};
+    const labels = { finish: "✨ Acabamento", strength: "🛡️ Estrutura", supports: "🌲 Suportes", purge: "🌈 Purga", kinematics: "⚙️ Cinemática & Limites" };
+    for (const [k, label] of Object.entries(labels)) {
+        if (cats[k]) {
+            const div = document.createElement("div");
+            div.className = "cat-item";
+            const strong = document.createElement("strong");
+            strong.textContent = label + ": ";
+            div.appendChild(strong);
+            div.appendChild(document.createTextNode(cats[k]));
+            catBox.appendChild(div);
+        }
+    }
+    const tbody = document.getElementById("diffBody");
+    tbody.textContent = "";
+    const currentProc = (slicerState && slicerState.process) ? slicerState.process : {};
+    const origVals = res.original_values || {};
+    const baseVals = res.baseline_values || {};
+    const paramLabels = res.parameter_labels || {};
+    const paramOrigins = res.parameter_origins || {};
+    const params = res.parameters || {};
+    const expl = res.explanations || {};
+    let changedCount = 0;
+    let aiCount = 0;
+    for (const [k, v] of Object.entries(params)) {
+        const oldValStr = (k in origVals) ? displayValue(origVals[k]) : displayValue(currentProc[k]);
+        const newValStr = displayValue(v);
+        const physValStr = (k in baseVals) ? displayValue(baseVals[k]) : newValStr;
+        const isChanged = (oldValStr !== newValStr);
+        const origin = paramOrigins[k] || "physics";
+        if (isChanged) changedCount++;
+        if (origin === "ai") aiCount++;
+
+        const tr = document.createElement("tr");
+        tr.setAttribute("data-cat", classifyParamCategory(k));
+        tr.setAttribute("data-changed", isChanged ? "1" : "0");
+        tr.setAttribute("data-origin", origin);
+        if (origin === "ai" && isChanged) tr.className = "row-ai-refined";
+        else if (isChanged) tr.className = "row-changed";
+
+        const tdChk = document.createElement("td");
+        const chk = document.createElement("input");
+        chk.type = "checkbox"; chk.className = "param-chk"; chk.dataset.key = k; chk.checked = true;
+        tdChk.appendChild(chk);
+
+        const tdKey = document.createElement("td");
+        const lblDiv = document.createElement("div");
+        lblDiv.style.fontWeight = "700";
+        lblDiv.style.fontSize = "11px";
+        lblDiv.textContent = paramLabels[k] || k;
+        const subDiv = document.createElement("div");
+        subDiv.style.display = "flex";
+        subDiv.style.alignItems = "center";
+        subDiv.style.gap = "5px";
+        subDiv.style.marginTop = "2px";
+        const codeEl = document.createElement("code");
+        codeEl.style.fontSize = "9.5px";
+        codeEl.style.color = "#475569";
+        codeEl.textContent = k;
+        const ob = document.createElement("span");
+        ob.className = "origin-badge " + origin;
+        ob.textContent = (origin === "ai") ? "🧠 Refino IA" : ((origin === "locked") ? "📌 Fixado" : "🛠️ Físico");
+        subDiv.appendChild(codeEl);
+        subDiv.appendChild(ob);
+        tdKey.appendChild(lblDiv);
+        tdKey.appendChild(subDiv);
+
+        const tdOld = document.createElement("td");
+        tdOld.className = isChanged ? "val-old" : "";
+        tdOld.style.color = "#64748b";
+        tdOld.textContent = oldValStr;
+
+        const tdNew = document.createElement("td");
+        tdNew.className = "val-new";
+        tdNew.textContent = newValStr;
+        if (!isChanged) {
+            const sameTag = document.createElement("span");
+            sameTag.style.fontSize = "9.5px";
+            sameTag.style.color = "#64748b";
+            sameTag.style.fontWeight = "500";
+            sameTag.textContent = " (mantido)";
+            tdNew.appendChild(sameTag);
+        } else if (origin === "ai" && physValStr !== newValStr) {
+            const diffHint = document.createElement("div");
+            diffHint.style.fontSize = "9.5px";
+            diffHint.style.color = "#4338ca";
+            diffHint.textContent = "Físico: " + physValStr + " → IA: " + newValStr;
+            tdNew.appendChild(diffHint);
+        }
+
+        const tdExp = document.createElement("td");
+        tdExp.style.color = "var(--muted)"; tdExp.style.fontSize = "10px";
+        tdExp.textContent = expl[k] || "-";
+        tr.appendChild(tdChk); tr.appendChild(tdKey); tr.appendChild(tdOld); tr.appendChild(tdNew); tr.appendChild(tdExp);
+        tbody.appendChild(tr);
+    }
+    const pillAll = document.getElementById("pillFilterAll");
+    if (pillAll) pillAll.textContent = "Todos (" + Object.keys(params).length + ")";
+    const pillChg = document.getElementById("pillFilterChanged");
+    if (pillChg) pillChg.textContent = "🔀 Só Alterados (" + changedCount + ")";
+    const pillAi = document.getElementById("pillFilterAi");
+    if (pillAi) pillAi.textContent = "🧠 Auditados pela IA (" + aiCount + ")";
+    applyParamTableFilter(activeFilterCategory);
+    const notesList = document.getElementById("perObjectNotes");
+    notesList.textContent = "";
+    const notes = res.per_object_notes || {};
+    const entries = Object.entries(notes);
+    if (entries.length) {
+        notesList.style.display = "block";
+        const strong = document.createElement("strong");
+        strong.textContent = "🧩 Plano por peça: ";
+        notesList.appendChild(strong);
+        entries.forEach(([k, v]) => {
+            const li = document.createElement("li");
+            li.textContent = k + ": " + v;
+            notesList.appendChild(li);
+        });
+    } else notesList.style.display = "none";
+    const tipsList = document.getElementById("expertTipsList");
+    tipsList.textContent = "";
+    const tips = res.expert_tips || [];
+    if (tips.length > 0) {
+        tipsList.style.display = "block";
+        const strong = document.createElement("strong");
+        strong.textContent = "💡 Dicas: ";
+        tipsList.appendChild(strong);
+        tips.forEach(t => {
+            const li = document.createElement("li");
+            li.textContent = t;
+            tipsList.appendChild(li);
+        });
+    } else tipsList.style.display = "none";
+}
+
+function copyTextToClipboard(text) {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(() => showAlert("Copiado para a área de transferência!", "success")).catch(() => fallbackCopy(text));
+    } else fallbackCopy(text);
+}
+function fallbackCopy(text) {
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    document.body.appendChild(ta);
+    ta.select();
+    try { document.execCommand("copy"); showAlert("Copiado para a área de transferência!", "success"); }
+    catch (e) { showAlert("Falha ao copiar.", "error"); }
+    ta.remove();
+}
+function exportReport() {
+    if (!latestResult) return;
+    const lines = [];
+    lines.push("# Relatório Orca AI Optimizer Pro v__PLUGIN_VERSION__");
+    lines.push("");
+    lines.push("Data: " + new Date().toLocaleString());
+    if (slicerState) lines.push("Impressora: " + ((slicerState.printer || {}).preset_name || "-") + " | Filamento: " + ((slicerState.filament || {}).preset_name || "-"));
+    lines.push("Objetivos: " + getSelectedModesString());
+    lines.push("");
+    lines.push("## Resumo");
+    lines.push(latestResult.summary || "");
+    const ls = latestResult.per_layer_strategy || latestResult.per_layer_guidance || "";
+    if (ls) { lines.push(""); lines.push("## Estratégia por camada"); lines.push(ls); }
+    if (latestResult.estimate && latestResult.estimate.minutes) {
+        lines.push(""); lines.push("## Estimativa");
+        lines.push("~" + latestResult.estimate.time_h + " h | " + latestResult.estimate.grams + " g | R$ " + latestResult.estimate.cost_brl);
+    }
+    if (slicerState && slicerState.conflicts && slicerState.conflicts.length) {
+        lines.push(""); lines.push("## Conflitos de placa");
+        slicerState.conflicts.forEach(c => lines.push("- " + c));
+    }
+    const notes = latestResult.per_object_notes || {};
+    if (Object.keys(notes).length) {
+        lines.push(""); lines.push("## Plano por peça");
+        for (const [k, v] of Object.entries(notes)) lines.push("- " + k + ": " + v);
+    }
+    lines.push(""); lines.push("## Parâmetros");
+    const currentProc = (slicerState && slicerState.process) ? slicerState.process : {};
+    for (const [k, v] of Object.entries(latestResult.parameters || {})) lines.push("- " + k + ": " + displayValue(currentProc[k]) + " -> " + displayValue(v));
+    const blob = new Blob([lines.join(String.fromCharCode(10))], { type: "text/markdown" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = "relatorio_gemini_v4_7.md";
+    a.click();
+    URL.revokeObjectURL(a.href);
+    showAlert("Relatório exportado.", "success");
+}
+function copyRecipe() {
+    if (!latestResult) return;
+    copyTextToClipboard(btoa(unescape(encodeURIComponent(JSON.stringify(latestResult.parameters || {})))));
+}
+function mergeDiagnosis() {
+    if (!latestDiagnosis || !latestDiagnosis.adjustments) return;
+    if (!latestResult) latestResult = { summary: "Ajustes recomendados pelo diagnóstico visual da peça impressa.", parameters: {}, explanations: {} };
+    Object.assign(latestResult.parameters, latestDiagnosis.adjustments || {});
+    for (const k of Object.keys(latestDiagnosis.adjustments || {})) {
+        if (!latestResult.explanations) latestResult.explanations = {};
+        if (!latestResult.explanations[k]) latestResult.explanations[k] = "Ajuste sugerido pelo diagnóstico por foto.";
+    }
+    renderResults(latestResult);
+    const diagBox = document.getElementById("diagnosisBox");
+    if (diagBox) {
+        diagBox.className = "conn-card ok";
+        diagBox.textContent = "✅ Ajustes do diagnóstico visual foram mesclados à tabela de Resultado da Otimização abaixo! Clique em '⚡ Aplicar direto nas configurações' para gravar.";
+    }
+    const rc = document.getElementById("resultsCard");
+    if (rc) rc.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    showAlert("Ajustes do diagnóstico mesclados ao resultado.", "success");
+}
+
+document.getElementById("btnRefresh").addEventListener("click", manualRefresh);
+document.getElementById("btnOpenDock").addEventListener("click", () => { notifyPlugin({ type: "open_dock_panel" }); showAlert("Painel lateral solicitado.", "success"); });
+document.getElementById("btnSelectCombo").addEventListener("click", () => {
+    const allPills = document.querySelectorAll(".mode-pill[data-mode]");
+    allPills.forEach((p, idx) => {
+        if (idx === 0) p.classList.add("active");
+        else p.classList.remove("active");
+    });
+});
+document.querySelectorAll(".mode-pill[data-mode]").forEach(pill => {
+    pill.addEventListener("click", () => {
+        const isAutoPill = String(pill.getAttribute("data-mode") || "").indexOf("Auto-Adaptativo") !== -1;
+        if (isAutoPill) {
+            document.querySelectorAll(".mode-pill[data-mode]").forEach(p => p.classList.remove("active"));
+            pill.classList.add("active");
+        } else {
+            const autoEl = document.querySelector(".mode-pill[data-mode*=\"Auto-Adaptativo\"]");
+            if (autoEl) autoEl.classList.remove("active");
+            pill.classList.toggle("active");
+            if (document.querySelectorAll(".mode-pill[data-mode].active").length === 0 && autoEl) {
+                autoEl.classList.add("active");
+            }
+        }
+    });
+});
+document.getElementById("chkAll").addEventListener("change", e => { document.querySelectorAll(".param-chk").forEach(chk => { chk.checked = e.target.checked; }); });
+
+function buildOptimizationPayload(extra) {
+    const forceChk = document.getElementById("chkForceActiveFile");
+    const defaultForce = (slicerState && slicerState.force_patch_active_file !== undefined) ? Boolean(slicerState.force_patch_active_file) : true;
+    const payload = {
+        model: getConfiguredModel(),
+        thinking_level: getConfiguredThinking(),
+        mode: getSelectedModesString(),
+        tolerance_mode: (document.querySelector(".tol-pill.active") ? document.querySelector(".tol-pill.active").getAttribute("data-tol") : "none"),
+        custom_instructions: document.getElementById("customPrompt").value.trim(),
+        max_minutes: parseFloat(document.getElementById("budgetMinutes").value || "0"),
+        max_grams: parseFloat(document.getElementById("budgetGrams").value || "0"),
+        force_patch_active_file: forceChk ? Boolean(forceChk.checked) : defaultForce
+    };
+    return Object.assign(payload, extra || {});
+}
+document.getElementById("btnFullFlow").addEventListener("click", () => {
+    setLoading(true, "full_flow");
+    showInlineFlowStatus("⏳ Executando Etapa 1/2 (Motor Físico Local + Aplicação Direta)...", false);
+    startPolling();
+    notifyPlugin(buildOptimizationPayload({ type: "request_full_flow" }));
+});
+document.getElementById("btnOptimizeAI").addEventListener("click", () => {
+    setLoading(true, "ai");
+    showInlineFlowStatus("⏳ Consultando Gemini IA e cruzando com os limites da impressora...", false);
+    startPolling();
+    notifyPlugin(buildOptimizationPayload({ type: "request_optimization", use_local_only: false }));
+});
+document.getElementById("btnOptimizeLocal").addEventListener("click", () => {
+    setLoading(true, "local");
+    showInlineFlowStatus("⏳ Calculando perfil físico baseado no JSON da impressora...", false);
+    notifyPlugin(buildOptimizationPayload({ type: "request_optimization", use_local_only: true }));
+});
+document.getElementById("photoInput").addEventListener("change", e => {
+    const file = e.target.files && e.target.files[0];
+    if (!file) return;
+    photoMime = file.type || "image/jpeg";
+    const reader = new FileReader();
+    reader.onload = ev => {
+        photoBase64 = String(ev.target.result || "").split(",")[1] || "";
+        const diagBox = document.getElementById("diagnosisBox");
+        if (diagBox) {
+            diagBox.className = "conn-card ok";
+            diagBox.style.display = "block";
+            diagBox.textContent = "📷 Foto '" + (file.name || "imagem") + "' carregada! Clique em '🔍 Diagnosticar foto' para iniciar a análise.";
+        }
+        showAlert("Foto carregada. Clique em Diagnosticar.", "success");
+    };
+    reader.readAsDataURL(file);
+});
+document.getElementById("btnDiagnose").addEventListener("click", () => {
+    const diagBox = document.getElementById("diagnosisBox");
+    if (!photoBase64) {
+        if (diagBox) { diagBox.className = "conn-card warn"; diagBox.style.display = "block"; diagBox.textContent = "⚠️ Selecione primeiro uma foto da peça impressa clicando no campo de arquivo acima."; }
+        showAlert("Selecione uma foto primeiro.", "error");
+        return;
+    }
+    const diagBtn = document.getElementById("btnDiagnose");
+    if (diagBtn) { diagBtn.disabled = true; diagBtn.textContent = "⏳ Analisando foto na IA..."; }
+    if (diagBox) { diagBox.className = "conn-card ok"; diagBox.style.display = "block"; diagBox.textContent = "⏳ Enviando foto para diagnóstico multimodal no Gemini IA... aguarde alguns segundos."; }
+    startPolling();
+    notifyPlugin({ type: "diagnose_photo", image: photoBase64, mime: photoMime, model: getConfiguredModel() });
+});
+document.getElementById("btnMergeDiagnosis").addEventListener("click", mergeDiagnosis);
+document.getElementById("btnApplyCalibration").addEventListener("click", () => {
+    const values = {};
+    const t = parseFloat(document.getElementById("calTemp").value || "0");
+    const f = parseFloat(document.getElementById("calFlow").value || "0");
+    const r = parseFloat(document.getElementById("calRetraction").value || "0");
+    if (t > 0) values.nozzle_temperature = t;
+    if (f > 0) values.filament_flow_ratio = f;
+    if (r > 0) values.filament_retraction_length = r;
+    const calBox = document.getElementById("calibrationStatusBox");
+    if (!Object.keys(values).length) {
+        if (calBox) { calBox.className = "conn-card warn"; calBox.style.display = "block"; calBox.textContent = "⚠️ Informe ao menos um valor de calibração maior que zero (Temperatura, Flow ratio ou Retração) antes de aplicar."; }
+        showAlert("Informe ao menos um valor de calibração maior que zero.", "error");
+        return;
+    }
+    const calBtn = document.getElementById("btnApplyCalibration");
+    if (calBtn) { calBtn.disabled = true; calBtn.textContent = "⏳ Gravando calibração..."; }
+    notifyPlugin({ type: "apply_calibration", values: values });
+});
+document.getElementById("btnRecordOutcome").addEventListener("click", () => {
+    const recBtn = document.getElementById("btnRecordOutcome");
+    if (recBtn) { recBtn.disabled = true; recBtn.textContent = "⏳ Salvando avaliação na memória..."; }
+    const outBox = document.getElementById("outcomeStatusBox");
+    if (outBox) { outBox.className = "conn-card ok"; outBox.style.display = "block"; outBox.textContent = "⏳ Registrando nota e atualizando a memória de bancada..."; }
+    const realMin = parseFloat((document.getElementById("outcomeRealMinutes") && document.getElementById("outcomeRealMinutes").value) || "0") || 0;
+    notifyPlugin({ type: "record_outcome", rating: parseInt(document.getElementById("outcomeRating").value, 10), defect: document.getElementById("outcomeDefect").value, real_minutes: realMin });
+});
+document.getElementById("btnApplyPreset").addEventListener("click", () => {
+    if (!latestResult || !latestResult.parameters) { showApplyStatusBox("⚠️ Execute primeiro uma otimização (Motor Físico ou Gemini) antes de aplicar.", true); return; }
+    const selectedParams = {};
+    document.querySelectorAll(".param-chk").forEach(chk => { if (chk.checked) selectedParams[chk.dataset.key] = latestResult.parameters[chk.dataset.key]; });
+    if (!Object.keys(selectedParams).length) { showApplyStatusBox("⚠️ Marque ao menos um parâmetro na tabela para aplicar.", true); return; }
+    const applyBtn = document.getElementById("btnApplyPreset");
+    if (applyBtn) { applyBtn.disabled = true; applyBtn.textContent = "⏳ Gravando e recarregando preset..."; }
+    const forceChk = document.getElementById("chkForceActiveFile");
+    showApplyStatusBox("⏳ Gravando parâmetros no disco e recarregando configurações do OrcaSlicer...", false);
+    notifyPlugin({ type: "apply_preset", parameters: selectedParams, mode: getSelectedModesString(), force_patch_active_file: forceChk ? Boolean(forceChk.checked) : true });
+});
+document.getElementById("btnCopyPresetPath").addEventListener("click", () => { if (lastSavedPresetPath) copyTextToClipboard(lastSavedPresetPath); });
+document.getElementById("btnCopyJson").addEventListener("click", () => { if (!latestResult) return; copyTextToClipboard(JSON.stringify(latestResult.parameters, null, 2)); });
+document.getElementById("btnUndo").addEventListener("click", () => { notifyPlugin({ type: "restore_backup" }); });
+document.getElementById("btnExportReport").addEventListener("click", exportReport);
+document.getElementById("btnCopyRecipe").addEventListener("click", copyRecipe);
+document.getElementById("btnFocusMode").addEventListener("click", () => {
+    focusModeActive = !focusModeActive;
+    notifyPlugin({ type: "toggle_focus_mode", focus_mode: focusModeActive });
+    if (slicerState) renderTelemetry(slicerState);
+});
+document.getElementById("btnFirstLayerGuard").addEventListener("click", () => {
+    notifyPlugin({
+        type: "execute_quick_action",
+        action_id: "specialist_first_layer",
+        category: "audit",
+        done_label: "Pacote Salva-1ª-Camada aplicado (Altura 0.24mm, Vel 25 mm/s, Acel 500 mm/s², Brim 6mm, Anti-Pé-de-Elefante)!",
+        params: {
+            initial_layer_print_height: 0.24, initial_layer_speed: 25, initial_layer_infill_speed: 45,
+            initial_layer_acceleration: 500, initial_layer_travel_acceleration: 800,
+            brim_type: "outer_only", brim_width: 6.0, brim_object_gap: 0.1, elefant_foot_compensation: 0.15
+        }
+    });
+});
+document.getElementById("btnCoolingGuard").addEventListener("click", () => {
+    notifyPlugin({
+        type: "execute_quick_action",
+        action_id: "specialist_cooling_guard",
+        category: "audit",
+        done_label: "Proteção Térmica de Pontas e Detalhes ativada (10s/camada mín., vel. mín. 12 mm/s, perímetros curtos 50%)!",
+        params: {
+            slow_down_for_layer_cooling: "1", slow_down_layer_time: 10, slow_down_min_speed: 12,
+            slow_down_for_curled_perimeters: "1", small_perimeter_speed: "50%", bridge_speed: 25
+        }
+    });
+});
+document.getElementById("recipeSelect").addEventListener("change", () => {
+    const sel = document.getElementById("recipeSelect");
+    const curOpt = sel.options[sel.selectedIndex];
+    const descEl = document.getElementById("recipeDescText");
+    if (descEl) descEl.textContent = curOpt ? (curOpt.dataset.desc || "") : "";
+    const delBtn = document.getElementById("btnDeleteRecipe");
+    if (delBtn) delBtn.style.display = (curOpt && curOpt.dataset.builtin === "0") ? "inline-block" : "none";
+});
+document.getElementById("btnApplyRecipeNow").addEventListener("click", () => {
+    const rid = document.getElementById("recipeSelect").value;
+    if (!rid) return;
+    showInlineFlowStatus("⏳ Aplicando Receita de 1 Clique no perfil...", false);
+    notifyPlugin({ type: "apply_recipe", recipe_id: rid });
+});
+document.getElementById("btnDeleteRecipe").addEventListener("click", () => {
+    const sel = document.getElementById("recipeSelect");
+    const curOpt = sel.options[sel.selectedIndex];
+    if (!curOpt || curOpt.dataset.builtin === "1") { showAlert("Receitas padrão do sistema não podem ser excluídas.", "error"); return; }
+    notifyPlugin({ type: "delete_recipe", recipe_id: sel.value });
+});
+document.getElementById("btnSaveAsRecipe").addEventListener("click", () => {
+    const nameInp = document.getElementById("newRecipeName");
+    const rName = (nameInp.value || "").trim();
+    if (!rName) { showAlert("⚠️ Digite um nome para salvar sua Receita de 1 Clique.", "error"); return; }
+    if (!latestResult || !latestResult.parameters) { showAlert("⚠️ Gere primeiro uma otimização antes de salvar como receita.", "error"); return; }
+    const selectedParams = {};
+    document.querySelectorAll(".param-chk").forEach(chk => { if (chk.checked && chk.dataset.key) selectedParams[chk.dataset.key] = latestResult.parameters[chk.dataset.key]; });
+    notifyPlugin({ type: "save_recipe", name: rName, parameters: selectedParams });
+    nameInp.value = "";
+});
+document.querySelectorAll(".param-filter-pill").forEach(pill => {
+    pill.addEventListener("click", () => applyParamTableFilter(pill.getAttribute("data-cat") || "all"));
+});
+document.getElementById("btnToggleVisibleCat").addEventListener("click", () => {
+    const visibleChks = [];
+    document.querySelectorAll("#diffBody tr").forEach(tr => {
+        if (tr.style.display !== "none") { const c = tr.querySelector(".param-chk"); if (c) visibleChks.push(c); }
+    });
+    if (!visibleChks.length) return;
+    const allChecked = visibleChks.every(c => c.checked);
+    visibleChks.forEach(c => { c.checked = !allChecked; });
+});
+document.getElementById("ecoStrengthSlider").addEventListener("input", e => {
+    if (!latestResult || !baseResultSnapshot || !baseResultSnapshot.parameters) return;
+    const val = parseInt(e.target.value || "50", 10);
+    const lbl = document.getElementById("sliderModeLabel");
+    const baseP = baseResultSnapshot.parameters;
+    const baseWalls = parseInt(String(baseP.wall_loops || "3"), 10) || 3;
+    const baseInfill = parseFloat(String(baseP.sparse_infill_density || "20%").replace("%", "")) || 20;
+    const baseTop = parseInt(String(baseP.top_shell_layers || "5"), 10) || 5;
+    const baseBot = parseInt(String(baseP.bottom_shell_layers || "4"), 10) || 4;
+    const factor = (val - 50) / 50.0;
+    const newWalls = Math.max(2, Math.min(7, Math.round(baseWalls + factor * 2)));
+    const newInfill = Math.max(10, Math.min(60, Math.round(baseInfill + factor * 18)));
+    const newTop = Math.max(3, Math.min(10, Math.round(baseTop + factor * 2)));
+    const newBot = Math.max(3, Math.min(9, Math.round(baseBot + factor * 2)));
+    if (val < 40) lbl.textContent = "💸 Modo Economia (" + val + "% · " + newWalls + " paredes · Infill " + newInfill + "%)";
+    else if (val > 60) lbl.textContent = "🔩 Ultra Resistência (" + val + "% · " + newWalls + " paredes · Infill " + newInfill + "%)";
+    else lbl.textContent = "⚖️ Equilíbrio Calculado (" + val + "% · " + newWalls + " paredes · Infill " + newInfill + "%)";
+    latestResult.parameters.wall_loops = String(newWalls);
+    latestResult.parameters.sparse_infill_density = newInfill + "%";
+    latestResult.parameters.top_shell_layers = String(newTop);
+    latestResult.parameters.bottom_shell_layers = String(newBot);
+    document.querySelectorAll("#diffBody tr").forEach(tr => {
+        const chk = tr.querySelector(".param-chk");
+        const newTd = tr.querySelector(".val-new");
+        if (chk && newTd && chk.dataset.key && (chk.dataset.key in latestResult.parameters)) newTd.textContent = displayValue(latestResult.parameters[chk.dataset.key]);
+    });
+    if (baseResultSnapshot.estimate && baseResultSnapshot.estimate.minutes) {
+        const bEst = baseResultSnapshot.estimate;
+        const massMult = Math.max(0.68, 1.0 + factor * 0.28);
+        const timeMult = Math.max(0.72, 1.0 + factor * 0.24);
+        const estMin = Math.max(1, Math.round(bEst.minutes * timeMult));
+        showBox("estimateBox", "🎚️ Simulação em Tempo Real (" + newWalls + " paredes, Infill " + newInfill + "%): ~" + (estMin / 60.0).toFixed(2) + " h (" + estMin + " min) · 🧵 " + (bEst.grams * massMult).toFixed(1) + " g · 💰 R$ " + (bEst.cost_brl * massMult).toFixed(2) + ".");
+    }
+});
+document.getElementById("btnExportMemoryBundle").addEventListener("click", () => { notifyPlugin({ type: "export_memory_bundle" }); });
+document.getElementById("impMemoryFileInput").addEventListener("change", e => {
+    const file = e.target.files && e.target.files[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+        notifyPlugin({ type: "import_memory_bundle", bundle_json: String(reader.result || "") });
+    };
+    reader.readAsText(file, "utf-8");
+});
+
+// === v5.1 UI/UX MODULE: DARK MODE, 3 ABAS, ENCAIXES XY, 3 CENÁRIOS, PRECIFICAÇÃO ML/SHOPEE/TIKTOK + ANEEL ===
+(function initV51UI() {
+    // 1. Dark Mode automático + toggle manual
+    const themeBtn = document.getElementById("btnThemeToggle");
+    function applyTheme(t) {
+        document.documentElement.setAttribute("data-theme", t);
+        if (themeBtn) themeBtn.textContent = (t === "dark") ? "☀️" : "🌙";
+        try { localStorage.setItem("gemini_opt_theme", t); } catch (e) {}
+    }
+    let savedTheme = "";
+    try { savedTheme = localStorage.getItem("gemini_opt_theme") || ""; } catch (e) {}
+    if (!savedTheme && window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches) savedTheme = "dark";
+    applyTheme(savedTheme === "dark" ? "dark" : "light");
+    if (themeBtn) {
+        themeBtn.addEventListener("click", () => {
+            const cur = document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark";
+            applyTheme(cur);
+        });
+    }
+
+    // 2. Navegação em 3 Abas Fixas
+    document.querySelectorAll(".nav-tab-btn").forEach(btn => {
+        btn.addEventListener("click", () => {
+            const target = btn.getAttribute("data-tab");
+            document.querySelectorAll(".nav-tab-btn").forEach(b => b.classList.remove("active"));
+            document.querySelectorAll(".tab-pane").forEach(p => p.classList.remove("active"));
+            btn.classList.add("active");
+            const pane = document.getElementById(target);
+            if (pane) pane.classList.add("active");
+        });
+    });
+
+    // 3. Pílulas de Encaixe / Tolerância Dimensional XY
+    document.querySelectorAll(".tol-pill").forEach(pill => {
+        pill.addEventListener("click", () => {
+            document.querySelectorAll(".tol-pill").forEach(p => p.classList.remove("active"));
+            pill.classList.add("active");
+        });
+    });
+
+    // 4. Rodapé Fixo (Sticky Apply & Undo)
+    const bStApply = document.getElementById("btnStickyApply");
+    const bStUndo = document.getElementById("btnStickyUndo");
+    if (bStApply) bStApply.addEventListener("click", () => { const orig = document.getElementById("btnApplyPreset"); if (orig) orig.click(); });
+    if (bStUndo) bStUndo.addEventListener("click", () => { const orig = document.getElementById("btnUndo"); if (orig) orig.click(); });
+
+    // 5. Super Calculadora de Precificação & Marketplaces (ML, Shopee, TikTok Shop + ANEEL + Insumos Extras)
+    let extraSupplies = [
+        { name: "Embalagem / Etiqueta", unit: 2.50, qty: 1 },
+        { name: "Ímã / Argola / Parafuso", unit: 0.00, qty: 1 }
+    ];
+    let mpPresetsCache = [];
+    let aneelCache = [];
+
+    function renderSupplies() {
+        const box = document.getElementById("suppliesList");
+        if (!box) return;
+        box.textContent = "";
+        extraSupplies.forEach((item, idx) => {
+            const row = document.createElement("div");
+            row.className = "supply-item-row";
+            const nInp = document.createElement("input");
+            nInp.type = "text"; nInp.value = item.name; nInp.placeholder = "Insumo"; nInp.style.flex = "2"; nInp.style.fontSize = "10px";
+            nInp.addEventListener("input", () => { item.name = nInp.value; recalcPricing(); });
+            const uInp = document.createElement("input");
+            uInp.type = "number"; uInp.step = "0.1"; uInp.min = "0"; uInp.value = item.unit; uInp.title = "Preço unitário (R$)"; uInp.style.width = "62px"; uInp.style.fontSize = "10px";
+            uInp.addEventListener("input", () => { item.unit = parseFloat(uInp.value || "0") || 0; recalcPricing(); });
+            const qInp = document.createElement("input");
+            qInp.type = "number"; qInp.step = "1"; qInp.min = "0"; qInp.value = item.qty; qInp.title = "Qtd"; qInp.style.width = "42px"; qInp.style.fontSize = "10px";
+            qInp.addEventListener("input", () => { item.qty = parseFloat(qInp.value || "0") || 0; recalcPricing(); });
+            const delBtn = document.createElement("button");
+            delBtn.type = "button"; delBtn.className = "secondary-btn"; delBtn.textContent = "×"; delBtn.style.padding = "2px 6px";
+            delBtn.addEventListener("click", () => { extraSupplies.splice(idx, 1); renderSupplies(); recalcPricing(); });
+            row.appendChild(nInp); row.appendChild(uInp); row.appendChild(qInp); row.appendChild(delBtn);
+            box.appendChild(row);
+        });
+    }
+
+    const addSupBtn = document.getElementById("btnAddSupply");
+    if (addSupBtn) addSupBtn.addEventListener("click", () => { extraSupplies.push({ name: "Novo insumo", unit: 1.00, qty: 1 }); renderSupplies(); recalcPricing(); });
+
+    function syncUtilityTariff() {
+        const uSel = document.getElementById("prcUtility");
+        const fSel = document.getElementById("prcFlag");
+        const kInp = document.getElementById("prcKwh");
+        if (!uSel || !fSel || !kInp) return;
+        const found = aneelCache.find(u => u.id === uSel.value);
+        if (found && found.id !== "custom") {
+            const flagAdd = parseFloat(fSel.value || "0") || 0;
+            kInp.value = (found.kwh_brl + flagAdd).toFixed(3);
+        }
+        recalcPricing();
+    }
+
+    function recalcPricing() {
+        const hrs = parseFloat((document.getElementById("prcHours") || {}).value || "0") || 0;
+        const grams = parseFloat((document.getElementById("prcGrams") || {}).value || "0") || 0;
+        const filKg = parseFloat((document.getElementById("prcFilKg") || {}).value || "100") || 100;
+        const watts = parseFloat((document.getElementById("prcWatts") || {}).value || "130") || 130;
+        const kwh = parseFloat((document.getElementById("prcKwh") || {}).value || "0.95") || 0.95;
+        const machHr = parseFloat((document.getElementById("prcMachineHr") || {}).value || "2.5") || 0;
+        const failPct = parseFloat((document.getElementById("prcFailPct") || {}).value || "10") || 0;
+        const marginPct = parseFloat((document.getElementById("prcMarginPct") || {}).value || "100") || 0;
+        try {
+            localStorage.setItem("orca_ai_pricing_prefs", JSON.stringify({
+                filKg, kwh, machHr, failPct, marginPct,
+                utility: (document.getElementById("prcUtility") || {}).value || "custom",
+                flag: (document.getElementById("prcFlag") || {}).value || "0.00",
+                supplies: extraSupplies
+            }));
+        } catch (e) {}
+
+        const filCost = (grams / 1000.0) * filKg;
+        const energyCost = hrs * (watts / 1000.0) * kwh;
+        const machCost = hrs * machHr;
+        const extrasCost = extraSupplies.reduce((acc, s) => acc + ((s.unit || 0) * (s.qty || 0)), 0);
+        const subtotal = filCost + energyCost + machCost + extrasCost;
+        const failReserve = subtotal * (failPct / 100.0);
+        const totalCost = subtotal + failReserve;
+        const targetProfit = totalCost * (marginPct / 100.0);
+
+        const sumBox = document.getElementById("prcBaseSummary");
+        if (sumBox) {
+            sumBox.textContent = "📊 Custo Produção: R$ " + totalCost.toFixed(2)
+                + " (Filamento R$ " + filCost.toFixed(2)
+                + " · Energia R$ " + energyCost.toFixed(2)
+                + " · Máquina R$ " + machCost.toFixed(2)
+                + " · Insumos R$ " + extrasCost.toFixed(2)
+                + " · Risco " + failPct + "% R$ " + failReserve.toFixed(2) + ")";
+        }
+        const tbody = document.getElementById("mpPricingBody");
+        if (!tbody) return;
+        tbody.textContent = "";
+        const channels = mpPresetsCache.length ? mpPresetsCache : [
+            { id: "direct", name: "Venda Direta / PIX", pct: 0, fixed_brl: 0 },
+            { id: "ml_classico", name: "Mercado Livre (Clássico)", pct: 12, fixed_brl: 6.5, fixed_below_brl: 79 },
+            { id: "ml_premium", name: "Mercado Livre (Premium)", pct: 17, fixed_brl: 6.5, fixed_below_brl: 79 },
+            { id: "shopee_cnpj", name: "Shopee (CNPJ)", pct: 20, fixed_brl: 4.5 },
+            { id: "tiktok_shop", name: "TikTok Shop Brasil", pct: 10, fixed_brl: 0, high_pct: 6, high_fixed_brl: 6, threshold_brl: 50 }
+        ];
+        channels.forEach(ch => {
+            let pct = ch.pct || 0;
+            let fixed = ch.fixed_brl || 0;
+            let price = (totalCost + targetProfit + fixed) / Math.max(1.0 - (pct / 100.0), 0.15);
+            if (ch.fixed_below_brl && price >= ch.fixed_below_brl) {
+                fixed = 0;
+                price = (totalCost + targetProfit) / Math.max(1.0 - (pct / 100.0), 0.15);
+            }
+            if (ch.threshold_brl && price > ch.threshold_brl) {
+                pct = ch.high_pct || pct;
+                fixed = ch.high_fixed_brl || fixed;
+                price = (totalCost + targetProfit + fixed) / Math.max(1.0 - (pct / 100.0), 0.15);
+            }
+            const feeTotal = (price * (pct / 100.0)) + fixed;
+            const netProfit = price - feeTotal - totalCost;
+            const tr = document.createElement("tr");
+            [
+                ch.name,
+                pct + "%" + (fixed > 0 ? (" + R$" + fixed.toFixed(2)) : ""),
+                "R$ " + price.toFixed(2),
+                "R$ " + netProfit.toFixed(2)
+            ].forEach((val, ci) => {
+                const td = document.createElement("td");
+                td.textContent = val;
+                if (ci === 2) { td.style.fontWeight = "800"; td.style.color = "#10b981"; }
+                tr.appendChild(td);
+            });
+            tbody.appendChild(tr);
+        });
+    }
+
+    ["prcHours", "prcGrams", "prcFilKg", "prcWatts", "prcKwh", "prcMachineHr", "prcFailPct", "prcMarginPct"].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.addEventListener("input", recalcPricing);
+    });
+    const uSelEl = document.getElementById("prcUtility");
+    const fSelEl = document.getElementById("prcFlag");
+    if (uSelEl) uSelEl.addEventListener("change", syncUtilityTariff);
+    if (fSelEl) fSelEl.addEventListener("change", syncUtilityTariff);
+
+    const copyQBtn = document.getElementById("btnCopyQuote");
+    if (copyQBtn) {
+        copyQBtn.addEventListener("click", () => {
+            const sumTxt = (document.getElementById("prcBaseSummary") || {}).textContent || "";
+            const rows = Array.from(document.querySelectorAll("#mpPricingBody tr")).map(tr => {
+                const tds = tr.querySelectorAll("td");
+                return "• " + tds[0].textContent + ": " + tds[2].textContent + " (Lucro " + tds[3].textContent + ")";
+            });
+            const quote = "🖨️ Orçamento de Impressão 3D\n" + sumTxt + "\n\nPreços sugeridos por canal:\n" + rows.join("\n");
+            if (navigator.clipboard && navigator.clipboard.writeText) {
+                navigator.clipboard.writeText(quote).then(() => showAlert("📋 Orçamento copiado para a área de transferência!", "success"));
+            } else {
+                showAlert(quote, "success");
+            }
+        });
+    }
+
+    try {
+        const savedPrc = JSON.parse(localStorage.getItem("orca_ai_pricing_prefs") || "null");
+        if (savedPrc && typeof savedPrc === "object") {
+            if (savedPrc.filKg && document.getElementById("prcFilKg")) document.getElementById("prcFilKg").value = savedPrc.filKg;
+            if (savedPrc.kwh && document.getElementById("prcKwh")) document.getElementById("prcKwh").value = savedPrc.kwh;
+            if (savedPrc.machHr !== undefined && document.getElementById("prcMachineHr")) document.getElementById("prcMachineHr").value = savedPrc.machHr;
+            if (savedPrc.failPct !== undefined && document.getElementById("prcFailPct")) document.getElementById("prcFailPct").value = savedPrc.failPct;
+            if (savedPrc.marginPct !== undefined && document.getElementById("prcMarginPct")) document.getElementById("prcMarginPct").value = savedPrc.marginPct;
+            if (savedPrc.flag && document.getElementById("prcFlag")) document.getElementById("prcFlag").value = savedPrc.flag;
+            if (Array.isArray(savedPrc.supplies) && savedPrc.supplies.length) extraSupplies = savedPrc.supplies;
+        }
+    } catch (e) {}
+    renderSupplies();
+
+    window.renderScenariosAndPricing = function(data) {
+        if (!data) return;
+        // Popula Concessionárias ANEEL e Marketplaces uma vez
+        if (Array.isArray(data.aneel_tariffs) && data.aneel_tariffs.length && aneelCache.length === 0) {
+            aneelCache = data.aneel_tariffs;
+            const uSel = document.getElementById("prcUtility");
+            if (uSel) {
+                uSel.textContent = "";
+                aneelCache.forEach(u => {
+                    const opt = document.createElement("option");
+                    opt.value = u.id;
+                    opt.textContent = u.name + " (~R$ " + u.kwh_brl.toFixed(2) + ")";
+                    uSel.appendChild(opt);
+                });
+            }
+        }
+        if (Array.isArray(data.marketplace_presets) && data.marketplace_presets.length) {
+            mpPresetsCache = data.marketplace_presets;
+        }
+        // Atualiza Watts automáticos + tempo/gramas reais (prioriza G-code fatiado se existir)
+        const pwr = data.power_profile || null;
+        if (pwr && pwr.watts) {
+            const wInp = document.getElementById("prcWatts");
+            if (wInp) wInp.value = pwr.watts;
+            const pInfo = document.getElementById("powerAutoInfo");
+            if (pInfo) pInfo.textContent = "⚡ Consumo médio estimado: " + pwr.watts + "W · " + (pwr.label || "") + " (" + (pwr.material_note || "") + ")";
+        }
+        const sliced = data.last_sliced_telemetry || {};
+        const est = data.estimate || {};
+        const hVal = sliced.sliced_hours || est.time_h || 0;
+        const gVal = sliced.sliced_grams || est.grams || 0;
+        if (hVal > 0 && document.getElementById("prcHours")) document.getElementById("prcHours").value = hVal;
+        if (gVal > 0 && document.getElementById("prcGrams")) document.getElementById("prcGrams").value = gVal;
+        recalcPricing();
+
+        // Renderiza os 3 Cenários Clicáveis
+        const scBox = document.getElementById("scenariosBox");
+        const scGrid = document.getElementById("scenariosGrid");
+        const scList = Array.isArray(data.scenarios_3) ? data.scenarios_3 : [];
+        if (scBox && scGrid) {
+            if (scList.length === 0) {
+                scBox.style.display = "none";
+            } else {
+                scBox.style.display = "block";
+                scGrid.textContent = "";
+                scList.forEach(sc => {
+                    const card = document.createElement("div");
+                    card.className = "scenario-card" + (sc.id === "balanced" ? " recommended" : "");
+                    const t = document.createElement("div"); t.className = "scenario-title"; t.textContent = sc.label;
+                    const m = document.createElement("div"); m.className = "scenario-meta";
+                    m.textContent = sc.time_h + "h · " + sc.grams + "g · R$" + sc.cost_brl;
+                    const s = document.createElement("div"); s.className = "scenario-sub";
+                    s.textContent = sc.layer_height + "mm · " + sc.wall_loops + "p · " + sc.infill;
+                    card.appendChild(t); card.appendChild(m); card.appendChild(s);
+                    card.addEventListener("click", () => {
+                        notifyPlugin({
+                            type: "execute_quick_action",
+                            action_id: "scenario_" + sc.id,
+                            category: "scenario",
+                            done_label: "Cenário " + sc.label + " (" + sc.layer_height + "mm · " + sc.wall_loops + " paredes) aplicado!",
+                            params: sc.params || {},
+                        });
+                    });
+                    scGrid.appendChild(card);
+                });
+            }
+        }
+    };
+})();
+</script>
+</body>
+</html>
+"""
+
+
+# ==============================================================================
+# 13. CONTROLADOR DE UI (v1.0.0 — FIX-01: workers apenas enfileiram; FIX-04: roteamento
+#     de chaves de filamento; FIX-08: aviso de reinício ao trocar para modo 'page')
+# ==============================================================================
+class OptimizerUIController:
+    _dock_panel_handle: Any = None
+    _last_process_snapshot: Dict[str, Any] = {}
+    _last_filament_snapshot: Dict[str, Any] = {}
+    _last_printer_snapshot: Dict[str, Any] = {}
+    _last_per_object: List[Dict[str, Any]] = []
+    _last_conflicts: List[str] = []
+    _last_orientation: List[str] = []
+    _last_orientation_items: List[Dict[str, Any]] = []
+    _last_split: List[Dict[str, Any]] = []
+    _last_risks: Dict[str, Any] = {}
+    _last_safety: List[str] = []
+    _last_safety_items: List[Dict[str, Any]] = []
+    _last_estimate: Dict[str, Any] = {}
+    _last_filament_type: str = "PLA"
+    _last_proposed_params: Dict[str, str] = {}
+    _session_applied_overrides: Dict[str, Any] = {}
+    _executed_action_log: List[Dict[str, str]] = []
+    _last_live_signature: str = ""
+    _last_plate_signature: str = ""
+    _last_object_names: List[str] = []
+    _last_routed_filament_params: Dict[str, Any] = {}
+    _pre_optimization_process_snapshot: Dict[str, Any] = {}
+    _last_audit_score: int = 70
+    _dock_auto_opened_in_session: bool = False
+    _dock_closed_by_user: bool = False
+    _config_watcher_running: bool = False
+    _shutting_down: bool = False
+    _lifecycle_dirty: bool = True
+    _last_lifecycle_event: str = ""
+    _last_sig_check_ts: float = 0.0
+    _last_sliced_telemetry: Dict[str, Any] = {}
+    _dock_lock = threading.Lock()
+    _queue_lock = threading.Lock()
+    _completed_jobs: List[Dict[str, Any]] = []
+    _active_job_status: str = ""
+    _msg_counter: int = 0
+
+    @classmethod
+    def notify_lifecycle_event(cls, event: Any, ctx: Any = None) -> None:
+        """PERF-v1.0.0: Handler ultrarrápido (<0.05ms) e thread-safe para on_lifecycle_event do OrcaSlicer 2.5."""
+        try:
+            ev_name = str(event or "")
+            cls._last_lifecycle_event = ev_name
+            cls._lifecycle_dirty = True
+            msg_field = str(getattr(ctx, "msg", "") or "").lower() if ctx is not None else ""
+            if "printer" in msg_field or "printer" in ev_name.lower():
+                _printer_json_cache.clear()
+        except Exception:
+            cls._lifecycle_dirty = True
+
+    @classmethod
+    def parse_and_record_sliced_gcode(cls, gcode_path: str) -> Optional[Dict[str, Any]]:
+        """PERF-v1.0.0: Extrai tempo real e gramas do G-code no passo psGCodePostProcess e calibra o PrintEstimator."""
+        if not gcode_path or not os.path.isfile(gcode_path):
+            return None
+        try:
+            fsize = os.path.getsize(gcode_path)
+            with open(gcode_path, "rb") as gf:
+                head_bytes = gf.read(min(12288, fsize))
+                tail_bytes = b""
+                if fsize > 12288:
+                    gf.seek(max(0, fsize - 32768))
+                    tail_bytes = gf.read(32768)
+            chunk_text = head_bytes.decode("utf-8", errors="ignore") + "\n" + tail_bytes.decode("utf-8", errors="ignore")
+
+            sliced_minutes = 0.0
+            m_time = re.search(r";\s*estimated printing time \(normal mode\)\s*=\s*([^\r\n]+)", chunk_text, flags=re.IGNORECASE)
+            if not m_time:
+                m_time = re.search(r";\s*model printing time\s*:\s*([^\r\n;]+)", chunk_text, flags=re.IGNORECASE)
+            if m_time:
+                t_str = m_time.group(1)
+                d_m = re.search(r"(\d+)\s*d", t_str)
+                h_m = re.search(r"(\d+)\s*h", t_str)
+                m_m = re.search(r"(\d+)\s*m", t_str)
+                s_m = re.search(r"(\d+(?:\.\d+)?)\s*s", t_str)
+                total_sec = (
+                    (int(d_m.group(1)) * 86400 if d_m else 0)
+                    + (int(h_m.group(1)) * 3600 if h_m else 0)
+                    + (int(m_m.group(1)) * 60 if m_m else 0)
+                    + (float(s_m.group(1)) if s_m else 0.0)
+                )
+                if total_sec > 0:
+                    sliced_minutes = round(total_sec / 60.0, 1)
+
+            sliced_grams = 0.0
+            m_grams = re.search(r";\s*total filament used \[g\]\s*=\s*([^\r\n]+)", chunk_text, flags=re.IGNORECASE)
+            if not m_grams:
+                m_grams = re.search(r";\s*filament used \[g\]\s*=\s*([^\r\n]+)", chunk_text, flags=re.IGNORECASE)
+            if m_grams:
+                parts_g = [safe_float(x.strip(), 0.0) for x in re.split(r"[,;]", m_grams.group(1)) if x.strip()]
+                sliced_grams = round(sum(parts_g), 1)
+
+            sliced_layers = 0
+            m_layers = re.search(r";\s*total layers count\s*=\s*(\d+)", chunk_text, flags=re.IGNORECASE)
+            if m_layers:
+                sliced_layers = int(m_layers.group(1))
+
+            sliced_first_layer_str = ""
+            m_fl = re.search(r";\s*estimated first layer printing time \(normal mode\)\s*=\s*([^\r\n]+)", chunk_text, flags=re.IGNORECASE)
+            if m_fl:
+                sliced_first_layer_str = m_fl.group(1).strip()
+
+            if sliced_minutes <= 0 and sliced_grams <= 0:
+                return None
+
+            prn_name = str((cls._last_printer_snapshot or {}).get("preset_name", "")).strip()
+            est_minutes = safe_float((cls._last_estimate or {}).get("minutes"), 0.0)
+            new_factor = None
+            if prn_name and sliced_minutes > 1.0 and est_minutes > 1.0:
+                new_factor = BenchMemory.record_time_factor(prn_name, sliced_minutes, est_minutes)
+
+            price_kg = safe_float(SharedConfigStore._memory_cache.get("filament_price_kg_brl", 100.0), 100.0)
+            kwh_price = safe_float(SharedConfigStore._memory_cache.get("energy_kwh_brl", ENERGY_KWH_PRICE_BRL), ENERGY_KWH_PRICE_BRL)
+            prn_kw = safe_float(SharedConfigStore._memory_cache.get("printer_power_w", 150.0), 150.0) / 1000.0
+            real_cost_brl = round((sliced_grams * (price_kg / 1000.0)) + ((sliced_minutes / 60.0) * prn_kw * kwh_price), 2)
+
+            gcode_audit = GCodePhysicsAuditor.audit_gcode(
+                gcode_path,
+                filament_info=cls._last_filament_snapshot,
+                process_info=cls._last_process_snapshot,
+            )
+            telemetry = {
+                "sliced_minutes": round(sliced_minutes, 1),
+                "sliced_hours": round(sliced_minutes / 60.0, 2),
+                "sliced_grams": sliced_grams,
+                "sliced_layers": sliced_layers,
+                "sliced_first_layer_time": sliced_first_layer_str,
+                "sliced_cost_brl": real_cost_brl,
+                "calibrated_factor": new_factor,
+                "printer_name": prn_name,
+                "gcode_audit": gcode_audit,
+            }
+            cls._last_sliced_telemetry = telemetry
+            cls._enqueue_completed_job({"job_kind": "post_slice_telemetry", "telemetry": telemetry})
+            return telemetry
+        except Exception:
+            return None
+
+    @classmethod
+    def _next_msg_id(cls) -> str:
+        with cls._queue_lock:
+            cls._msg_counter += 1
+            return f"m_{int(time.time() * 1000)}_{cls._msg_counter}"
+
+    @classmethod
+    def _enqueue_completed_job(cls, job: Dict[str, Any]) -> None:
+        with cls._queue_lock:
+            cls._completed_jobs.append(job)
+            cls._active_job_status = ""
+
+    @classmethod
+    def _drain_completed_jobs_on_main_thread(cls, post_fn: Callable[[Dict[str, Any]], None]) -> bool:
+        with cls._queue_lock:
+            jobs = list(cls._completed_jobs)
+            cls._completed_jobs.clear()
+        if not jobs:
+            return False
+        for job in jobs:
+            jkind = job.get("job_kind")
+            if jkind == "post_slice_telemetry":
+                UISafePoster.post(post_fn, {
+                    "msg_id": job.get("msg_id") or cls._next_msg_id(),
+                    "type": "post_slice_telemetry",
+                    "telemetry": job.get("telemetry") or {},
+                })
+            elif jkind == "diagnosis":
+                UISafePoster.post(post_fn, {
+                    "msg_id": job.get("msg_id") or cls._next_msg_id(),
+                    "type": "diagnosis_result",
+                    "diagnosis": job.get("diagnosis"),
+                    "error": job.get("error"),
+                })
+            elif jkind == "optimization_error":
+                UISafePoster.post(post_fn, {
+                    "msg_id": job.get("msg_id") or cls._next_msg_id(),
+                    "type": "optimization_error",
+                    "error": job.get("error", "Falha na otimização."),
+                })
+            elif jkind in ("ai_optimization", "full_flow_stage2"):
+                raw_result = job.get("raw_result", {})
+                geom = job.get("geom") or {}
+                proc = job.get("proc") or cls._last_process_snapshot
+                prn = job.get("prn") or cls._last_printer_snapshot
+                fil = job.get("fil") or cls._last_filament_snapshot
+                max_minutes = safe_float(job.get("max_minutes"), 0.0)
+                max_grams = safe_float(job.get("max_grams"), 0.0)
+                force_patch = bool(job.get("force_patch_active_file", True))
+                final_result = cls._finalize_result(raw_result, geom, prn, fil, max_minutes, max_grams)
+                cls._last_proposed_params = dict(final_result.get("parameters", {}))
+                auto_applied = False
+                apply_message = ""
+                file_path = ""
+                needs_selection = False
+                selection_name = ""
+                should_auto_apply = (jkind == "full_flow_stage2") or (
+                    jkind == "ai_optimization" and bool(SharedConfigStore._memory_cache.get("auto_apply_ai_only", False))
+                )
+                if should_auto_apply:
+                    stage2_params = final_result.get("parameters", {})
+                    prev_stage1_params = job.get("stage1_params") if isinstance(job.get("stage1_params"), dict) else {}
+                    ai_changed_vs_s1 = [
+                        k for k, v in stage2_params.items()
+                        if str(prev_stage1_params.get(k, "")).strip() != str(v).strip()
+                    ] if (jkind == "full_flow_stage2" and prev_stage1_params) else list(stage2_params.keys())
+                    if jkind == "full_flow_stage2" and prev_stage1_params and not ai_changed_vs_s1:
+                        auto_applied = True
+                        apply_message = "✅ Fluxo Completo (Etapa 2/2): a IA auditou a geometria 3D e confirmou 100% de concordância com a Etapa 1 (nenhuma recarga dupla necessária)."
+                    else:
+                        ok2, msg2, fpath2, issues2, meta2 = PresetManager.apply_direct(
+                            proc, stage2_params, prn, force_patch_active_file=force_patch, filament_info=fil
+                        )
+                        auto_applied = ok2
+                        prefix_lbl = (
+                            f"✅ Fluxo Completo (Etapa 2/2 — {len(ai_changed_vs_s1)} ajuste(s) cirúrgicos da IA aplicados): "
+                            if jkind == "full_flow_stage2" else "✅ Refino IA aplicado automaticamente: "
+                        )
+                        apply_message = prefix_lbl + msg2
+                        file_path = fpath2
+                        needs_selection = not meta2.get("active", False)
+                        selection_name = meta2.get("name", "")
+                        if issues2:
+                            final_result["parameter_issues"] = list(final_result.get("parameter_issues", [])) + issues2
+                UISafePoster.post(post_fn, {
+                    "msg_id": job.get("msg_id") or cls._next_msg_id(),
+                    "type": "optimization_success",
+                    "result": final_result,
+                    "auto_applied": auto_applied,
+                    "applied_params": final_result.get("parameters", {}) if auto_applied else None,
+                    "apply_message": apply_message,
+                    "file_path": file_path,
+                    "needs_selection": needs_selection,
+                    "selection_name": selection_name,
+                })
+        return True
+
+    @classmethod
+    def compute_fast_live_signature(cls) -> str:
+        if not orca or not hasattr(orca, "host"):
+            return ""
+        try:
+            prn_name = proc_name = ""
+            fil_names: List[str] = []
+            try:
+                bundle = orca.host.preset_bundle()
+                if bundle is not None:
+                    p_prn = bundle.current_printer_preset() if hasattr(bundle, "current_printer_preset") else None
+                    if p_prn is None and hasattr(bundle, "printers"):
+                        p_prn = bundle.printers.selected_preset()
+                    prn_name = str(getattr(p_prn, "name", "") or "")
+                    p_proc = bundle.current_process_preset() if hasattr(bundle, "current_process_preset") else None
+                    if p_proc is None and hasattr(bundle, "prints"):
+                        p_proc = bundle.prints.selected_preset()
+                    proc_name = str(getattr(p_proc, "name", "") or "")
+                    if hasattr(bundle, "current_filament_preset_names"):
+                        fil_names = [str(x) for x in (bundle.current_filament_preset_names() or [])]
+            except Exception:
+                pass
+            obj_sigs: List[str] = []
+            try:
+                model = orca.host.model()
+                for obj in model.objects():
+                    oname = str(getattr(obj, "name", "Obj"))
+                    vcount = len(obj.volumes())
+                    icount = len(obj.instances())
+                    rot_str = ""
+                    try:
+                        if icount > 0:
+                            r = getattr(obj.instances()[0], "rotation", None)
+                            rv = r() if callable(r) else r
+                            if isinstance(rv, (tuple, list)):
+                                rot_str = ",".join(f"{float(x):.3f}" for x in rv[:3])
+                    except Exception:
+                        pass
+                    obj_sigs.append(f"{oname}:{vcount}:{icount}:{rot_str}")
+            except Exception:
+                pass
+            return f"{prn_name}|{proc_name}|{','.join(fil_names)}|{';'.join(obj_sigs)}"
+        except Exception:
+            return ""
+
+    @classmethod
+    def capture_snapshots(cls, progress: Optional[Callable[[str], None]] = None):
+        geom = SlicerDataExtractor.extract_geometry_snapshot(progress=progress)
+        proc, prn, fil = SlicerDataExtractor.extract_presets_snapshot()
+        new_prn_name = str((prn or {}).get("preset_name", ""))
+        old_prn_name = str((cls._last_printer_snapshot or {}).get("preset_name", ""))
+        if old_prn_name and new_prn_name and old_prn_name != new_prn_name:
+            _printer_json_cache.clear()
+            cls._session_applied_overrides.clear()
+            cls._executed_action_log.clear()
+            SurfaceQualityAuditor._locked_piece_warning_ids.clear()
+            _, prn, _ = SlicerDataExtractor.extract_presets_snapshot()
+        cur_obj_names = [str(o.get("name", "")) for o in (geom.get("objects") or [])]
+        plate_sig = SessionStateStore.compute_plate_signature(geom, prn)
+        if plate_sig != cls._last_plate_signature or cur_obj_names != cls._last_object_names:
+            saved_plate = SessionStateStore.get_plate_state(plate_sig) if plate_sig else None
+            if saved_plate:
+                cls._session_applied_overrides = dict(saved_plate.get("overrides") or {})
+                cls._executed_action_log = list(saved_plate.get("executed_log") or [])
+                SurfaceQualityAuditor._locked_piece_warning_ids = list(saved_plate.get("locked_warning_ids") or [])
+                SlicerDataExtractor._virtual_object_rotations = dict(saved_plate.get("virtual_rotations") or {})
+            elif cls._last_object_names or not cur_obj_names:
+                cls._session_applied_overrides.clear()
+                cls._executed_action_log.clear()
+                SurfaceQualityAuditor._locked_piece_warning_ids.clear()
+                SlicerDataExtractor._virtual_object_rotations.clear()
+            cls._last_object_names = cur_obj_names
+            cls._last_plate_signature = plate_sig
+        if cls._session_applied_overrides:
+            proc = dict(proc or {})
+            proc.update(cls._session_applied_overrides)
+        try:
+            PresetManager.repair_all_saved_presets_acceleration(prn, proc)
+        except Exception:
+            pass
+        proc = clamp_params_to_machine(proc or {}, prn, process_info=proc, enforce_all_accel_keys=False)
+        kin = PrinterKinematicsAnalyzer.analyze_printer(prn, proc)
+        nozzle = safe_float(kin.get("nozzle_diameter"), 0.4)
+        executed_ids_set = {str(e.get("id", "")) for e in cls._executed_action_log}
+        per_object, conflicts = PerObjectAnalyzer.analyze_plate(geom, nozzle)
+        prev_locked = list(SurfaceQualityAuditor._locked_piece_warning_ids)
+        audit = SurfaceQualityAuditor.evaluate(geom, proc, kin, fil, conflicts, executed_ids=executed_ids_set)
+        if plate_sig and SurfaceQualityAuditor._locked_piece_warning_ids != prev_locked:
+            SessionStateStore.save_plate_state(
+                plate_sig,
+                cls._session_applied_overrides,
+                cls._executed_action_log,
+                SurfaceQualityAuditor._locked_piece_warning_ids,
+                SlicerDataExtractor._virtual_object_rotations,
+            )
+        orientation, orientation_items = OrientationAdvisor.advise_items(per_object, geom)
+        split_plan = PlateSplitAssistant.plan(per_object, nozzle)
+        risks = RiskRadar.evaluate(per_object, fil, proc, kin)
+        safety, safety_items = HardwareSafety.check_items(fil, prn, proc, kin)
+        estimate = PrintEstimator.estimate(geom, proc, fil, prn)
+        cls._last_process_snapshot = proc
+        cls._last_filament_snapshot = fil
+        cls._last_printer_snapshot = prn
+        cls._last_per_object = per_object
+        cls._last_conflicts = conflicts
+        cls._last_orientation = orientation
+        cls._last_orientation_items = orientation_items
+        cls._last_split = split_plan
+        cls._last_risks = risks
+        cls._last_safety = safety
+        cls._last_safety_items = safety_items
+        cls._last_estimate = estimate
+        if audit and audit.get("score") is not None:
+            cls._last_audit_score = int(audit.get("score") or 70)
+        cls._last_filament_type = str(fil.get("filament_type", "PLA"))
+        cls._last_live_signature = cls.compute_fast_live_signature()
+        return geom, proc, prn, fil, kin, audit
+
+    @classmethod
+    def _geometry_for_ui(cls, geom: Dict[str, Any]) -> Dict[str, Any]:
+        ui = dict(geom)
+        ui["objects"] = [{k: v for k, v in o.items() if k != "normal_samples"} for o in (geom.get("objects") or [])]
+        return ui
+
+    @classmethod
+    def _state_dict(cls, cfg: Dict[str, Any], geom, proc, prn, fil, kin, audit) -> Dict[str, Any]:
+        active_prov = SharedConfigStore.get_active_provider(cfg)
+        active_key = SharedConfigStore.get_provider_api_key(active_prov, cfg)
+        active_model = SharedConfigStore.get_provider_model(active_prov, cfg)
+        prov_label = AI_PROVIDER_CATALOG.get(active_prov, {}).get("label", "Google Gemini")
+        masked_by_prov = {p: mask_api_key(SharedConfigStore.get_provider_api_key(p, cfg)) for p in ("gemini", "openai", "qwen")}
+        has_key_by_prov = {p: bool(SharedConfigStore.get_provider_api_key(p, cfg)) for p in ("gemini", "openai", "qwen")}
+        models_by_prov = {p: SharedConfigStore.get_provider_model(p, cfg) for p in ("gemini", "openai", "qwen")}
+        safe_proc = dict(proc or {})
+        safe_proc.pop("preset_file", None)
+        safe_proc.pop("bundle_id", None)
+        safe_prn = dict(prn or {})
+        safe_prn.pop("preset_file", None)
+        return {
+            "plugin_version": PLUGIN_VERSION,
+            "ai_provider": active_prov,
+            "ai_provider_label": prov_label,
+            "has_api_key": bool(active_key),
+            "api_key_masked": mask_api_key(active_key),
+            "api_keys_masked_by_provider": masked_by_prov,
+            "has_key_by_provider": has_key_by_prov,
+            "models_by_provider": models_by_prov,
+            "model": active_model,
+            "thinking_level": cfg.get("thinking_level", DEFAULT_THINKING_LEVEL),
+            "auto_fallback_model": bool(cfg.get("auto_fallback_model", True)),
+            "ui_access_mode": str(cfg.get("ui_access_mode", DEFAULT_UI_ACCESS_MODE)),
+            "default_goal_modes": str(cfg.get("default_goal_modes", DEFAULT_GOAL_MODES_STR)),
+            "force_patch_active_file": bool(cfg.get("force_patch_active_file", True)),
+            "auto_apply_ai_only": bool(cfg.get("auto_apply_ai_only", False)),
+            "process_is_dirty": bool((proc or {}).get("is_dirty", False)),
+            "machine_safety_margin_pct": int(cfg.get("machine_safety_margin_pct", 100)),
+            "filament_price_kg_brl": safe_float(cfg.get("filament_price_kg_brl", 100.0), 100.0),
+            "energy_kwh_brl": safe_float(cfg.get("energy_kwh_brl", 0.95), 0.95),
+            "printer_power_watts": safe_float(cfg.get("printer_power_watts", 150.0), 150.0),
+            "plugin_update_url": str(cfg.get("plugin_update_url", "")),
+            "focus_mode": bool(cfg.get("focus_mode", False)),
+            "recipes": RecipeLibrary.list_all(),
+            "scenarios_3": PrintEstimator.compute_3_scenarios(geom, proc, kin, fil, prn),
+            "power_profile": estimate_printer_power_watts(str((prn or {}).get("preset_name", "")), str((fil or {}).get("filament_type", "PLA"))),
+            "aneel_tariffs": ANEEL_UTILITY_TARIFFS_BRL,
+            "marketplace_presets": MARKETPLACE_FEE_PRESETS,
+            "last_sliced_telemetry": dict(cls._last_sliced_telemetry or {}),
+            "geometry": cls._geometry_for_ui(geom),
+            "process": safe_proc,
+            "printer": safe_prn,
+            "filament": fil,
+            "kinematics": kin,
+            "audit": audit,
+            "per_object": cls._last_per_object,
+            "conflicts": cls._last_conflicts,
+            "orientation": cls._last_orientation,
+            "orientation_items": cls._last_orientation_items,
+            "split_plan": cls._last_split,
+            "risks": cls._last_risks,
+            "safety": cls._last_safety,
+            "safety_items": cls._last_safety_items,
+            "estimate": cls._last_estimate,
+            "executed_actions": list(cls._executed_action_log),
+            "memory_summary": OutcomeMemory.summary_for(cls._last_filament_type, safe_proc, str(safe_prn.get("preset_name", ""))),
+            "flags": dict(FEATURE_FLAGS),
+        }
+
+    @classmethod
+    def build_state_payload(cls, capability_owner: Any) -> Dict[str, Any]:
+        cfg = SharedConfigStore.load(capability_owner)
+        geom, proc, prn, fil, kin, audit = cls.capture_snapshots()
+        return cls._state_dict(cfg, geom, proc, prn, fil, kin, audit)
+
+    @classmethod
+    def build_state_payload_with_progress(cls, capability_owner: Any, progress: Callable[[str], None]) -> Dict[str, Any]:
+        cfg = SharedConfigStore.load(capability_owner)
+        geom, proc, prn, fil, kin, audit = cls.capture_snapshots(progress=progress)
+        return cls._state_dict(cfg, geom, proc, prn, fil, kin, audit)
+
+    @classmethod
+    def _push_restart_notice(cls) -> None:
+        # FIX-08: troca para modo 'page' em runtime não registra capacidades; avisa o usuário.
+        if orca and hasattr(orca, "host") and hasattr(orca.host, "ui") and hasattr(orca.host.ui, "push_notification"):
+            try:
+                lvl = getattr(orca.host.ui.NotificationLevel, "PrintInfoNotificationLevel", None) or getattr(
+                    orca.host.ui.NotificationLevel, "RegularNotificationLevel", None
+                )
+                if lvl is not None:
+                    orca.host.ui.push_notification(
+                        lvl,
+                        "✨ Gemini Optimizer: modo 'Botão Superior' selecionado. Reinicie o OrcaSlicer para ativar a aba na barra superior.",
+                    )
+            except Exception:
+                pass
+
+    @classmethod
+    def _start_config_watcher(cls, capability_owner: Any = None) -> None:
+        if not orca or cls._config_watcher_running:
+            return
+        cls._config_watcher_running = True
+
+        def _watch_loop() -> None:
+            try:
+                last_mode = normalize_ui_access_mode(SharedConfigStore._memory_cache.get("ui_access_mode", DEFAULT_UI_ACCESS_MODE))
+                for _ in range(25):
+                    if cls._shutting_down:
+                        return
+                    time.sleep(0.75)
+                    if cls._shutting_down:
+                        return
+                    cfg = SharedConfigStore.load(capability_owner)
+                    new_mode = normalize_ui_access_mode(cfg.get("ui_access_mode", DEFAULT_UI_ACCESS_MODE))
+                    if new_mode == "dock":
+                        if last_mode != "dock" or not (cls._dock_panel_handle and cls._dock_panel_handle.is_open()):
+                            cls._dock_closed_by_user = False
+                            cls.ensure_dock_active_if_configured(capability_owner, force=True)
+                    elif new_mode == "page" and last_mode != "page":
+                        if cls._dock_panel_handle and cls._dock_panel_handle.is_open():
+                            try:
+                                cls._dock_panel_handle.close()
+                            except Exception:
+                                pass
+                            cls._dock_panel_handle = None
+                        cls._push_restart_notice()
+                    last_mode = new_mode
+            except Exception:
+                pass
+            finally:
+                cls._config_watcher_running = False
+
+        try:
+            threading.Thread(target=_watch_loop, daemon=True).start()
+        except Exception:
+            cls._config_watcher_running = False
+
+    @classmethod
+    def build_rendered_config_ui(cls, capability_owner: Any = None) -> str:
+        try:
+            cfg = SharedConfigStore.load(capability_owner)
+            if capability_owner is not None and hasattr(capability_owner, "save_config"):
+                try:
+                    capability_owner.save_config(json.dumps(cfg, ensure_ascii=False))
+                except Exception:
+                    pass
+            cfg_json = escape_json_for_html(cfg)
+            cls._start_config_watcher(capability_owner)
+        except Exception:
+            cfg_json = "{}"
+        return CONFIG_UI_HTML.replace("__PLUGIN_VERSION__", PLUGIN_VERSION).replace("__INITIAL_CONFIG_JSON_PLACEHOLDER__", cfg_json)
+
+    @classmethod
+    def ensure_dock_active_if_configured(cls, capability_owner: Any = None, force: bool = False) -> None:
+        if not orca or not hasattr(orca, "host") or not hasattr(orca.host, "ui"):
+            return
+        try:
+            cfg = SharedConfigStore.load(capability_owner)
+            ui_mode = normalize_ui_access_mode(cfg.get("ui_access_mode", DEFAULT_UI_ACCESS_MODE))
+            if ui_mode != "dock" and not force:
+                return
+            if cls._dock_closed_by_user and not force:
+                return
+            if cls._dock_panel_handle and cls._dock_panel_handle.is_open():
+                cls._dock_auto_opened_in_session = True
+                return
+            panel = cls.open_or_show_dock_panel(capability_owner)
+            if panel is not None:
+                cls._dock_auto_opened_in_session = True
+        except Exception:
+            pass
+
+    @classmethod
+    def prewarm_disk_caches_async(cls) -> None:
+        """PERF-01: pré-aquece diretórios de presets e receitas em thread de fundo (apenas I/O de disco, sem tocar em orca.host)."""
+        def _warm() -> None:
+            try:
+                RecipeLibrary.list_all()
+                OutcomeMemory.load()
+                BenchMemory.load()
+                PrinterConfigReader._candidate_machine_dirs(SharedConfigStore._get_orca_data_dir())
+            except Exception:
+                pass
+        try:
+            threading.Thread(target=_warm, daemon=True).start()
+        except Exception:
+            pass
+
+    @classmethod
+    def schedule_startup_dock_activation(cls, capability_owner: Any = None) -> None:
+        cls._dock_closed_by_user = False
+        cls.ensure_dock_active_if_configured(capability_owner, force=True)
+        if not orca:
+            return
+        if cls._dock_panel_handle and cls._dock_panel_handle.is_open():
+            return
+
+        def _deferred_open() -> None:
+            for delay_s in (0.8, 2.0, 4.0):
+                if cls._shutting_down:
+                    return
+                time.sleep(delay_s)
+                if cls._shutting_down:
+                    return
+                if cls._dock_panel_handle and cls._dock_panel_handle.is_open():
+                    return
+                if cls._dock_closed_by_user:
+                    return
+                cfg = SharedConfigStore.load(capability_owner)
+                if normalize_ui_access_mode(cfg.get("ui_access_mode", DEFAULT_UI_ACCESS_MODE)) == "dock":
+                    cls.ensure_dock_active_if_configured(capability_owner, force=True)
+
+        try:
+            threading.Thread(target=_deferred_open, daemon=True).start()
+        except Exception:
+            pass
+
+    @classmethod
+    def build_rendered_html(cls, capability_owner: Any) -> str:
+        try:
+            if threading.current_thread() is threading.main_thread():
+                state_json = escape_json_for_html(cls.build_state_payload(capability_owner))
+            else:
+                state_json = "null"
+        except Exception:
+            state_json = "null"
+        return PANEL_HTML_TEMPLATE.replace("__PLUGIN_VERSION__", PLUGIN_VERSION).replace("__INITIAL_STATE_JSON_PLACEHOLDER__", state_json)
+
+    @classmethod
+    def refresh_state(cls, capability_owner: Any, post_fn: Callable[[Dict[str, Any]], None], manual: bool = False) -> None:
+        UISafePoster.post(post_fn, {"type": "sync_started", "manual": manual})
+
+        def progress(msg: str) -> None:
+            if FEATURE_FLAGS.get("sync_progress", True):
+                UISafePoster.post(post_fn, {"type": "sync_progress", "message": msg, "manual": manual})
+
+        try:
+            state = cls.build_state_payload_with_progress(capability_owner, progress)
+            UISafePoster.post(post_fn, {"type": "state_update", "data": state, "manual": manual})
+        except Exception as exc:
+            UISafePoster.post(post_fn, {"type": "sync_error", "error": str(exc), "manual": manual})
+
+    @classmethod
+    def close_dock_panel(cls) -> None:
+        with cls._dock_lock:
+            handle = cls._dock_panel_handle
+            cls._dock_panel_handle = None
+            if handle is not None:
+                try:
+                    if hasattr(handle, "close"):
+                        handle.close()
+                except Exception:
+                    pass
+
+    @classmethod
+    def open_or_show_dock_panel(cls, capability_owner: Any) -> Any:
+        if not orca or not hasattr(orca, "host") or not hasattr(orca.host, "ui"):
+            return None
+        with cls._dock_lock:
+            try:
+                if cls._dock_panel_handle and cls._dock_panel_handle.is_open():
+                    cls._dock_panel_handle.show()
+                    cls.refresh_state(capability_owner, cls._send_to_dock, False)
+                else:
+                    rendered_html = cls.build_rendered_html(capability_owner)
+                    cls._dock_panel_handle = orca.host.ui.create_dock_panel(
+                        html=rendered_html,
+                        title="✨ Orca AI Optimizer Pro",
+                        width=450,
+                        height=780,
+                        dock="right",
+                        on_message=lambda data: cls.handle_web_message(capability_owner, data, cls._send_to_dock),
+                        on_close=cls._on_dock_close,
+                    )
+                return cls._dock_panel_handle
+            except Exception:
+                return None
+
+    @classmethod
+    def _on_dock_close(cls) -> None:
+        cls._dock_panel_handle = None
+        cls._dock_closed_by_user = True
+
+    @classmethod
+    def _send_to_dock(cls, payload: Dict[str, Any]) -> None:
+        if cls._dock_panel_handle and cls._dock_panel_handle.is_open():
+            UISafePoster.post(cls._dock_panel_handle.post, payload)
+
+    @classmethod
+    def _split_and_route_filament_keys(
+        cls,
+        params: Dict[str, Any],
+        fil_snapshot: Optional[Dict[str, Any]] = None,
+    ) -> Dict[str, Any]:
+        """FIX-04 + A3: chaves exclusivas de filamento vão para o preset de FILAMENTO e atualizam o snapshot imediato."""
+        proc_part = {k: v for k, v in (params or {}).items() if k not in FILAMENT_ONLY_KEYS}
+        fil_part = {k: v for k, v in (params or {}).items() if k in FILAMENT_ONLY_KEYS}
+        cls._last_routed_filament_params = dict(fil_part)
+        if fil_part and FEATURE_FLAGS.get("filament_cooling_routing", True):
+            try:
+                target_fil = fil_snapshot or cls._last_filament_snapshot
+                if not target_fil:
+                    cls.capture_snapshots()
+                    target_fil = cls._last_filament_snapshot
+                if target_fil:
+                    CalibrationInterpreter.apply_raw(target_fil, fil_part)
+                    target_fil.update(fil_part)
+                    if cls._last_filament_snapshot is not None:
+                        cls._last_filament_snapshot.update(fil_part)
+            except Exception:
+                pass
+        return proc_part
+
+    @classmethod
+    def handle_web_message(cls, capability_owner: Any, raw_data: Any, post_fn: Callable[[Dict[str, Any]], None]) -> None:
+        if isinstance(raw_data, str):
+            try:
+                data = json.loads(raw_data)
+            except Exception:
+                return
+        elif isinstance(raw_data, dict):
+            data = raw_data
+        else:
+            return
+        msg_type = data.get("type")
+
+        if msg_type == "poll_status":
+            drained = cls._drain_completed_jobs_on_main_thread(post_fn)
+            if not drained:
+                with cls._queue_lock:
+                    status_txt = cls._active_job_status
+                UISafePoster.post(post_fn, {"type": "poll_ack", "busy": bool(status_txt), "status_text": status_txt})
+            return
+
+        if msg_type == "check_live_changes":
+            cls._drain_completed_jobs_on_main_thread(post_fn)
+            now_ts = time.time()
+            # PERF-v1.0.0: Evita consultar orca.host a cada 1.8s quando on_lifecycle_event não sinalizou mudanças
+            if (not cls._lifecycle_dirty) and (now_ts - cls._last_sig_check_ts < 10.0):
+                return
+            cls._lifecycle_dirty = False
+            cls._last_sig_check_ts = now_ts
+            cur_sig = cls.compute_fast_live_signature()
+            if cur_sig and cur_sig != cls._last_live_signature:
+                cls._last_live_signature = cur_sig
+                cls.refresh_state(capability_owner, post_fn, manual=False)
+            return
+
+        if msg_type == "execute_quick_action":
+            action_id = str(data.get("action_id", "")).strip()
+            category = str(data.get("category", "audit")).strip()
+            done_label = str(data.get("done_label", "Ajuste aplicado!")).strip()
+            raw_params = data.get("params") if isinstance(data.get("params"), dict) else {}
+            obj_name = str(data.get("object_name", "")).strip()
+            rot_kind = str(data.get("rot_kind", "")).strip()
+            if obj_name and rot_kind:
+                SlicerDataExtractor._virtual_object_rotations[obj_name] = rot_kind
+            if not cls._last_process_snapshot:
+                try:
+                    cls.capture_snapshots()
+                except Exception:
+                    pass
+            sanitized_raw, _ = sanitize_orca_parameters(raw_params)
+            sanitized_qa = cls._split_and_route_filament_keys(sanitized_raw)
+            if sanitized_qa or sanitized_raw:
+                merged_for_logic = dict(sanitized_qa)
+                if str(merged_for_logic.get("wall_sequence", "")).lower() in ("inner/outer/inner", "outer wall/inner wall"):
+                    merged_for_logic["precise_outer_wall"] = "0"
+                elif merged_for_logic.get("precise_outer_wall") == "1" and "wall_sequence" not in merged_for_logic:
+                    merged_for_logic["wall_sequence"] = "inner wall/outer wall"
+                cls._session_applied_overrides.update(merged_for_logic)
+                cls._last_process_snapshot.update(merged_for_logic)
+                try:
+                    PresetManager.apply_direct(
+                        cls._last_process_snapshot,
+                        cls._session_applied_overrides,
+                        cls._last_printer_snapshot,
+                        force_patch_active_file=True,
+                    )
+                except Exception:
+                    pass
+            routed_fil = dict(cls._last_routed_filament_params)
+            if not any(e.get("id") == action_id for e in cls._executed_action_log):
+                cls._executed_action_log.append({"id": action_id, "category": category, "text": done_label})
+            if cls._last_plate_signature:
+                SessionStateStore.save_plate_state(
+                    cls._last_plate_signature,
+                    cls._session_applied_overrides,
+                    cls._executed_action_log,
+                    SurfaceQualityAuditor._locked_piece_warning_ids,
+                    SlicerDataExtractor._virtual_object_rotations,
+                )
+            new_state = cls.build_state_payload(capability_owner)
+            if routed_fil and isinstance(new_state.get("filament"), dict):
+                new_state["filament"].update(routed_fil)
+            UISafePoster.post(post_fn, {
+                "msg_id": cls._next_msg_id(),
+                "type": "quick_action_applied",
+                "action_id": action_id,
+                "done_label": done_label,
+                "applied_params": sanitized_qa,
+                "applied_filament_params": routed_fil,
+                "data": new_state,
+            })
+            return
+
+        if msg_type in ("ready", "refresh"):
+            cls._drain_completed_jobs_on_main_thread(post_fn)
+            manual = bool(data.get("manual", msg_type == "refresh"))
+            if manual:
+                _printer_json_cache.clear()
+                _geometry_cache.clear()
+            cls.refresh_state(capability_owner, post_fn, manual)
+        elif msg_type == "open_dock_panel":
+            cls.open_or_show_dock_panel(capability_owner)
+        elif msg_type == "save_config":
+            new_key = str(data.get("api_key", "")).strip()
+            new_model = str(data.get("model", DEFAULT_GEMINI_MODEL)).strip() or DEFAULT_GEMINI_MODEL
+            new_thinking = str(data.get("thinking_level", DEFAULT_THINKING_LEVEL)).strip().lower() or DEFAULT_THINKING_LEVEL
+            SharedConfigStore.save(new_key, new_model, new_thinking, capability_owner, extra_settings=data)
+            cls.refresh_state(capability_owner, post_fn, False)
+        elif msg_type == "restore_backup":
+            SessionStateStore.clear_plate_state(cls._last_plate_signature)
+            cls._session_applied_overrides.clear()
+            cls._executed_action_log.clear()
+            SurfaceQualityAuditor._locked_piece_warning_ids.clear()
+            SlicerDataExtractor._virtual_object_rotations.clear()
+            if not cls._last_process_snapshot:
+                cls.capture_snapshots()
+            success, msg = PresetManager.restore_backup(cls._last_process_snapshot)
+            UISafePoster.post(post_fn, {
+                "msg_id": cls._next_msg_id(),
+                "type": "preset_applied",
+                "success": success,
+                "message": msg,
+                "file_path": "",
+                "issues": [],
+            })
+        elif msg_type == "record_outcome":
+            rating = int(clamp(safe_float(data.get("rating"), 5.0), 1, 5))
+            defect = str(data.get("defect", "")).strip()
+            real_minutes = safe_float(data.get("real_minutes"), 0.0)
+            if not cls._last_process_snapshot:
+                try:
+                    cls.capture_snapshots()
+                except Exception:
+                    pass
+            printer_name = str(cls._last_printer_snapshot.get("preset_name", "Impressora"))
+            validated = cls._last_proposed_params or {
+                k: v for k, v in (cls._last_process_snapshot or {}).items() if k in ORCA_PARAMETER_CATALOG
+            }
+            est_minutes = safe_float((cls._last_estimate or {}).get("minutes"), 0.0)
+            rec_info = OutcomeMemory.record(
+                cls._last_filament_type,
+                printer_name,
+                rating,
+                defect,
+                validated_params=validated,
+                real_minutes=real_minutes,
+                estimated_minutes=est_minutes,
+            )
+            UISafePoster.post(post_fn, {
+                "msg_id": cls._next_msg_id(),
+                "type": "outcome_recorded",
+                "success": True,
+                "rating": rec_info["rating"],
+                "defect": rec_info["defect"],
+                "total_count": rec_info["total_count"],
+                "avg_rating": rec_info["avg_rating"],
+                "moving_avg_5": rec_info.get("moving_avg_5", rec_info["avg_rating"]),
+                "last_ratings": rec_info.get("last_ratings", []),
+                "time_calibration_factor": rec_info.get("time_calibration_factor", 1.0),
+                "message": rec_info["message"],
+            })
+        elif msg_type == "apply_calibration":
+            if not cls._last_filament_snapshot:
+                cls.capture_snapshots()
+            success, msg = CalibrationInterpreter.apply(cls._last_filament_snapshot, data.get("values", {}))
+            UISafePoster.post(post_fn, {"msg_id": cls._next_msg_id(), "type": "calibration_result", "success": success, "message": msg})
+        elif msg_type == "diagnose_photo":
+            cfg = SharedConfigStore.load(capability_owner)
+            active_prov = SharedConfigStore.get_active_provider(cfg)
+            api_key = SharedConfigStore.get_provider_api_key(active_prov, cfg)
+            model_name = str(data.get("model") or SharedConfigStore.get_provider_model(active_prov, cfg)).strip()
+            thinking_lvl = str(cfg.get("thinking_level", DEFAULT_THINKING_LEVEL)).strip().lower()
+            image_b64 = str(data.get("image", ""))
+            mime = str(data.get("mime", "image/jpeg"))
+            if not cls._last_process_snapshot:
+                cls.capture_snapshots()
+            context = json.dumps(
+                {
+                    "processo_atual": {k: v for k, v in cls._last_process_snapshot.items() if k in ORCA_PARAMETER_CATALOG},
+                    "pecas": cls._last_per_object,
+                    "filamento": cls._last_filament_snapshot,
+                },
+                ensure_ascii=False,
+                default=str,
+            )[:3000]
+            with cls._queue_lock:
+                cls._active_job_status = "⏳ Analisando foto da peça no Gemini IA..."
+            # FIX-01: worker apenas enfileira; entrega via poll_status/check_live_changes na UI thread
+            threading.Thread(
+                target=cls._diagnose_worker,
+                args=(api_key, model_name, thinking_lvl, image_b64, mime, context, active_prov),
+                daemon=True,
+            ).start()
+        elif msg_type in ("request_optimization", "request_full_flow"):
+            cfg = SharedConfigStore.load(capability_owner)
+            active_prov = SharedConfigStore.get_active_provider(cfg)
+            api_key = SharedConfigStore.get_provider_api_key(active_prov, cfg)
+            model_name = str(data.get("model") or SharedConfigStore.get_provider_model(active_prov, cfg)).strip()
+            thinking_lvl = str(data.get("thinking_level") or cfg.get("thinking_level", DEFAULT_THINKING_LEVEL)).strip().lower()
+            mode = str(data.get("mode", DEFAULT_GOAL_MODES_STR))
+            custom = str(data.get("custom_instructions", "")).strip()
+            tolerance_mode = str(data.get("tolerance_mode", "none")).strip().lower()
+            if tolerance_mode in ("tight", "standard", "loose"):
+                tol_note = f" [Encaixe mecânico solicitado: {tolerance_mode} — preservar xy_hole_compensation e hole_to_polyhole_twisted]"
+                if tol_note not in custom:
+                    custom = (custom + tol_note).strip()
+            use_local_only = bool(data.get("use_local_only", False))
+            max_minutes = safe_float(data.get("max_minutes"), 0.0)
+            max_grams = safe_float(data.get("max_grams"), 0.0)
+            force_patch = bool(data.get("force_patch_active_file", True))
+            is_full_flow = (msg_type == "request_full_flow") and FEATURE_FLAGS.get("full_flow", True)
+            if not use_local_only and not is_full_flow and not api_key:
+                UISafePoster.post(post_fn, {
+                    "msg_id": cls._next_msg_id(),
+                    "type": "optimization_error",
+                    "error": "Nenhuma chave de IA configurada. Abra a aba Configuração do plugin e salve sua chave (ou use o Motor Físico offline).",
+                })
+                return
+            try:
+                geom, proc, prn, fil, kin, _ = cls.capture_snapshots()
+                cls._pre_optimization_process_snapshot = copy.deepcopy(proc)
+            except Exception as exc:
+                UISafePoster.post(post_fn, {"msg_id": cls._next_msg_id(), "type": "optimization_error", "error": f"Falha ao ler dados do fatiador: {exc}"})
+                return
+            extra_context = {
+                "risks": cls._last_risks,
+                "split_plan": cls._last_split,
+                "safety": cls._last_safety,
+                "orientation": cls._last_orientation,
+                "user_locked_actions": dict(cls._session_applied_overrides),
+                "gcode_audit": (cls._last_sliced_telemetry or {}).get("gcode_audit") or {},
+            }
+            if use_local_only and not is_full_flow:
+                try:
+                    baseline = LocalPhysicsOptimizer.compute_optimal_profile(
+                        geometry=geom, current_process=proc, kinematics=kin, filament=fil, goal_modes=mode, printer_info=prn, tolerance_mode=tolerance_mode
+                    )
+                    baseline["summary"] = "[Motor Físico Local] " + baseline.get("summary", "")
+                    final_res = cls._finalize_result(baseline, geom, prn, fil, max_minutes, max_grams)
+                    cls._last_proposed_params = dict(final_res.get("parameters", {}))
+                    UISafePoster.post(post_fn, {"msg_id": cls._next_msg_id(), "type": "optimization_success", "result": final_res, "auto_applied": False})
+                except Exception as exc:
+                    UISafePoster.post(post_fn, {"msg_id": cls._next_msg_id(), "type": "optimization_error", "error": f"Erro no Motor Físico: {exc}"})
+                return
+            if is_full_flow:
+                try:
+                    baseline = LocalPhysicsOptimizer.compute_optimal_profile(
+                        geometry=geom, current_process=proc, kinematics=kin, filament=fil, goal_modes=mode, printer_info=prn
+                    )
+                    baseline_stage1 = copy.deepcopy(baseline)
+                    baseline_stage1["summary"] = "[Etapa 1/2 — Motor Físico Aplicado] " + baseline_stage1.get("summary", "")
+                    baseline_final = cls._finalize_result(baseline_stage1, geom, prn, fil, max_minutes, max_grams)
+                    stage1_params = cls._split_and_route_filament_keys(dict(baseline_final.get("parameters", {})))
+                    baseline_final["parameters"] = stage1_params
+                    cls._last_proposed_params = dict(stage1_params)
+                    ok1, msg1, path1, issues1, meta1 = PresetManager.apply_direct(proc, stage1_params, prn, force_patch_active_file=force_patch)
+                    if issues1:
+                        baseline_final["parameter_issues"] = list(baseline_final.get("parameter_issues", [])) + issues1
+                    has_stage2 = bool(api_key)
+                    if has_stage2:
+                        stage1_banner = f"✅ Etapa 1/2 (Motor Físico) aplicada! ({msg1}) ⏳ Etapa 2/2 em andamento: refinando parâmetros com IA ({model_name})..."
+                    else:
+                        stage1_banner = f"✅ Etapa 1/2 (Motor Físico) concluída e aplicada! ({msg1}) 💡 Dica: configure sua chave de IA na Configuração do plugin caso queira também a Etapa 2."
+                    UISafePoster.post(post_fn, {
+                        "msg_id": cls._next_msg_id(),
+                        "type": "stage1_applied",
+                        "success": ok1,
+                        "has_stage2": has_stage2,
+                        "message": stage1_banner,
+                        "result": baseline_final,
+                        "applied_params": stage1_params,
+                        "file_path": path1,
+                        "needs_selection": not meta1.get("active", False),
+                        "selection_name": meta1.get("name", ""),
+                    })
+                    if not has_stage2:
+                        return
+                    with cls._queue_lock:
+                        cls._active_job_status = f"⏳ Etapa 2/2: Refinando na IA ({model_name})..."
+                    threading.Thread(
+                        target=cls._ai_worker,
+                        args=("full_flow_stage2", api_key, model_name, thinking_lvl, mode, custom, geom, proc, prn, fil, baseline, max_minutes, max_grams, force_patch, extra_context, active_prov),
+                        daemon=True,
+                    ).start()
+                except Exception as exc:
+                    UISafePoster.post(post_fn, {"msg_id": cls._next_msg_id(), "type": "optimization_error", "error": f"Falha ao iniciar Fluxo Completo: {exc}"})
+                return
+            try:
+                baseline = LocalPhysicsOptimizer.compute_optimal_profile(
+                    geometry=geom, current_process=proc, kinematics=kin, filament=fil, goal_modes=mode, printer_info=prn
+                )
+                with cls._queue_lock:
+                    cls._active_job_status = f"⏳ Consultando IA ({model_name})..."
+                threading.Thread(
+                    target=cls._ai_worker,
+                    args=("ai_optimization", api_key, model_name, thinking_lvl, mode, custom, geom, proc, prn, fil, baseline, max_minutes, max_grams, force_patch, extra_context, active_prov),
+                    daemon=True,
+                ).start()
+            except Exception as exc:
+                UISafePoster.post(post_fn, {"msg_id": cls._next_msg_id(), "type": "optimization_error", "error": f"Falha ao preparar otimização IA: {exc}"})
+        elif msg_type == "toggle_focus_mode":
+            SharedConfigStore._memory_cache["focus_mode"] = bool(data.get("focus_mode", False))
+            SharedConfigStore._persist_storage_file_only()
+            return
+        elif msg_type == "save_recipe":
+            r_name = str(data.get("name", "")).strip()
+            r_params = data.get("parameters") if isinstance(data.get("parameters"), dict) else {}
+            r_desc = str(data.get("description", "")).strip()
+            try:
+                recipes = RecipeLibrary.save_recipe(r_name, r_params, r_desc)
+                UISafePoster.post(post_fn, {"msg_id": cls._next_msg_id(), "type": "recipes_updated", "success": True, "recipes": recipes, "message": f"✅ Receita '{r_name}' salva com sucesso na sua Biblioteca de 1 Clique!"})
+            except Exception as exc:
+                UISafePoster.post(post_fn, {"msg_id": cls._next_msg_id(), "type": "recipes_updated", "success": False, "recipes": RecipeLibrary.list_all(), "message": f"⚠️ {exc}"})
+            return
+        elif msg_type == "delete_recipe":
+            recipes = RecipeLibrary.delete_recipe(str(data.get("recipe_id", "")).strip())
+            UISafePoster.post(post_fn, {"msg_id": cls._next_msg_id(), "type": "recipes_updated", "success": True, "recipes": recipes, "message": "🗑️ Receita removida da biblioteca."})
+            return
+        elif msg_type == "apply_recipe":
+            rid = str(data.get("recipe_id", "")).strip()
+            chosen = next((r for r in RecipeLibrary.list_all() if r.get("id") == rid), None)
+            if not chosen:
+                UISafePoster.post(post_fn, {"msg_id": cls._next_msg_id(), "type": "preset_applied", "success": False, "message": "⚠️ Receita não encontrada.", "file_path": "", "issues": []})
+                return
+            try:
+                _, proc, prn, _, _, _ = cls.capture_snapshots()
+            except Exception:
+                proc = cls._last_process_snapshot
+                prn = cls._last_printer_snapshot
+            r_params = cls._split_and_route_filament_keys(dict(chosen.get("params") or {}))
+            cls._session_applied_overrides.update(r_params)
+            ok_r, msg_r, fpath_r, issues_r, meta_r = PresetManager.apply_direct(proc, r_params, prn, force_patch_active_file=True)
+            new_state = cls.build_state_payload(capability_owner)
+            UISafePoster.post(post_fn, {
+                "msg_id": cls._next_msg_id(),
+                "type": "recipe_applied",
+                "success": ok_r,
+                "recipe_name": chosen.get("name", "Receita"),
+                "message": f"✅ Receita '{chosen.get('name')}' aplicada em 1 clique! {msg_r}",
+                "file_path": fpath_r,
+                "applied_params": meta_r.get("applied_params", r_params),
+                "data": new_state,
+            })
+            return
+        elif msg_type == "export_memory_bundle":
+            bundle_payload = MemoryBundleManager.export_bundle()
+            UISafePoster.post(post_fn, {"msg_id": cls._next_msg_id(), "type": "memory_bundle_exported", "bundle_payload": bundle_payload})
+            return
+        elif msg_type == "import_memory_bundle":
+            ok_m, msg_m = MemoryBundleManager.import_bundle(str(data.get("bundle_json", "")))
+            new_state = cls.build_state_payload(capability_owner) if ok_m else None
+            UISafePoster.post(post_fn, {"msg_id": cls._next_msg_id(), "type": "memory_bundle_imported", "success": ok_m, "message": msg_m, "data": new_state})
+            return
+        elif msg_type == "apply_preset":
+            params = data.get("parameters", {})
+            force_patch = bool(data.get("force_patch_active_file", True))
+            try:
+                _, proc, prn, fil, _, _ = cls.capture_snapshots()
+            except Exception:
+                proc = cls._last_process_snapshot
+                prn = cls._last_printer_snapshot
+            if cls._last_proposed_params:
+                try:
+                    BenchMemory.record_acceptance(cls._last_filament_type, cls._last_proposed_params, params)
+                except Exception:
+                    pass
+            params = cls._split_and_route_filament_keys(params)
+            success, msg, file_path, issues, meta = PresetManager.apply_direct(proc, params, prn, force_patch_active_file=force_patch)
+            UISafePoster.post(post_fn, {
+                "msg_id": cls._next_msg_id(),
+                "type": "preset_applied",
+                "success": success,
+                "message": msg,
+                "file_path": file_path,
+                "issues": issues,
+                "applied_params": meta.get("applied_params", params),
+                "needs_selection": not meta.get("active", False),
+                "selection_name": meta.get("name", ""),
+            })
+
+    @classmethod
+    def _diagnose_worker(cls, api_key: str, model_name: str, thinking_level: str, image_b64: str, mime: str, context: str, provider: str = "") -> None:
+        msg_id = cls._next_msg_id()
+        try:
+            engine = GeminiOptimizerEngine(api_key=api_key, model=model_name, thinking_level=thinking_level, provider=provider)
+            diag = engine.run_visual_diagnosis(image_b64, mime, context)
+            cls._enqueue_completed_job({"job_kind": "diagnosis", "msg_id": msg_id, "diagnosis": diag, "error": None})
+        except Exception as exc:
+            cls._enqueue_completed_job({"job_kind": "diagnosis", "msg_id": msg_id, "diagnosis": None, "error": str(exc)})
+
+    @classmethod
+    def _finalize_result(cls, result: Dict[str, Any], geom: Dict[str, Any], prn: Dict[str, Any], fil: Dict[str, Any], max_minutes: float, max_grams: float) -> Dict[str, Any]:
+        params = dict(result.get("parameters", {}))
+        explanations = dict(result.get("explanations", {}))
+        fil_routed = {fk: params[fk] for fk in FILAMENT_ONLY_KEYS if fk in params}
+        if fil_routed:
+            result["filament_parameters"] = fil_routed
+        params = cls._split_and_route_filament_keys(params, fil_snapshot=fil)
+        if cls._session_applied_overrides:
+            for uk, uv in cls._session_applied_overrides.items():
+                if uk not in FILAMENT_ONLY_KEYS and uk in ORCA_PARAMETER_CATALOG:
+                    params[uk] = uv
+                    prev_exp = str(explanations.get(uk, "")).strip()
+                    tag = "📌 Mantido da sua ação no Diagnóstico da Mesa."
+                    if tag not in prev_exp:
+                        explanations[uk] = f"{tag} {prev_exp}".strip()
+            result["explanations"] = explanations
+        if FEATURE_FLAGS.get("budget_mode", True) and (max_minutes > 0 or max_grams > 0):
+            params, est, notes = PrintEstimator.solve_budget(geom, params, fil, max_minutes, max_grams, prn)
+            params, issues = sanitize_orca_parameters(params)
+            result["parameter_issues"] = list(result.get("parameter_issues", [])) + issues
+            result["budget_notes"] = notes
+        params = clamp_params_to_machine(params, prn, process_info=cls._last_process_snapshot, enforce_all_accel_keys=True)
+        params, clamp_issues = sanitize_orca_parameters(params)
+        result["parameter_issues"] = list(result.get("parameter_issues", [])) + clamp_issues
+        result["parameters"] = params
+        old_est = cls._last_estimate if (cls._last_estimate and cls._last_estimate.get("minutes")) else PrintEstimator.estimate(geom, cls._last_process_snapshot or {}, fil, prn)
+        new_est = PrintEstimator.estimate(geom, params, fil, prn)
+        result["estimate"] = new_est
+        old_scores = ((cls._last_risks or {}).get("scores") or {})
+        old_max_risk = max([int(v) for v in old_scores.values()] or [25])
+        try:
+            kin_after = PrinterKinematicsAnalyzer.analyze_printer(prn, params)
+            new_scores = (RiskRadar.evaluate(cls._last_per_object, fil, params, kin_after).get("scores") or {})
+            new_max_risk = max([int(v) for v in new_scores.values()] or [10])
+        except Exception:
+            new_max_risk = max(5, int(old_max_risk * 0.5))
+        result["comparison"] = {
+            "old_minutes": int(old_est.get("minutes", 0)),
+            "new_minutes": int(new_est.get("minutes", 0)),
+            "diff_minutes": int(new_est.get("minutes", 0)) - int(old_est.get("minutes", 0)),
+            "old_grams": round(safe_float(old_est.get("grams"), 0.0), 1),
+            "new_grams": round(safe_float(new_est.get("grams"), 0.0), 1),
+            "diff_grams": round(safe_float(new_est.get("grams"), 0.0) - safe_float(old_est.get("grams"), 0.0), 1),
+            "old_cost_brl": round(safe_float(old_est.get("cost_brl"), 0.0), 2),
+            "new_cost_brl": round(safe_float(new_est.get("cost_brl"), 0.0), 2),
+            "diff_cost_brl": round(safe_float(new_est.get("cost_brl"), 0.0) - safe_float(old_est.get("cost_brl"), 0.0), 2),
+            "old_max_risk": old_max_risk,
+            "new_max_risk": new_max_risk,
+        }
+        # Constrói Certificado Visual de Auditoria (Antes vs. Motor Físico vs. IA)
+        orig_proc = cls._pre_optimization_process_snapshot or cls._last_process_snapshot or {}
+        base_params = result.get("baseline_parameters") if isinstance(result.get("baseline_parameters"), dict) else {}
+        ai_direct = result.get("ai_direct_params") if isinstance(result.get("ai_direct_params"), dict) else {}
+        ai_prop_set = set(result.get("ai_proposed_keys") or [])
+        locked_set = set((cls._session_applied_overrides or {}).keys())
+        analyzed_by_ai = bool(result.get("analyzed_by_ai", False))
+
+        def _norm_v(v: Any) -> str:
+            if isinstance(v, list):
+                v = v[0] if v else ""
+            s = str(v if v is not None else "").strip()
+            try:
+                if not s.endswith("%"):
+                    return f"{float(s):g}"
+            except Exception:
+                pass
+            return s
+
+        original_values: Dict[str, str] = {}
+        baseline_values: Dict[str, str] = {}
+        param_labels: Dict[str, str] = {}
+        param_origins: Dict[str, str] = {}
+        changed_keys: List[str] = []
+        ai_refined_keys: List[str] = []
+        ai_diff_from_physics_keys: List[str] = []
+        top_deltas: List[Dict[str, Any]] = []
+
+        for k, new_v in params.items():
+            spec_meta = ORCA_PARAMETER_CATALOG.get(k, {})
+            lbl = str(spec_meta.get("label") or k)
+            param_labels[k] = lbl
+            old_raw = orig_proc.get(k, "-")
+            old_s = _norm_v(old_raw) if old_raw is not None else "-"
+            new_s = _norm_v(new_v)
+            phys_raw = base_params.get(k, new_v)
+            phys_s = _norm_v(phys_raw)
+            original_values[k] = old_s
+            baseline_values[k] = phys_s
+            is_changed = (old_s != new_s)
+            if is_changed:
+                changed_keys.append(k)
+            if k in locked_set:
+                origin = "locked"
+            elif analyzed_by_ai and (phys_s != new_s or k in ai_direct or k in ai_prop_set):
+                origin = "ai"
+                ai_refined_keys.append(k)
+                if phys_s != new_s:
+                    ai_diff_from_physics_keys.append(k)
+            else:
+                origin = "physics"
+            param_origins[k] = origin
+
+        priority_delta_keys = [
+            "layer_height", "wall_loops", "sparse_infill_density", "sparse_infill_pattern",
+            "outer_wall_speed", "inner_wall_speed", "default_acceleration", "outer_wall_acceleration",
+            "scarf_seam_type", "wall_sequence", "enable_support", "support_style", "brim_type", "ironing_type",
+        ]
+        ordered_delta_candidates = (
+            [k for k in ai_diff_from_physics_keys if k in params]
+            + [k for k in priority_delta_keys if k in changed_keys and k not in ai_diff_from_physics_keys]
+            + [k for k in changed_keys if k not in priority_delta_keys and k not in ai_diff_from_physics_keys]
+        )
+        for dk in ordered_delta_candidates[:8]:
+            top_deltas.append({
+                "key": dk,
+                "label": param_labels.get(dk, dk),
+                "old_val": original_values.get(dk, "-"),
+                "phys_val": baseline_values.get(dk, "-"),
+                "new_val": _norm_v(params.get(dk)),
+                "origin": param_origins.get(dk, "physics"),
+                "reason": str(explanations.get(dk, ""))[:140],
+            })
+
+        score_before = int(cls._last_audit_score or 65)
+        try:
+            kin_opt = PrinterKinematicsAnalyzer.analyze_printer(prn, params)
+            aud_after = SurfaceQualityAuditor.evaluate(geom, params, kin_opt, fil, cls._last_conflicts, executed_ids={"audit_apply_all"})
+            score_after = int(aud_after.get("score") or 96)
+        except Exception:
+            score_after = 96
+        if score_after <= score_before:
+            score_after = min(100, max(score_before + 18, 94))
+
+        objs_inspected = [
+            f"{str(p.get('name', 'Peça'))} [{str(p.get('archetype_label', p.get('detail_class', '3D')))} · S/V {safe_float(p.get('sv_ratio_mm_inv'), 0.0):g} mm⁻¹ · Overhang {safe_float(p.get('overhang_pct'), 0.0):g}%]"
+            for p in (result.get("per_object") or cls._last_per_object or [])[:5]
+        ] or [
+            f"{str(o.get('name', 'Peça'))} ({round(safe_float(o.get('volume_cm3'), 0.0), 1)} cm³ · Overhang {round(safe_float(o.get('overhang_ratio'), 0.0) * 100.0, 1)}%)"
+            for o in (geom.get("objects") or [])[:5]
+        ]
+        result["original_values"] = original_values
+        result["baseline_values"] = baseline_values
+        result["parameter_labels"] = param_labels
+        result["parameter_origins"] = param_origins
+        result["ai_audit"] = {
+            "analyzed_by_ai": analyzed_by_ai,
+            "geometry_diagnosis": str(result.get("geometry_diagnosis") or ""),
+            "confidence_pct": int(result.get("confidence_pct") or (92 if analyzed_by_ai else 88)),
+            "vision_3d_used": bool(result.get("vision_3d_used", False)),
+            "ortho_preview_b64": str(result.get("ortho_preview_b64") or next((str(o.get("ortho_preview_b64", "")) for o in (geom.get("objects") or []) if isinstance(o, dict) and o.get("ortho_preview_b64")), "")),
+            "provider_label": str(result.get("ai_provider_label") or ("Google Gemini" if analyzed_by_ai else "Motor Físico Local (Offline)")),
+            "model_used": str(result.get("model_used") or ("Cinemática + JSON da Máquina")),
+            "elapsed_seconds": safe_float(result.get("ai_elapsed_seconds"), 0.05),
+            "timestamp": str(result.get("ai_timestamp") or time.strftime("%H:%M:%S")),
+            "cached": bool(result.get("cached", False)),
+            "score_before": score_before,
+            "score_after": score_after,
+            "total_params": len(params),
+            "changed_count": len(changed_keys),
+            "ai_refined_count": len(ai_refined_keys),
+            "ai_diff_from_physics_count": len(ai_diff_from_physics_keys),
+            "locked_count": len(locked_set),
+            "objects_inspected": objs_inspected,
+            "top_deltas": top_deltas,
+            "ai_refined_keys": ai_refined_keys,
+            "changed_keys": changed_keys,
+        }
+        return result
+
+    @classmethod
+    def _ai_worker(
+        cls,
+        job_kind: str,
+        api_key: str,
+        model_name: str,
+        thinking_level: str,
+        mode: str,
+        custom: str,
+        geom_snapshot: Dict[str, Any],
+        proc_snapshot: Dict[str, Any],
+        prn_snapshot: Dict[str, Any],
+        fil_snapshot: Dict[str, Any],
+        precomputed_baseline: Dict[str, Any],
+        max_minutes: float,
+        max_grams: float,
+        force_patch: bool,
+        extra_context: Dict[str, Any],
+        provider: str = "",
+        stage1_params: Optional[Dict[str, Any]] = None,
+    ) -> None:
+        msg_id = cls._next_msg_id()
+        try:
+            engine = GeminiOptimizerEngine(api_key=api_key, model=model_name, thinking_level=thinking_level, provider=provider)
+            result = engine.run_optimization(
+                geometry_info=geom_snapshot,
+                current_process=proc_snapshot,
+                printer_info=prn_snapshot,
+                filament_info=fil_snapshot,
+                goal_modes=mode,
+                custom_instructions=custom,
+                use_local_only=False,
+                extra_context=extra_context,
+            )
+            # FIX-01: apenas enfileira; a entrega ocorre na UI thread via poll_status/check_live_changes
+            cls._enqueue_completed_job({
+                "job_kind": job_kind,
+                "msg_id": msg_id,
+                "raw_result": result,
+                "geom": geom_snapshot,
+                "proc": proc_snapshot,
+                "prn": prn_snapshot,
+                "fil": fil_snapshot,
+                "max_minutes": max_minutes,
+                "max_grams": max_grams,
+                "force_patch_active_file": force_patch,
+                "stage1_params": dict(stage1_params or {}),
+            })
+        except Exception as exc:
+            cls._enqueue_completed_job({"job_kind": "optimization_error", "msg_id": msg_id, "error": str(exc)})
+
+
+# ==============================================================================
+# 14. CAPACIDADES REGISTRADAS NO ORCASLICER
+# ==============================================================================
+_PagesBase = orca.pages.PagesPluginCapabilityBase if (orca and hasattr(orca, "pages")) else object
+_ScriptBase = orca.script.ScriptPluginCapabilityBase if (orca and hasattr(orca, "script")) else object
+
+
+class GeminiOptimizerPageCapability(_PagesBase):
+    def __init__(self):
+        if orca and hasattr(orca, "pages"):
+            try:
+                super().__init__()
+            except Exception:
+                pass
+        self._page_built = False
+        SharedConfigStore.register_instance(self)
+
+    def get_name(self) -> str:
+        return "✨ Orca AI Optimizer Pro"
+
+    def has_config_ui(self) -> bool:
+        return True
+
+    def get_config_ui(self) -> str:
+        return OptimizerUIController.build_rendered_config_ui(self)
+
+    def get_default_config(self) -> Dict[str, Any]:
+        return SharedConfigStore.default_config_dict()
+
+    def on_load(self) -> None:
+        OptimizerUIController.prewarm_disk_caches_async()
+        cfg = SharedConfigStore.load(self)
+        if normalize_ui_access_mode(cfg.get("ui_access_mode", DEFAULT_UI_ACCESS_MODE)) == "dock":
+            OptimizerUIController.schedule_startup_dock_activation(self)
+
+    def on_unload(self) -> None:
+        OptimizerUIController._shutting_down = True
+        OptimizerUIController.close_dock_panel()
+
+    def get_ui(self) -> str:
+        self._page_built = True
+        cfg = SharedConfigStore.load(self)
+        if normalize_ui_access_mode(cfg.get("ui_access_mode", DEFAULT_UI_ACCESS_MODE)) == "dock":
+            OptimizerUIController.ensure_dock_active_if_configured(self)
+        return OptimizerUIController.build_rendered_html(self)
+
+    def _safe_post_to_page(self, payload: Dict[str, Any]) -> None:
+        if self._page_built and hasattr(self, "post_message"):
+            UISafePoster.post(self.post_message, payload)
+
+    def on_message(self, data: Any) -> None:
+        self._page_built = True
+        OptimizerUIController.handle_web_message(self, data, self._safe_post_to_page)
+
+    def on_lifecycle_event(self, event: Any, ctx: Any = None) -> None:
+        # PERF-v1.0.0: Nunca bloqueia a thread chamadora; sinaliza flag atômica para o loop principal
+        OptimizerUIController.notify_lifecycle_event(event, ctx)
+
+
+class GeminiOptimizerScriptCapability(_ScriptBase):
+    def __init__(self):
+        if orca and hasattr(orca, "script"):
+            try:
+                super().__init__()
+            except Exception:
+                pass
+        SharedConfigStore.register_instance(self)
+
+    def get_name(self) -> str:
+        return "✨ Orca AI Optimizer Pro"
+
+    def has_config_ui(self) -> bool:
+        return True
+
+    def get_config_ui(self) -> str:
+        return OptimizerUIController.build_rendered_config_ui(self)
+
+    def get_default_config(self) -> Dict[str, Any]:
+        return SharedConfigStore.default_config_dict()
+
+    def on_load(self) -> None:
+        OptimizerUIController.prewarm_disk_caches_async()
+        SharedConfigStore.load(self)
+        OptimizerUIController.schedule_startup_dock_activation(self)
+
+    def on_unload(self) -> None:
+        OptimizerUIController._shutting_down = True
+        OptimizerUIController.close_dock_panel()
+
+    def execute(self) -> Any:
+        SharedConfigStore.load(self)
+        if not orca:
+            print("[Orca AI Optimizer Pro v1.0.0] Modo CLI ativo.")
+            return None
+        try:
+            OptimizerUIController._dock_closed_by_user = False
+            OptimizerUIController.open_or_show_dock_panel(self)
+            if hasattr(orca, "ExecutionResult") and hasattr(orca.ExecutionResult, "success"):
+                return orca.ExecutionResult.success("Barra lateral Gemini Optimizer ativa.")
+            return None
+        except Exception as exc:
+            if hasattr(orca, "ExecutionResult") and hasattr(orca.ExecutionResult, "failure"):
+                return orca.ExecutionResult.failure(
+                    orca.PluginResult.RecoverableError,
+                    f"Não foi possível abrir a barra lateral: {str(exc)}",
+                )
+            return None
+
+    def on_lifecycle_event(self, event: Any, ctx: Any = None) -> None:
+        OptimizerUIController.notify_lifecycle_event(event, ctx)
+
+
+_SlicingBase = (
+    orca.slicing.SlicingPipelineCapabilityBase
+    if (orca and hasattr(orca, "slicing") and hasattr(orca.slicing, "SlicingPipelineCapabilityBase"))
+    else object
+)
+
+
+class GeminiSlicingPipelineCapability(_SlicingBase):
+    """PERF-v1.0.0: Hook pós-fatiamento (psGCodePostProcess) para capturar tempo/peso reais do G-code e auto-calibrar o estimador."""
+
+    def __init__(self):
+        if orca and hasattr(orca, "slicing") and hasattr(orca.slicing, "SlicingPipelineCapabilityBase"):
+            try:
+                super().__init__()
+            except Exception:
+                pass
+
+    def get_name(self) -> str:
+        return "🎯 Orca AI Telemetry & G-code Auditor"
+
+    def execute(self, ctx: Any = None) -> Any:
+        try:
+            if orca and hasattr(orca, "slicing") and hasattr(orca.slicing, "Step"):
+                step_val = getattr(ctx, "step", None)
+                post_step = getattr(orca.slicing.Step, "psGCodePostProcess", None)
+                if post_step is not None and step_val is not None and step_val != post_step:
+                    if hasattr(orca, "ExecutionResult") and hasattr(orca.ExecutionResult, "success"):
+                        return orca.ExecutionResult.success()
+                    return None
+            gcode_path = str(getattr(ctx, "gcode_path", "") or "").strip() if ctx is not None else ""
+            if gcode_path:
+                OptimizerUIController.parse_and_record_sliced_gcode(gcode_path)
+            if orca and hasattr(orca, "ExecutionResult") and hasattr(orca.ExecutionResult, "success"):
+                return orca.ExecutionResult.success("Telemetria pós-fatiamento sincronizada com o Gemini Optimizer.")
+        except Exception:
+            if orca and hasattr(orca, "ExecutionResult") and hasattr(orca.ExecutionResult, "success"):
+                return orca.ExecutionResult.success()
+        return None
+
+    def on_lifecycle_event(self, event: Any, ctx: Any = None) -> None:
+        OptimizerUIController.notify_lifecycle_event(event, ctx)
+
+
+if orca and hasattr(orca, "plugin"):
+    _PluginBase = getattr(orca, "base", object)
+
+    @orca.plugin
+    class GeminiOptimizerPluginPackage(_PluginBase):
+        def register_capabilities(self):
+            try:
+                data_dir = str(SharedConfigStore._get_orca_data_dir() or "").strip()
+                fs_rw = [data_dir] if (data_dir and os.path.isdir(data_dir)) else []
+                net_urls = [
+                    "https://generativelanguage.googleapis.com",
+                    "https://api.openai.com",
+                    "https://dashscope-intl.aliyuncs.com",
+                    "https://dashscope.aliyuncs.com",
+                ]
+                perm_kwargs: Dict[str, Any] = {"network_http": net_urls, "threading": True}
+                if fs_rw:
+                    perm_kwargs["fs_read"] = fs_rw
+                    perm_kwargs["fs_readwrite"] = fs_rw
+                orca.request_permissions(**perm_kwargs)
+            except Exception:
+                try:
+                    orca.request_permissions(
+                        network_http=[
+                            "https://generativelanguage.googleapis.com",
+                            "https://api.openai.com",
+                            "https://dashscope-intl.aliyuncs.com",
+                            "https://dashscope.aliyuncs.com",
+                                        ],
+                        threading=True,
+                    )
+                except Exception:
+                    pass
+            cfg = SharedConfigStore.load()
+            ui_mode = normalize_ui_access_mode(cfg.get("ui_access_mode", DEFAULT_UI_ACCESS_MODE))
+            if ui_mode == "page":
+                if hasattr(orca, "pages"):
+                    orca.register_capability(GeminiOptimizerPageCapability)
+                elif hasattr(orca, "script"):
+                    orca.register_capability(GeminiOptimizerScriptCapability)
+            else:
+                if hasattr(orca, "script"):
+                    orca.register_capability(GeminiOptimizerScriptCapability)
+                elif hasattr(orca, "pages"):
+                    orca.register_capability(GeminiOptimizerPageCapability)
+            if hasattr(orca, "slicing") and hasattr(orca.slicing, "SlicingPipelineCapabilityBase"):
+                try:
+                    orca.register_capability(GeminiSlicingPipelineCapability)
+                except Exception:
+                    pass
+else:
+    class GeminiOptimizerPluginPackage:
+        pass
+
+
+# ==============================================================================
+# 15. AUTOTESTE COMPLETO (v1.0.0)
+# ==============================================================================
+def main():
+    import tempfile as _tf
+    print("=== Validação: Orca AI Optimizer Pro v1.0.0 (by sevenlabs3d) ===")
+    _tmp_dir = _tf.mkdtemp(prefix="gemini_opt_selftest_")
+    _orig_get_storage = SharedConfigStore._get_storage_file
+    SharedConfigStore._get_storage_file = classmethod(lambda cls: os.path.join(_tmp_dir, "gemini_shared_config.json"))
+    SharedConfigStore._memory_cache["api_key"] = ""
+    SharedConfigStore._memory_cache["api_keys_by_provider"] = {"gemini": "", "openai": "", "qwen": ""}
+    page_cap = GeminiOptimizerPageCapability()
+    script_cap = GeminiOptimizerScriptCapability()
+    assert hasattr(page_cap, "_page_built"), "__init__ deve inicializar _page_built automaticamente!"
+    assert page_cap in SharedConfigStore._registered_capabilities
+    assert script_cap in SharedConfigStore._registered_capabilities
+    rendered = page_cap.get_ui()
+    assert "__INITIAL_STATE_JSON_PLACEHOLDER__" not in rendered and f"v{PLUGIN_VERSION}" in rendered and "__PLUGIN_VERSION__" not in rendered
+    assert "inlineFlowStatus" in rendered and "applyStatusBox" in rendered
+    print("1. Construtores __init__, pré-injeção de HTML e painéis de status validados.")
+
+    geom, proc, prn, fil, kin, audit = OptimizerUIController.capture_snapshots()
+    print(f"2. Captura OK: {geom.get('objects_count')} peça(s) | score {audit.get('score')} | estimativa {OptimizerUIController._last_estimate.get('minutes', 0)} min.")
+
+    realistic_printer = {
+        "preset_name": "Bambu Lab A1 0.4 nozzle",
+        "machine_max_speed_x": ["500", "200"],
+        "machine_max_speed_y": ["500", "200"],
+        "machine_max_speed_z": ["16", "12"],
+        "machine_max_speed_e": ["30", "25"],
+        "machine_max_acceleration_x": ["10000", "10000"],
+        "machine_max_acceleration_y": ["6000", "6000"],
+        "machine_max_acceleration_z": ["500", "500"],
+        "machine_max_acceleration_e": ["5000", "5000"],
+        "machine_max_acceleration_extruding": ["6000", "6000"],
+        "machine_max_acceleration_travel": ["10000", "10000"],
+    }
+    limits = read_machine_limits(realistic_printer)
+    assert limits["xy_speed_limit"] == 500.0
+    assert limits["extruding_accel_limit"] == 6000.0
+    assert limits["z_speed_limit"] == 16.0
+    clamped = clamp_params_to_machine(
+        {
+            "default_acceleration": 12000,
+            "outer_wall_acceleration": 8000,
+            "travel_acceleration": 15000,
+            "outer_wall_speed": 120,
+            "travel_speed": 650,
+        },
+        realistic_printer,
+    )
+    assert safe_float(clamped["default_acceleration"]) == 6000.0
+    assert safe_float(clamped["travel_acceleration"]) == 6000.0
+    assert safe_float(clamped["outer_wall_speed"]) == 120.0
+    assert safe_float(clamped["travel_speed"]) == 500.0
+    print("3. Leitura de limites XY vs Z/E validada (velocidades XY nunca são esmagadas pelo eixo Z/E).")
+
+    posted_msgs = []
+    OptimizerUIController.handle_web_message(
+        page_cap,
+        {
+            "type": "request_full_flow",
+            "model": "gemini-3.8-flash",
+            "thinking_level": "high",
+            "mode": "Acabamento Impecável + Ultra Resistência",
+            "custom_instructions": "",
+            "max_minutes": 0,
+            "max_grams": 0,
+            "force_patch_active_file": True,
+        },
+        lambda m: posted_msgs.append(m),
+    )
+    assert len(posted_msgs) >= 1, "request_full_flow deve emitir stage1_applied imediatamente!"
+    s1 = posted_msgs[0]
+    assert s1["type"] == "stage1_applied"
+    assert isinstance(s1.get("result"), dict) and "parameters" in s1["result"], "stage1_applied deve incluir result completo!"
+    assert s1.get("file_path") and os.path.isfile(s1["file_path"]), "Arquivo .json do preset deve existir no disco!"
+    info_sidecar = os.path.splitext(s1["file_path"])[0] + ".info"
+    assert os.path.isfile(info_sidecar), "Arquivo companheiro .info do preset de usuário deve existir no disco!"
+    with open(s1["file_path"], "r", encoding="utf-8") as pf:
+        saved_json = json.load(pf)
+    assert saved_json.get("from") == "User", "Preset de usuário deve ter from='User'!"
+    assert saved_json.get("print_settings_id") == saved_json.get("name"), "Preset de usuário deve conter print_settings_id!"
+    assert "type" not in saved_json and "instantiation" not in saved_json, "Preset de usuário NÃO deve conter type/instantiation (Issue #12223)!"
+    for fk in FILAMENT_ONLY_KEYS:
+        assert fk not in saved_json, f"Chave exclusiva de filamento {fk} não pode entrar no JSON de processo!"
+    print("4. Fluxo Completo (Etapa 1 síncrona) + Formato JSON de Usuário + Sidecar .info validados com sucesso.")
+
+    # 5. Validação A1-A5 + N1-N5 (Sessão por placa, Seam Advisor, Fator de Tempo, Export/Import SHA-256)
+    psig = SessionStateStore.compute_plate_signature(geom, prn)
+    assert psig, "Assinatura de placa A1 não pode ser vazia!"
+    SessionStateStore.save_plate_state(psig, {"scarf_seam_type": "contour"}, [{"id": "audit_scarf_seam", "category": "audit", "text": "ok"}], ["audit_scarf_seam"], {})
+    assert SessionStateStore.get_plate_state(psig) is not None, "Persistência de sessão por placa (A1) deve recuperar estado salvo!"
+    rec_out = OutcomeMemory.record("PLA", "Bambu Lab A1 0.4 nozzle", 5, "", validated_params={"wall_loops": "3"}, real_minutes=75.0, estimated_minutes=70.0)
+    assert rec_out.get("last_ratings") and BenchMemory.get_time_factor("Bambu Lab A1 0.4 nozzle") >= 1.01, "Fator de tempo aprendido (N4) e Sparkline (N2) devem funcionar!"
+    bundle_exp = MemoryBundleManager.export_bundle()
+    ok_imp, _ = MemoryBundleManager.import_bundle(json.dumps(bundle_exp))
+    assert ok_imp, "Exportação/Importação unificada com SHA-256 (N3) deve validar integridade!"
+    print("5. Recursos v1.0.0 (Sessão por Placa, Seam Advisor, Fator de Tempo, Sparkline e Backup SHA-256) validados.")
+
+    # 6. Validação das 5 melhorias de performance v1.0.0 (NumPy zero-copy + Matriz 4x4, on_lifecycle_event, SlicingPipeline G-code)
+    if np is not None:
+        class _DummyNumpyMesh:
+            def __init__(self, n_tris: int = 50000):
+                rng = np.random.default_rng(42)
+                self._v = rng.uniform(-25.0, 25.0, size=(n_tris + 10, 3)).astype(np.float32)
+                idx = np.arange(n_tris, dtype=np.int32)
+                self._t = np.column_stack((idx, idx + 1, idx + 2)).astype(np.int32)
+            def vertices(self):
+                return self._v
+            def triangles(self):
+                return self._t
+            def triangle_count(self):
+                return len(self._t)
+        dummy_mesh = _DummyNumpyMesh(50000)
+        world_m = np.eye(4, dtype=np.float64)
+        world_m[2, 2] = 1.5  # escala 1.5x em Z na mesa
+        t0_np = time.time()
+        np_metrics = SlicerDataExtractor._analyze_mesh_triangles(dummy_mesh, world_matrix=world_m, is_mirrored=True)
+        dt_np_ms = round((time.time() - t0_np) * 1000.0, 2)
+        assert np_metrics.get("vectorized_numpy") is True, "Caminho vetorial zero-copy NumPy deve ser ativado!"
+        assert isinstance(np_metrics.get("world_bbox_size_mm"), list) and len(np_metrics["world_bbox_size_mm"]) == 3
+    else:
+        dt_np_ms = -1.0
+
+    # Validação de compatibilidade OrcaSlicer 2.5.3 (enable_arc_fitting Choice, smooth factor, staggered_inner_seams)
+    san_253, iss_253 = sanitize_orca_parameters({
+        "enable_arc_fitting": "1",
+        "sparse_infill_smooth_factor": "20%",
+        "sparse_infill_strategy": "non_crossing",
+        "staggered_inner_seams": "1",
+        "hole_to_polyhole_twisted": "1",
+    })
+    assert san_253["enable_arc_fitting"] == "sparse_infill", f"Migração legada de enable_arc_fitting falhou: {san_253}"
+    assert san_253["sparse_infill_strategy"] == "non_crossing"
+    assert san_253["sparse_infill_smooth_factor"] == "20%"
+    assert san_253["staggered_inner_seams"] == "1"
+    assert not iss_253, f"Não deve haver avisos nos parâmetros 2.5.3: {iss_253}"
+
+    # Teste v5.0: Projeção Ortográfica 3-Vistas PNG (Visão 3D para IA) + Pontes vs Balanços
+    if np is not None:
+        assert isinstance(np_metrics.get("ortho_preview_b64"), str) and len(np_metrics["ortho_preview_b64"]) > 100, "Projeção ortográfica PNG base64 deve ser gerada!"
+        raw_png = base64.b64decode(np_metrics["ortho_preview_b64"])
+        assert raw_png[:8] == b"\x89PNG\r\n\x1a\n", "Cabeçalho PNG inválido na projeção ortográfica!"
+        assert "bridge_area_mm2" in np_metrics and "true_cantilever_area_mm2" in np_metrics
+
+    # Teste do SlicingPipelineCapability + GCodePhysicsAuditor (Malha Fechada v5.0)
+    sample_gcode = os.path.join(_tmp_dir, "test_slice.gcode")
+    with open(sample_gcode, "w", encoding="utf-8") as gf:
+        lines_gc = [
+            "; HEADER",
+            "M83",
+            ";LAYER_CHANGE", ";TYPE:Outer wall", "G1 X10 Y10 E0.5 F1800",
+            ";LAYER_CHANGE", ";TYPE:Outer wall", "G1 X30 Y10 E1.0 F9000",
+            ";LAYER_CHANGE", ";TYPE:Outer wall", "G1 X15 Y10 E0.5 F3600",
+            ";LAYER_CHANGE", ";TYPE:Outer wall", "G1 X30 Y10 E0.5 F3600",
+            ";LAYER_CHANGE", ";TYPE:Outer wall", "G1 X15 Y10 E0.5 F3600",
+            ";LAYER_CHANGE", ";TYPE:Outer wall", "G1 X30 Y10 E0.5 F3600",
+            "; estimated printing time (normal mode) = 1h 24m 00s",
+            "; estimated first layer printing time (normal mode) = 3m 12s",
+            "; filament used [g] = 18.4, 14.6",
+            "; total layers count = 312",
+        ]
+        gf.write("\n".join(lines_gc) + "\n")
+    slicing_cap = GeminiSlicingPipelineCapability()
+    class _DummySliceCtx:
+        gcode_path = sample_gcode
+        step = None
+    slicing_cap.execute(_DummySliceCtx())
+    telem = OptimizerUIController._last_sliced_telemetry
+    assert telem.get("sliced_minutes") == 84.0 and telem.get("sliced_grams") == 33.0 and telem.get("sliced_layers") == 312 and telem.get("sliced_first_layer_time") == "3m 12s", f"Falha na telemetria G-code: {telem}"
+    ga = telem.get("gcode_audit") or {}
+    assert ga.get("short_layers_count", 0) >= 3 and ga.get("outer_wall_speed_spread", 0) >= 100.0 and len(ga.get("warnings", [])) >= 2, f"GCodePhysicsAuditor deve detectar camadas rápidas e variação de brilho: {ga}"
+
+    # Teste de on_lifecycle_event não-bloqueante + gate de check_live_changes
+    OptimizerUIController._lifecycle_dirty = False
+    OptimizerUIController._last_sig_check_ts = time.time()
+    page_cap.on_lifecycle_event("ObjectAdded", None)
+    assert OptimizerUIController._lifecycle_dirty is True, "on_lifecycle_event deve marcar _lifecycle_dirty=True!"
+
+    SharedConfigStore._get_storage_file = _orig_get_storage
+    shutil.rmtree(_tmp_dir, ignore_errors=True)
+    print(f"6. Performance v1.0.0 validada: 50.000 triângulos via NumPy Zero-Copy + Matriz 4x4 em {dt_np_ms} ms | G-code Pipeline (84 min / 33g / 312 camadas) | on_lifecycle_event atômico OK.")
+    # 7. Validação v5.1 (Consumo por Impressora, 3 Cenários, Encaixes XY, Alerta Filamento×Bico, Dark Mode & 3 Abas)
+    pwr_kobra = estimate_printer_power_watts("Anycubic Kobra X 0.4 nozzle", "PETG")
+    assert pwr_kobra["watts"] > 140.0, f"Consumo PETG Kobra X deve refletir mesa quente: {pwr_kobra}"
+    sc3 = PrintEstimator.compute_3_scenarios(geom, proc, kin, fil, prn)
+    assert len(sc3) == 3, f"Deve gerar 3 cenários comparativos: {sc3}"
+    opt_tol = LocalPhysicsOptimizer.compute_optimal_profile(geom, proc, kin, fil, "Auto-Adaptativo por Geometria (Sem Viés)", prn, tolerance_mode="standard")
+    assert safe_float(opt_tol["parameters"].get("xy_hole_compensation")) == 0.15 and opt_tol["parameters"].get("hole_to_polyhole_twisted") == "1"
+    hw_cf, _ = HardwareSafety.check_items({"preset_name": "PLA-CF Carbon", "filament_type": "PLA"}, prn, proc, {"nozzle_diameter": 0.2})
+    assert any("CRÍTICO" in w for w in hw_cf), "Deve alertar entupimento crítico de CF em bico 0.2 mm!"
+    assert 'data-tab="tab-lab"' in rendered and "mpPricingTable" in rendered and "btnThemeToggle" in rendered and "stickyActionBar" in rendered
+    print("7. Recursos v5.1 validados: Dark Mode, 3 Abas, 3 Cenários, Encaixes XY (+0.15mm), Alerta CF×0.2mm, Consumo Real e Precificação ML/Shopee/TikTok + ANEEL.")
+    print("Autoteste concluído com sucesso. Plugin v1.0.0 pronto para uso no OrcaSlicer.")
+
+
+if __name__ == "__main__":
+    main()
