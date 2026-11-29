@@ -3,9 +3,9 @@
 # dependencies = ["numpy"]
 # [tool.orcaslicer.plugin]
 # name = "Orca AI Optimizer Pro"
-# description = "Automatically optimizes your print settings for every 3D model using offline 3D geometry physics and Multi-AI (Gemini, ChatGPT, Qwen, Grok) while strictly respecting your printer hardware limits. Includes post-slice G-code quality audits, 3 instant print scenarios (Fast / Balanced / Max Quality), XY fit tolerance control, photo defect diagnosis, print cost & pricing calculator, and 23 languages."
+# description = "Automatically optimizes your print settings for every 3D model using offline 3D geometry physics and Multi-AI (Gemini, ChatGPT, Qwen, Grok, Claude, Ollama) while strictly respecting your printer hardware limits. Includes post-slice G-code quality audits, 3 instant print scenarios (Fast / Balanced / Max Quality), XY fit tolerance control, photo defect diagnosis, print cost & pricing calculator, and 23 languages."
 # author = "sevenlabs3d"
-# version = "1.2.1"
+# version = "1.5.0"
 # ///
 """
 Orca AI Optimizer Pro — v1.1.3 (Multi-Language EN/PT/ES)
@@ -43,7 +43,7 @@ try:
 except ImportError:
     np = None
 
-PLUGIN_VERSION = "1.2.1"
+PLUGIN_VERSION = "1.5.0"
 
 SUPPORTED_UI_LANGUAGES: Dict[str, str] = {
     "en": "English",
@@ -211,13 +211,17 @@ OPENAI_API_URL = "https://api.openai.com/v1/chat/completions"
 QWEN_INTL_API_URL = "https://dashscope-intl.aliyuncs.com/compatible-mode/v1/chat/completions"
 QWEN_CN_API_URL = "https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions"
 GROK_API_URL = "https://api.x.ai/v1/chat/completions"
+CLAUDE_API_URL = "https://api.anthropic.com/v1/messages"
+OLLAMA_API_URL = "http://127.0.0.1:11434/v1/chat/completions"
 ALLOWED_AI_HOSTS = (
     "generativelanguage.googleapis.com",
     "api.openai.com",
     "dashscope-intl.aliyuncs.com",
     "dashscope.aliyuncs.com",
     "api.x.ai",
+    "api.anthropic.com",
 )
+ALLOWED_LOCAL_AI_HOSTS = ("127.0.0.1", "localhost")
 RECIPES_FILE = "gemini_user_recipes.json"
 
 SUPPORTED_GEMINI_MODELS: List[Dict[str, str]] = [
@@ -250,11 +254,24 @@ SUPPORTED_GROK_MODELS: List[Dict[str, str]] = [
     {"id": "grok-2-vision-1212", "label": "Grok 2 Vision (Multimodal / Photo & 3-View)"},
     {"id": "grok-4", "label": "Grok 4 (Latest Flagship)"},
 ]
+SUPPORTED_CLAUDE_MODELS: List[Dict[str, str]] = [
+    {"id": "claude-sonnet-4-5-20250929", "label": "Claude Sonnet 4.5 (Recommended / Vision)"},
+    {"id": "claude-3-7-sonnet-latest", "label": "Claude 3.7 Sonnet (Engineering & Vision)"},
+    {"id": "claude-3-5-haiku-latest", "label": "Claude 3.5 Haiku (Fast & Economical)"},
+]
+SUPPORTED_OLLAMA_MODELS: List[Dict[str, str]] = [
+    {"id": "llama3.2", "label": "Llama 3.2 (Local / Free / Offline)"},
+    {"id": "qwen2.5:14b", "label": "Qwen 2.5 14B (Local Engineering)"},
+    {"id": "deepseek-r1:8b", "label": "DeepSeek R1 8B (Local Reasoning)"},
+    {"id": "llama3.2-vision", "label": "Llama 3.2 Vision (Local Multimodal)"},
+    {"id": "llava", "label": "LLaVA (Local Photo Vision)"},
+]
 AI_PROVIDER_CATALOG: Dict[str, Dict[str, Any]] = {
     "gemini": {"id": "gemini", "label": "Google Gemini", "default_model": "gemini-3.8-flash", "models": SUPPORTED_GEMINI_MODELS, "key_placeholder": "Cole sua chave Google AI Studio (AIza...)", "enabled_v45": True},
     "openai": {"id": "openai", "label": "OpenAI (ChatGPT)", "default_model": "gpt-4o", "models": SUPPORTED_OPENAI_MODELS, "key_placeholder": "Cole sua chave OpenAI (sk-...)", "enabled_v45": True},
     "qwen": {"id": "qwen", "label": "Alibaba Qwen IA (DashScope)", "default_model": "qwen-plus", "models": SUPPORTED_QWEN_MODELS, "key_placeholder": "Cole sua chave Alibaba DashScope (sk-...)", "enabled_v45": True},
-    "claude": {"id": "claude", "label": "Anthropic Claude (Previsto p/ v1.1.3)", "default_model": "claude-3-7-sonnet-latest", "models": [], "key_placeholder": "Disponível em atualização futura", "enabled_v45": False},
+    "claude": {"id": "claude", "label": "Anthropic Claude", "default_model": "claude-sonnet-4-5-20250929", "models": SUPPORTED_CLAUDE_MODELS, "key_placeholder": "Paste your Anthropic API key (sk-ant-...)", "enabled_v45": True},
+    "ollama": {"id": "ollama", "label": "Ollama (Local Offline)", "default_model": "llama3.2", "models": SUPPORTED_OLLAMA_MODELS, "key_placeholder": "No API key needed (local http://127.0.0.1:11434)", "enabled_v45": True},
     "grok": {"id": "grok", "label": "xAI Grok", "default_model": "grok-3", "models": SUPPORTED_GROK_MODELS, "key_placeholder": "Paste your xAI Grok API key (xai-...)", "enabled_v45": True},
 }
 
@@ -752,8 +769,10 @@ class SharedConfigStore:
             "openai": "",
             "qwen": "",
             "grok": "",
+            "claude": "",
+            "ollama": "local",
         },
-        "models_by_provider": {"gemini": DEFAULT_GEMINI_MODEL, "openai": "gpt-4o", "qwen": "qwen-plus", "grok": "grok-3"},
+        "models_by_provider": {"gemini": DEFAULT_GEMINI_MODEL, "openai": "gpt-4o", "qwen": "qwen-plus", "grok": "grok-3", "claude": "claude-sonnet-4-5-20250929", "ollama": "llama3.2"},
         "qwen_base_url": QWEN_INTL_API_URL,
         "focus_mode": False,
         "model": DEFAULT_GEMINI_MODEL,
@@ -774,8 +793,8 @@ class SharedConfigStore:
         return {
             "ai_provider": DEFAULT_AI_PROVIDER,
             "api_key": "",
-            "api_keys_by_provider": {"gemini": "", "openai": "", "qwen": "", "grok": ""},
-            "models_by_provider": {"gemini": DEFAULT_GEMINI_MODEL, "openai": "gpt-4o", "qwen": "qwen-plus", "grok": "grok-3"},
+            "api_keys_by_provider": {"gemini": "", "openai": "", "qwen": "", "grok": "", "claude": "", "ollama": "local"},
+            "models_by_provider": {"gemini": DEFAULT_GEMINI_MODEL, "openai": "gpt-4o", "qwen": "qwen-plus", "grok": "grok-3", "claude": "claude-sonnet-4-5-20250929", "ollama": "llama3.2"},
             "qwen_base_url": QWEN_INTL_API_URL,
             "focus_mode": False,
             "model": DEFAULT_GEMINI_MODEL,
@@ -865,21 +884,15 @@ class SharedConfigStore:
                 return os.path.join(fallback_dir, ".gemini_optimizer_config.json")
         except Exception:
             pass
-        try:
-            home_fallback = os.path.join(os.path.expanduser("~"), ".gemini_orca_optimizer")
-            os.makedirs(home_fallback, exist_ok=True)
-            if os.path.isdir(home_fallback) and os.access(home_fallback, os.W_OK):
-                return os.path.join(home_fallback, ".gemini_optimizer_config.json")
-        except Exception:
-            pass
+
         return None
 
     @classmethod
     def _merge_config_dict(cls, data: Dict[str, Any]) -> None:
         if not isinstance(data, dict):
             return
-        vault = dict(cls._memory_cache.get("api_keys_by_provider") or {"gemini": "", "openai": "", "qwen": "", "grok": ""})
-        models_map = dict(cls._memory_cache.get("models_by_provider") or {"gemini": DEFAULT_GEMINI_MODEL, "openai": "gpt-4o", "qwen": "qwen-plus", "grok": "grok-3"})
+        vault = dict(cls._memory_cache.get("api_keys_by_provider") or {"gemini": "", "openai": "", "qwen": "", "grok": "", "claude": "", "ollama": "local"})
+        models_map = dict(cls._memory_cache.get("models_by_provider") or {"gemini": DEFAULT_GEMINI_MODEL, "openai": "gpt-4o", "qwen": "qwen-plus", "grok": "grok-3", "claude": "claude-sonnet-4-5-20250929", "ollama": "llama3.2"})
         if isinstance(data.get("api_keys_by_provider"), dict):
             for pk, pv in data["api_keys_by_provider"].items():
                 pks = str(pk).strip().lower()
@@ -4537,7 +4550,9 @@ class GeminiOptimizerEngine:
         """Single allow-listed HTTPS JSON-only client for user-initiated AI API requests."""
         parsed = urllib.parse.urlparse(url)
         host = (parsed.hostname or "").lower()
-        if parsed.scheme != "https" or host not in ALLOWED_AI_HOSTS:
+        is_cloud_https = (parsed.scheme == "https" and host in ALLOWED_AI_HOSTS)
+        is_local_ollama = (parsed.scheme == "http" and host in ALLOWED_LOCAL_AI_HOSTS)
+        if not (is_cloud_https or is_local_ollama):
             raise ValueError(f"Blocked non-allowlisted host: {host}")
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8") if payload is not None else None
         req = urllib.request.Request(url, data=body, headers=headers)
@@ -4546,6 +4561,59 @@ class GeminiOptimizerEngine:
         if not isinstance(data, dict):
             raise ValueError("Expected JSON object response from AI endpoint")
         return data
+
+    def _call_claude(
+        self,
+        api_key: str,
+        model_id: str,
+        system_instruction: str,
+        user_prompt: str,
+        image_base64: str = "",
+        mime_type: str = "image/jpeg",
+        timeout: int = 65,
+    ) -> Dict[str, Any]:
+        if not api_key:
+            raise RuntimeError("🔑 No API key configured for Anthropic Claude. Open Configuration and save your key.")
+        headers = {
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+            "x-api-key": api_key,
+            "anthropic-version": "2023-06-01",
+        }
+        fallback_models = [model_id, "claude-sonnet-4-5-20250929", "claude-3-7-sonnet-latest", "claude-3-5-haiku-latest"]
+        dedup_models: List[str] = []
+        for m in fallback_models:
+            if m and m not in dedup_models:
+                dedup_models.append(m)
+        last_err = ""
+        for m_idx, cur_model in enumerate(dedup_models):
+            if m_idx > 0 and not SharedConfigStore._memory_cache.get("auto_fallback_model", True):
+                break
+            user_blocks: List[Dict[str, Any]] = []
+            if image_base64:
+                user_blocks.append({
+                    "type": "image",
+                    "source": {"type": "base64", "media_type": mime_type or "image/jpeg", "data": image_base64},
+                })
+            user_blocks.append({"type": "text", "text": user_prompt})
+            payload = {
+                "model": cur_model,
+                "max_tokens": 4096,
+                "temperature": 0.2,
+                "system": system_instruction,
+                "messages": [{"role": "user", "content": user_blocks}],
+            }
+            try:
+                resp_data = self._https_json_request(CLAUDE_API_URL, headers=headers, payload=payload, timeout=timeout)
+                blocks = resp_data.get("content") or []
+                txt = "\n".join(str(b.get("text", "")) for b in blocks if isinstance(b, dict) and b.get("type") == "text")
+                parsed = self.parse_json_object_from_text(txt)
+                self.last_provider_used = "claude"
+                self.last_model_used = cur_model
+                return parsed
+            except (urllib.error.HTTPError, urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
+                last_err = f"Anthropic Claude ({cur_model}): {exc}"
+        raise RuntimeError(last_err or "Anthropic Claude request failed.")
 
     def _call_openai_or_qwen(
         self,
@@ -4558,10 +4626,14 @@ class GeminiOptimizerEngine:
         mime_type: str = "image/jpeg",
         timeout: int = 65,
     ) -> Dict[str, Any]:
-        prov_label = "ChatGPT (OpenAI)" if provider == "openai" else ("xAI Grok" if provider == "grok" else "Qwen IA (DashScope)")
-        if not api_key:
+        prov_label = "ChatGPT (OpenAI)" if provider == "openai" else ("xAI Grok" if provider == "grok" else ("Ollama (Local)" if provider == "ollama" else "Qwen IA (DashScope)"))
+        if not api_key and provider != "ollama":
             raise RuntimeError(f"🔑 Nenhuma chave de API configurada para {prov_label}. Abra a aba Configuração e salve sua chave.")
-        if provider == "openai":
+        if provider == "ollama":
+            endpoints = [OLLAMA_API_URL]
+            fallback_models = [model_id, "llama3.2", "qwen2.5:14b"]
+            api_key = api_key or "ollama"
+        elif provider == "openai":
             endpoints = [OPENAI_API_URL]
             fallback_models = [model_id, "gpt-4o-mini", "gpt-4o"]
         elif provider == "grok":
@@ -4655,7 +4727,7 @@ class GeminiOptimizerEngine:
     ) -> Optional[Dict[str, Any]]:
         if not SharedConfigStore._memory_cache.get("auto_fallback_model", True):
             return None
-        for alt_prov in ("gemini", "qwen", "openai", "grok"):
+        for alt_prov in ("gemini", "qwen", "openai", "grok", "claude"):
             if alt_prov == self.provider:
                 continue
             alt_key = SharedConfigStore.get_provider_api_key(alt_prov)
@@ -4663,7 +4735,9 @@ class GeminiOptimizerEngine:
                 continue
             alt_model = SharedConfigStore.get_provider_model(alt_prov)
             try:
-                if alt_prov in ("openai", "qwen", "grok"):
+                if alt_prov == "claude":
+                    res = self._call_claude(alt_key, alt_model, system_instruction, user_prompt, image_base64=image_base64, mime_type=mime_type, timeout=timeout)
+                elif alt_prov in ("openai", "qwen", "grok", "ollama"):
                     res = self._call_openai_or_qwen(alt_prov, alt_key, alt_model, system_instruction, user_prompt, image_base64=image_base64, mime_type=mime_type, timeout=timeout)
                 else:
                     alt_engine = GeminiOptimizerEngine(api_key=alt_key, model=alt_model, thinking_level=self.thinking_level, provider="gemini")
@@ -4888,7 +4962,9 @@ class GeminiOptimizerEngine:
         )
         parsed: Optional[Dict[str, Any]] = None
         try:
-            if self.provider in ("openai", "qwen", "grok"):
+            if self.provider == "claude":
+                parsed = self._call_claude(self.api_key, self.model, sys_inst, prompt, image_base64=image_base64, mime_type=mime_type or "image/jpeg", timeout=90)
+            elif self.provider in ("openai", "qwen", "grok", "ollama"):
                 parsed = self._call_openai_or_qwen(self.provider, self.api_key, self.model, sys_inst, prompt, image_base64=image_base64, mime_type=mime_type or "image/jpeg", timeout=90)
             else:
                 payload = {
@@ -5051,7 +5127,9 @@ class GeminiOptimizerEngine:
             ai_res: Optional[Dict[str, Any]] = None
             thought_log = ""
             try:
-                if self.provider in ("openai", "qwen", "grok"):
+                if self.provider == "claude":
+                    ai_res = self._call_claude(self.api_key, self.model, system_instruction, user_prompt, image_base64=ortho_b64, mime_type="image/png", timeout=65)
+                elif self.provider in ("openai", "qwen", "grok", "ollama"):
                     ai_res = self._call_openai_or_qwen(
                         self.provider, self.api_key, self.model, system_instruction, user_prompt,
                         image_base64=ortho_b64, mime_type="image/png", timeout=65,
@@ -6509,7 +6587,8 @@ button.save-btn { width: 100%; background: linear-gradient(135deg, #1d4ed8 0%, #
                 <option value="gemini">✨ Google Gemini (Gratuito / Pago)</option>
                 <option value="openai">🧠 OpenAI — ChatGPT (GPT-4o / o3-mini)</option>
                 <option value="qwen">🚀 Alibaba Qwen IA (Qwen-Plus / Qwen-Max / VL)</option>
-                <option value="claude" disabled>🟣 Anthropic Claude (Em breve)</option>
+                <option value="claude">🟣 Anthropic Claude (Sonnet 4.5 / 3.7 / Haiku)</option>
+                <option value="ollama">🦙 Ollama Local (100% Offline &amp; Free)</option>
                 <option value="grok">⚡ xAI Grok (Grok 3 / Grok 4 / Vision)</option>
             </select>
         </div>
@@ -6642,11 +6721,23 @@ const PROVIDER_CATALOG = {
         { id: "grok-3-mini", label: "grok-3-mini (Fast STEM Reasoning)" },
         { id: "grok-2-vision-1212", label: "grok-2-vision-1212 (Multimodal / Vision)" },
         { id: "grok-4", label: "grok-4 (Latest Flagship)" }
+    ]},
+    claude: { label: "Anthropic Claude", placeholder: "Paste your Anthropic API key (sk-ant-...)", models: [
+        { id: "claude-sonnet-4-5-20250929", label: "claude-sonnet-4-5 (Recommended / Vision)" },
+        { id: "claude-3-7-sonnet-latest", label: "claude-3-7-sonnet-latest (Engineering)" },
+        { id: "claude-3-5-haiku-latest", label: "claude-3-5-haiku-latest (Fast)" }
+    ]},
+    ollama: { label: "Ollama (Local Offline)", placeholder: "No key needed — runs locally at 127.0.0.1:11434", models: [
+        { id: "llama3.2", label: "llama3.2 (Local / Free)" },
+        { id: "qwen2.5:14b", label: "qwen2.5:14b (Local Engineering)" },
+        { id: "deepseek-r1:8b", label: "deepseek-r1:8b (Local Reasoning)" },
+        { id: "llama3.2-vision", label: "llama3.2-vision (Local Vision)" },
+        { id: "llava", label: "llava (Local Photo Vision)" }
     ]}
 };
 
-let apiKeysByProvider = { gemini: "", openai: "", qwen: "", grok: "" };
-let modelsByProvider = { gemini: "gemini-3.8-flash", openai: "gpt-4o", qwen: "qwen-plus", grok: "grok-3" };
+let apiKeysByProvider = { gemini: "", openai: "", qwen: "", grok: "", claude: "", ollama: "local" };
+let modelsByProvider = { gemini: "gemini-3.8-flash", openai: "gpt-4o", qwen: "qwen-plus", grok: "grok-3", claude: "claude-sonnet-4-5-20250929", ollama: "llama3.2" };
 let activeProvider = "gemini";
 
 function normalizeMode(raw) {
@@ -7325,10 +7416,13 @@ button.quick-action-btn:disabled { opacity: 0.6; cursor: not-allowed; }
                 </div>
             </div>
             <div>
-                <label class="secondary-btn" style="display:block; text-align:center; font-size:10px; padding:4px 6px; margin:0; cursor:pointer;">
-                    <span id="lblUploadProdImg">📦 Product Photo</span>
-                    <input type="file" id="prcProdImgInput" accept="image/*" style="display:none;">
-                </label>
+                <div style="display:flex; gap:4px;">
+                    <label class="secondary-btn" style="flex:1; text-align:center; font-size:10px; padding:4px 5px; margin:0; cursor:pointer;">
+                        <span id="lblUploadProdImg">📦 Photo</span>
+                        <input type="file" id="prcProdImgInput" accept="image/*" style="display:none;">
+                    </label>
+                    <button type="button" class="secondary-btn" id="btnUsePlate3dImg" style="font-size:10px; padding:4px 6px;" title="Use 3D plate preview">📐 3D</button>
+                </div>
                 <div id="prcProdPrevWrap" style="display:none; align-items:center; gap:5px; margin-top:4px;">
                     <img id="prcProdPrev" alt="Product" style="height:26px; max-width:90px; object-fit:contain; border-radius:4px; border:1px solid var(--border);">
                     <button type="button" class="secondary-btn" id="btnClearProdImg" style="font-size:9px; padding:1px 5px;">✕</button>
@@ -7373,6 +7467,16 @@ button.quick-action-btn:disabled { opacity: 0.6; cursor: not-allowed; }
         <thead><tr><th>Canal / Marketplace</th><th>Taxas</th><th>Preço Sugerido</th><th>Lucro Líq.</th></tr></thead>
         <tbody id="mpPricingBody"></tbody>
     </table>
+    <div style="border:1px dashed var(--border); border-radius:6px; padding:6px; margin-top:8px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:5px; margin-bottom:5px; flex-wrap:wrap;">
+            <span id="lblSavedQuotes" style="font-size:10px; font-weight:700; color:var(--muted);">📚 Saved Quotes History</span>
+            <div style="display:flex; gap:4px;">
+                <button type="button" class="secondary-btn" id="btnSaveQuote" style="font-size:10px; padding:2px 7px;">💾 Save Quote</button>
+                <button type="button" class="secondary-btn" id="btnExportAllQuotesCsv" style="font-size:10px; padding:2px 7px;">📊 All CSV</button>
+            </div>
+        </div>
+        <div id="savedQuotesList" style="max-height:130px; overflow-y:auto; font-size:10px;"></div>
+    </div>
 </div>
 </div><!-- end tab-pricing -->
 <div id="tab-lab" class="tab-pane">
@@ -9581,6 +9685,109 @@ document.getElementById("impMemoryFileInput").addEventListener("change", e => {
     const clrProdBtn = document.getElementById("btnClearProdImg");
     if (clrProdBtn) clrProdBtn.addEventListener("click", () => { quoteProdImgDataUrl = ""; updateBrandPreviews(); });
 
+    const use3dBtn = document.getElementById("btnUsePlate3dImg");
+    if (use3dBtn) {
+        use3dBtn.addEventListener("click", () => {
+            const b64 = (slicerState && slicerState.geometry && slicerState.geometry.ortho_preview_b64) ? slicerState.geometry.ortho_preview_b64 : "";
+            if (!b64) {
+                showAlert("📐 Load a 3D model on the plate and click Sync first.", "error");
+                return;
+            }
+            quoteProdImgDataUrl = "data:image/png;base64," + b64;
+            updateBrandPreviews();
+            showAlert("📐 3D plate view attached to PDF quote!", "success");
+        });
+    }
+
+    let savedQuotes = [];
+    try { savedQuotes = JSON.parse(localStorage.getItem("orca_ai_saved_quotes") || "[]") || []; } catch (e) { savedQuotes = []; }
+    function persistSavedQuotes() {
+        try { localStorage.setItem("orca_ai_saved_quotes", JSON.stringify(savedQuotes.slice(0, 80))); } catch (e) {}
+    }
+    function renderSavedQuotes() {
+        const box = document.getElementById("savedQuotesList");
+        if (!box) return;
+        box.textContent = "";
+        if (!savedQuotes.length) {
+            const empty = document.createElement("div");
+            empty.style.color = "var(--muted)";
+            empty.textContent = "—";
+            box.appendChild(empty);
+            return;
+        }
+        savedQuotes.forEach((q, idx) => {
+            const row = document.createElement("div");
+            row.style.cssText = "display:flex; justify-content:space-between; align-items:center; gap:5px; padding:3px 0; border-bottom:1px solid var(--border);";
+            const info = document.createElement("span");
+            info.textContent = q.date + " · " + (q.label || "Plate") + " (" + q.parts + "x · " + q.hrs + "h · " + q.grams + "g) → " + q.curSym + " " + Number(q.directPrice || 0).toFixed(2);
+            const acts = document.createElement("div");
+            acts.style.cssText = "display:flex; gap:3px; flex-shrink:0;";
+            const loadB = document.createElement("button");
+            loadB.type = "button"; loadB.className = "secondary-btn"; loadB.textContent = "↩️"; loadB.title = "Load quote"; loadB.style.padding = "1px 5px";
+            loadB.addEventListener("click", () => {
+                if (document.getElementById("prcPartsCount")) document.getElementById("prcPartsCount").value = q.parts || 1;
+                if (document.getElementById("prcHours")) document.getElementById("prcHours").value = q.hrs || 1;
+                if (document.getElementById("prcGrams")) document.getElementById("prcGrams").value = q.grams || 10;
+                if (document.getElementById("prcMarginPct") && q.marginPct !== undefined) document.getElementById("prcMarginPct").value = q.marginPct;
+                recalcPricing();
+                showAlert("↩️ Loaded quote: " + (q.label || q.date), "success");
+            });
+            const delB = document.createElement("button");
+            delB.type = "button"; delB.className = "secondary-btn"; delB.textContent = "×"; delB.style.padding = "1px 5px";
+            delB.addEventListener("click", () => { savedQuotes.splice(idx, 1); persistSavedQuotes(); renderSavedQuotes(); });
+            acts.appendChild(loadB); acts.appendChild(delB);
+            row.appendChild(info); row.appendChild(acts);
+            box.appendChild(row);
+        });
+    }
+    const saveQBtn = document.getElementById("btnSaveQuote");
+    if (saveQBtn) {
+        saveQBtn.addEventListener("click", () => {
+            if (!lastPricingSnapshot) recalcPricing();
+            const s = lastPricingSnapshot || {};
+            const firstObj = (slicerState && slicerState.geometry && slicerState.geometry.objects && slicerState.geometry.objects[0]) ? slicerState.geometry.objects[0].name : "";
+            savedQuotes.unshift({
+                id: Date.now(),
+                date: new Date().toLocaleDateString(),
+                label: firstObj || s.bizName || "3D Plate",
+                parts: s.partsCount || 1,
+                hrs: s.hrs || 0,
+                grams: s.grams || 0,
+                totalCost: s.totalCost || 0,
+                directPrice: s.directPrice || 0,
+                marginPct: s.marginPct || 100,
+                curSym: s.curSym || "$",
+            });
+            persistSavedQuotes();
+            renderSavedQuotes();
+            showAlert("💾 Quote saved to history!", "success");
+        });
+    }
+    const expAllCsvBtn = document.getElementById("btnExportAllQuotesCsv");
+    if (expAllCsvBtn) {
+        expAllCsvBtn.addEventListener("click", () => {
+            if (!savedQuotes.length) { showAlert("No saved quotes yet.", "error"); return; }
+            const rows = ["Date,Item,Parts,Hours,Grams,Cost,Suggested Price,Margin %"];
+            savedQuotes.forEach(q => {
+                rows.push([
+                    '"' + String(q.date || "").replace(/"/g, '""') + '"',
+                    '"' + String(q.label || "").replace(/"/g, '""') + '"',
+                    q.parts || 1, q.hrs || 0, q.grams || 0,
+                    Number(q.totalCost || 0).toFixed(2),
+                    Number(q.directPrice || 0).toFixed(2),
+                    q.marginPct || 0
+                ].join(","));
+            });
+            const blob = new Blob([rows.join("\n")], { type: "text/csv;charset=utf-8" });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement("a");
+            a.href = url; a.download = "orca_ai_quotes_history.csv"; a.click();
+            setTimeout(() => URL.revokeObjectURL(url), 4000);
+            showAlert("📊 Exported " + savedQuotes.length + " quotes to CSV.", "success");
+        });
+    }
+    renderSavedQuotes();
+
     const printBtn = document.getElementById("btnPrintQuote");
     if (printBtn) {
         printBtn.addEventListener("click", () => {
@@ -10358,7 +10565,7 @@ class OptimizerUIController:
             "plugin_version": PLUGIN_VERSION,
             "ai_provider": active_prov,
             "ai_provider_label": prov_label,
-            "has_api_key": bool(active_key),
+            "has_api_key": bool(active_key) or (active_prov == "ollama"),
             "api_key_masked": mask_api_key(active_key),
             "api_keys_masked_by_provider": masked_by_prov,
             "has_key_by_provider": has_key_by_prov,
@@ -11292,7 +11499,6 @@ class GeminiOptimizerPageCapability(_PagesBase):
         return SharedConfigStore.default_config_dict()
 
     def on_load(self) -> None:
-        OptimizerUIController.prewarm_disk_caches_async()
         cfg = SharedConfigStore.load(self)
         if normalize_ui_access_mode(cfg.get("ui_access_mode", DEFAULT_UI_ACCESS_MODE)) == "dock":
             OptimizerUIController.schedule_startup_dock_activation(self)
@@ -11343,7 +11549,6 @@ class GeminiOptimizerScriptCapability(_ScriptBase):
         return SharedConfigStore.default_config_dict()
 
     def on_load(self) -> None:
-        OptimizerUIController.prewarm_disk_caches_async()
         SharedConfigStore.load(self)
         OptimizerUIController.schedule_startup_dock_activation(self)
 
@@ -11354,7 +11559,7 @@ class GeminiOptimizerScriptCapability(_ScriptBase):
     def execute(self) -> Any:
         SharedConfigStore.load(self)
         if not orca:
-            print("[Orca AI Optimizer Pro v1.2.1] Modo CLI ativo.")
+            print("[Orca AI Optimizer Pro v1.5.0] Modo CLI ativo.")
             return None
         try:
             OptimizerUIController._dock_closed_by_user = False
@@ -11470,6 +11675,7 @@ if orca and hasattr(orca, "plugin"):
                     "https://dashscope-intl.aliyuncs.com",
                     "https://dashscope.aliyuncs.com",
                     "https://api.x.ai",
+                    "https://api.anthropic.com",
                 ]
                 orca.request_permissions(network_http=net_urls, threading=True)
             except Exception:
@@ -11512,12 +11718,12 @@ else:
 # ==============================================================================
 def main():
     import tempfile as _tf
-    print("=== Validação: Orca AI Optimizer Pro v1.2.1 (by sevenlabs3d) ===")
+    print("=== Validação: Orca AI Optimizer Pro v1.5.0 (by sevenlabs3d) ===")
     _tmp_dir = _tf.mkdtemp(prefix="gemini_opt_selftest_")
     _orig_get_storage = SharedConfigStore._get_storage_file
     SharedConfigStore._get_storage_file = classmethod(lambda cls: os.path.join(_tmp_dir, "gemini_shared_config.json"))
     SharedConfigStore._memory_cache["api_key"] = ""
-    SharedConfigStore._memory_cache["api_keys_by_provider"] = {"gemini": "", "openai": "", "qwen": "", "grok": ""}
+    SharedConfigStore._memory_cache["api_keys_by_provider"] = {"gemini": "", "openai": "", "qwen": "", "grok": "", "claude": "", "ollama": "local"}
     page_cap = GeminiOptimizerPageCapability()
     script_cap = GeminiOptimizerScriptCapability()
     assert hasattr(page_cap, "_page_built"), "__init__ deve inicializar _page_built automaticamente!"
@@ -11702,7 +11908,7 @@ def main():
     assert any("CRÍTICO" in w for w in hw_cf), "Deve alertar entupimento crítico de CF em bico 0.2 mm!"
     assert 'data-tab="tab-lab"' in rendered and "mpPricingTable" in rendered and "btnThemeToggle" in rendered and "stickyActionBar" in rendered and "langQuickSelect" in rendered and "brUtilityRow" in rendered and "prcLaborMin" in rendered and len(SUPPORTED_UI_LANGUAGES) == 23 and "evitar valores desatualizados" not in CONFIG_UI_HTML
     print("7. Recursos v5.1 validados: Dark Mode, 3 Abas, 3 Cenários, Encaixes XY (+0.15mm), Alerta CF×0.2mm, Consumo Real e Precificação ML/Shopee/TikTok + ANEEL.")
-    print("Autoteste concluído com sucesso. Plugin v1.2.1 pronto para uso no OrcaSlicer.")
+    print("Autoteste concluído com sucesso. Plugin v1.5.0 pronto para uso no OrcaSlicer.")
 
 
 if __name__ == "__main__":
