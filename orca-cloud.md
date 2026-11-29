@@ -1,46 +1,58 @@
-# Orca AI Optimizer Pro
+# Orca AI Optimizer Pro — v1.6.0
 
-**Optimize every 3D print for your exact printer limits and price every plate — without leaving OrcaSlicer.**
+> **Zero Account Required · 100% Offline Physics Engine & Local Ollama · Low Risk Verified**
 
-Orca AI Optimizer Pro adds a clean sidebar to OrcaSlicer 2.5+ that automatically follows OrcaSlicer's Light/Dark theme. It inspects your 3D mesh geometry and real printer hardware limits to tune slicing parameters (**100% offline Physics Engine**, **local Ollama**, or cloud AI with **Google Gemini, OpenAI ChatGPT, Alibaba Qwen, xAI Grok, and Anthropic Claude**), runs an instant read-only **Profile X-Ray**, audits sliced G-code for defects and support/purge waste, and includes a complete multi-currency print pricing & branded quote suite.
+Automatically optimizes your print settings for every 3D model using an **offline 3D geometry physics engine** (NumPy zero-copy) and optional **Multi-AI refinement** (**Google Gemini, OpenAI ChatGPT, Alibaba Qwen, xAI Grok, Anthropic Claude, and Local Ollama**), while strictly respecting your printer's real hardware limits.
+
+---
+
+## ⚡ Quick Activation (3 Steps)
+
+Most "plugin not showing up" issues happen when the plugin is subscribed but not yet enabled in OrcaSlicer:
+
+1. Click **Subscribe** here on Orca Cloud and **restart OrcaSlicer** (`v2.5.0+`).
+2. Open the top-left **Menu (☰) → Plugins** and **tick the checkbox** next to **Orca AI Optimizer Pro**.
+3. Open the plugin from the **Side Panel** (or top tab, configurable in **Plugins → Configure**).
+
+---
+
+## ✨ What's New in v1.6.0
+
+- **🔒 Persistent Parameter Lock:** Lock any parameter in the diff table (`🔒`) so future optimizations never overwrite your manual preferences (e.g., `support_type`, `brim_type`).
+- **📋 1-Click Support Diagnostic (Key-Free):** Copy a sanitized diagnostic summary from *Lab & System* for fast troubleshooting on GitHub/Orca Cloud without exposing API keys.
+- **🛡️ Hardened Security & Privacy:** Explicit TLS verification, cross-host redirect blocking, 8 MB response cap, mandatory SHA-256 backup integrity checks, automatic **EXIF/GPS removal** on diagnostic photos, and optional **Session-Only API Keys** (never written to disk).
+- **⚡ Faster Stage 2 AI:** Removed redundant base64 preview text from AI prompts and added instant fallback to faster models on timeout.
+
+---
+
+## 🚀 Core Features
+
+### 1. Offline 3D Physics Engine + 6 AI Providers
+- **100% Offline Physics Engine** reads your real printer JSON limits (XY speeds, accelerations, MVS) and optimizes 80+ slicing parameters in milliseconds — no account or internet required.
+- **6 AI Providers:** Google Gemini, OpenAI ChatGPT, Alibaba Qwen, xAI Grok, Anthropic Claude, and **Ollama Local** (`http://127.0.0.1:11434`, 100% offline & free, no API key required).
+- **Read-Only Profile X-Ray (`🩺`),** 3 instant scenarios (Fast / Balanced / Max Quality), XY hole/fit tolerance (`+0.08 / +0.15 / +0.25 mm`), per-parameter revert (`↩️`), and persistent lock (`🔒`).
 
 ![Optimize Tab](https://raw.githubusercontent.com/hdonin/orca-ai-optimizer-pro/main/img/01-optimize.png)
 
-## What it does
-
-- **100% Offline Physics Engine + 6 AI Providers:** Run instant offline optimization with zero API keys, connect a **local Ollama** model (100% free & private on your own PC), or use your own **Google Gemini**, **OpenAI ChatGPT**, **Alibaba Qwen**, **xAI Grok**, or **Anthropic Claude** key for deep AI refinement and visual inspection.
-- **Profile X-Ray (Read-Only Health Check):** Click **🩺 X-Ray** to get a plain-language breakdown of what is already good and what is risky in your current OrcaSlicer profile for the loaded model — before changing any setting.
-- **Respects your real printer limits:** Reads your active printer's actual XY speed, acceleration, and filament max volumetric flow (MVS) so suggested settings never exceed what your hardware can handle.
-- **Zero-bias 3D mesh analysis & 1-click per-parameter revert:** Inspects overhangs, thin walls, domes, bridges, and tall/slender parts to adapt layer height, walls, seams, supports, and cooling automatically — with individual **↩️ Revert** buttons for every changed setting.
-- **3 Instant Scenarios & 1-Click Recipes:** Switch between **Fast**, **Balanced**, and **Max Quality** in one click, adjust **XY Fit / Hole Tolerance** (`+0.08 / +0.15 / +0.25 mm`), or save reusable recipes.
-- **Complete Print Pricing, Branded Quotes & Saved History:** Auto-fills print time, filament weight, printer wattage, filament cost, and part/clone count — or **import any sliced `.gcode` file** directly without re-slicing. Supports **27+ ISO 4217 currencies**, labor & machine wear, shipping per order, per-plate or per-part extra supplies, **custom sales channels**, visual cost breakdown bar, quick margins (**25% / 40% / 60% / 80%**), marketplace fees (**Etsy, Amazon, eBay, TikTok Shop, Mercado Livre, Shopee**), **branded PDF/HTML quotes with your Shop Logo, 1-click 3D Plate View or Product Photo & Contacts (WhatsApp, Instagram, TikTok, Website)**, plus **Saved Quotes History** and **batch CSV export**.
+### 2. Pro Print Costing, Branded PDF Quotes & 3D Plate View
+- 27+ ISO 4217 currencies, parts/clones multiplier, custom sales channels, shipping per order, `.gcode` import, and support/AMS purge waste breakdown.
+- **1-Click 3D Plate View (`📐 3D`)**, Shop Logo, Product Photo, WhatsApp/Instagram/TikTok/Website contacts in PDF quotes, plus **Saved Quotes History** with batch CSV export.
 
 ![Pricing Tab](https://raw.githubusercontent.com/hdonin/orca-ai-optimizer-pro/main/img/02-pricing.png)
 
-- **Support & Purge Waste Breakdown:** Automatically separates model extrusion from support structures and AMS/MMU purge towers after slicing or `.gcode` import, showing waste percentage and cost.
-- **Closed-Loop Photo Diagnosis & Calibration:** Upload a photo of a printed part for AI defect diagnosis, apply temp-tower/flow/retraction calibrations directly to your filament preset, and track print ratings over time.
-- **Automatic Post-Slice G-code Auditor:** Scans sliced G-code for ultra-short layers, retraction spikes, outer wall speed variance, and flow peaks — and auto-calibrates time estimates for your printer.
-- **100% 23 Languages & Native Theme Sync:** Complete UI translation across the sidebar **and both Configuration screens** in all 23 OrcaSlicer languages, automatically matching OrcaSlicer's active language and Light/Dark theme.
-- **Private & Low Risk:** Silent startup, zero home-directory writes, strict allow-listed JSON-only HTTPS client, and one-click SHA-256 JSON backup and restore.
+### 3. Closed-Loop Photo Diagnosis, G-code Auditor & 23 Languages
+- Multimodal print defect photo diagnosis (with automatic EXIF/GPS removal), post-slice **G-code Physics Auditor**, and **23 languages** synced with OrcaSlicer's Light/Dark theme.
 
 ![Lab & System Tab](https://raw.githubusercontent.com/hdonin/orca-ai-optimizer-pro/main/img/03-lab-system.png)
 
-## Settings
-
-Open **File → Plugins → Orca AI Optimizer Pro → Configuration** to choose your AI provider (**Gemini, ChatGPT, Qwen, Grok, Claude, or local Ollama**), preferred UI language, and sidebar mode, or fine-tune post-slice G-code audit thresholds under **Orca AI Telemetry & G-code Auditor**.
-
-![Multi-AI Settings](https://raw.githubusercontent.com/hdonin/orca-ai-optimizer-pro/main/img/04-settings-ai.png)
+![Multi-AI Configuration](https://raw.githubusercontent.com/hdonin/orca-ai-optimizer-pro/main/img/04-settings-ai.png)
 
 ![G-code Auditor Settings](https://raw.githubusercontent.com/hdonin/orca-ai-optimizer-pro/main/img/05-settings-auditor.png)
 
-## Getting started
+---
 
-1. Subscribe to **Orca AI Optimizer Pro** and activate it under **File → Plugins** in OrcaSlicer 2.5+.
-2. Load any 3D model on the plate and open the **Orca AI Optimizer Pro** sidebar.
-3. Click **🩺 X-Ray** to inspect your current profile, **Physics Engine Only** for instant offline optimization (or configure **Ollama / Gemini / ChatGPT / Qwen / Grok / Claude**), and switch to **Pricing** anytime to price your plate, attach the **3D Plate View**, and save or export your quote.
+## 🔒 Privacy & Security
 
-*Requirements: OrcaSlicer 2.5.0 or later with Plugins enabled. FDM printing.*
-
-## Feedback & Ideas
-
-Have a suggestion, feature request, or language improvement? **Leave a comment below** — community feedback directly shapes the next update!
+- **Offline-first:** The Physics Engine and Local Ollama never send data to the cloud.
+- **No external accounts:** Bring your own API key (stored locally with `0600` permissions on POSIX, or enable *Session-Only Keys* for zero disk storage).
+- **Open source (MIT):** Source code, `LICENSE`, and `SECURITY.md` available at [hdonin/orca-ai-optimizer-pro](https://github.com/hdonin/orca-ai-optimizer-pro).

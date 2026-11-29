@@ -5,10 +5,10 @@
 # name = "Orca AI Optimizer Pro"
 # description = "Automatically optimizes your print settings for every 3D model using offline 3D geometry physics and Multi-AI (Gemini, ChatGPT, Qwen, Grok, Claude, Ollama) while strictly respecting your printer hardware limits. Includes post-slice G-code quality audits, 3 instant print scenarios (Fast / Balanced / Max Quality), XY fit tolerance control, photo defect diagnosis, print cost & pricing calculator, and 23 languages."
 # author = "sevenlabs3d"
-# version = "1.5.3"
+# version = "1.6.0"
 # ///
 """
-Orca AI Optimizer Pro — v1.5.3 (23 Languages)
+Orca AI Optimizer Pro — v1.6.0 (23 Languages)
 
 Multi-AI (Gemini, ChatGPT, Qwen, Grok, Claude, Ollama) + Offline 3D Physics Optimizer
 for OrcaSlicer 2.5+ (Script / Page / Slicing Pipeline).
@@ -44,7 +44,7 @@ try:
 except ImportError:
     np = None
 
-PLUGIN_VERSION = "1.5.3"
+PLUGIN_VERSION = "1.6.0"
 
 SUPPORTED_UI_LANGUAGES: Dict[str, str] = {
     "en": "English",
@@ -7589,7 +7589,7 @@ button.quick-action-btn:disabled { opacity: 0.6; cursor: not-allowed; }
 </div>
 <div class="step">
     <div class="step-title"><span>6. 📦 Backup &amp; Migração de Dados (SHA-256)</span></div>
-    <div id="lblBackupDesc" style="font-size:11px; color:var(--muted); margin-bottom:7px;">Exporte ou restaure em um único arquivo JSON assinado sua memória de bancada, histórico de avaliações, fator de tempo aprendido e receitas personalizadas. Atualizações do plugin são gerenciadas automaticamente pelo Orca Cloud.</div>
+    <div id="lblBackupDesc" style="font-size:11px; color:var(--muted); margin-bottom:7px;">Exporte ou restaure em um único arquivo JSON com verificação de integridade SHA-256 sua memória de bancada, histórico de avaliações, fator de tempo aprendido e receitas personalizadas. Atualizações são gerenciadas pelo Orca Cloud.</div>
     <div style="display:flex; gap:6px; flex-wrap:wrap; margin-bottom:6px;">
         <button type="button" class="secondary-btn" id="btnExportMemoryBundle" style="flex:1;">📤 Exportar Backup (.json)</button>
         <label class="secondary-btn" style="flex:1; text-align:center; margin:0; cursor:pointer;">
@@ -7597,6 +7597,7 @@ button.quick-action-btn:disabled { opacity: 0.6; cursor: not-allowed; }
             <input type="file" id="impMemoryFileInput" accept=".json,application/json" style="display:none;">
         </label>
     </div>
+    <button type="button" class="secondary-btn" id="btnCopySupportDiag" style="width:100%; margin-bottom:6px;">📋 Copiar Diagnóstico para Suporte (sem chaves)</button>
     <div id="memoryBundleStatusBox" class="conn-card ok" style="display:none; margin-top:4px;"></div>
 </div>
 </div><!-- end tab-lab -->
@@ -7625,6 +7626,17 @@ let seenMsgIds = new Set();
 let photoBase64 = null;
 let photoMime = null;
 let initialGoalsApplied = false;
+let lastAlertMsg = "";
+const PROTECTED_KEYS_STORE = "orca_ai_protected_keys_v1";
+function getProtectedKeys() {
+    try { const arr = JSON.parse(localStorage.getItem(PROTECTED_KEYS_STORE) || "[]"); return new Set(Array.isArray(arr) ? arr.map(String) : []); } catch (e) { return new Set(); }
+}
+function toggleProtectedKey(k) {
+    const s = getProtectedKeys();
+    if (s.has(k)) s.delete(k); else s.add(k);
+    try { localStorage.setItem(PROTECTED_KEYS_STORE, JSON.stringify(Array.from(s))); } catch (e) {}
+    return s.has(k);
+}
 let focusModeActive = false;
 let activeFilterCategory = "all";
 let baseResultSnapshot = null;
@@ -8752,9 +8764,11 @@ function renderResults(res) {
         if (origin === "ai" && isChanged) tr.className = "row-ai-refined";
         else if (isChanged) tr.className = "row-changed";
 
+        const _protSet = getProtectedKeys();
+        const _isProt = _protSet.has(k);
         const tdChk = document.createElement("td");
         const chk = document.createElement("input");
-        chk.type = "checkbox"; chk.className = "param-chk"; chk.dataset.key = k; chk.checked = true;
+        chk.type = "checkbox"; chk.className = "param-chk"; chk.dataset.key = k; chk.checked = !_isProt;
         tdChk.appendChild(chk);
 
         const tdKey = document.createElement("td");
@@ -8772,10 +8786,25 @@ function renderResults(res) {
         codeEl.style.color = "#475569";
         codeEl.textContent = k;
         const ob = document.createElement("span");
-        ob.className = "origin-badge " + origin;
-        ob.textContent = (origin === "ai") ? tDyn("orig_ai") : ((origin === "locked") ? tDyn("orig_lock") : tDyn("orig_phys"));
+        ob.className = "origin-badge " + (_isProt ? "locked" : origin);
+        ob.textContent = _isProt ? tDyn("orig_lock") : ((origin === "ai") ? tDyn("orig_ai") : ((origin === "locked") ? tDyn("orig_lock") : tDyn("orig_phys")));
+        const lockBtn = document.createElement("button");
+        lockBtn.type = "button";
+        lockBtn.className = "secondary-btn";
+        lockBtn.style.cssText = "padding:0px 4px; font-size:9.5px; line-height:1.3;";
+        lockBtn.title = "Proteger/desbloquear parâmetro contra sobrescrita";
+        lockBtn.textContent = _isProt ? "🔒" : "🔓";
+        lockBtn.addEventListener("click", () => {
+            const nowLocked = toggleProtectedKey(k);
+            lockBtn.textContent = nowLocked ? "🔒" : "🔓";
+            chk.checked = !nowLocked;
+            ob.className = "origin-badge " + (nowLocked ? "locked" : origin);
+            ob.textContent = nowLocked ? tDyn("orig_lock") : ((origin === "ai") ? tDyn("orig_ai") : tDyn("orig_phys"));
+            showAlert(nowLocked ? ("🔒 " + k + " protegido contra sobrescrita.") : ("🔓 " + k + " desbloqueado."), "success");
+        });
         subDiv.appendChild(codeEl);
         subDiv.appendChild(ob);
+        subDiv.appendChild(lockBtn);
         tdKey.appendChild(lblDiv);
         tdKey.appendChild(subDiv);
 
@@ -9199,6 +9228,42 @@ document.getElementById("ecoStrengthSlider").addEventListener("input", e => {
         showBox("estimateBox", "🎚️ Simulação em Tempo Real (" + newWalls + " paredes, Infill " + newInfill + "%): ~" + (estMin / 60.0).toFixed(2) + " h (" + estMin + " min) · 🧵 " + (bEst.grams * massMult).toFixed(1) + " g · 💰 R$ " + (bEst.cost_brl * massMult).toFixed(2) + ".");
     }
 });
+
+const _btnSupDiag = document.getElementById("btnCopySupportDiag");
+if (_btnSupDiag) {
+    _btnSupDiag.addEventListener("click", () => {
+        const st = slicerState || {};
+        const prn = st.printer || {};
+        const fil = st.filament || {};
+        const geom = st.geometry || {};
+        const lim = st.machine_limits || {};
+        const prot = Array.from(getProtectedKeys());
+        const report = [
+            "### Orca AI Optimizer Pro — Support Diagnostic (Sanitized)",
+            "- **Plugin Version:** v__PLUGIN_VERSION__",
+            "- **Platform:** " + (navigator.platform || "unknown") + " | UI Lang: " + (st.ui_language || "auto"),
+            "- **Active Provider / Model:** " + (st.ai_provider || "gemini") + " / " + (st.model || "default") + " (has_key=" + Boolean(st.has_api_key) + ")",
+            "- **Printer:** " + (prn.preset_name || "unknown") + " | XY Max: " + (lim.xy_speed_limit || "?") + " mm/s | Accel: " + (lim.extruding_accel_limit || "?") + " mm/s²",
+            "- **Filament:** " + (fil.filament_type || "unknown") + " | MVS: " + (fil.filament_max_volumetric_speed || "?") + " mm³/s",
+            "- **Plate Objects:** " + (geom.object_count || 0),
+            "- **Protected Keys:** " + (prot.length ? prot.join(", ") : "none"),
+            "- **Last Status:** " + (lastAlertMsg || "OK"),
+        ].join("\n");
+        const done = () => {
+            const box = document.getElementById("memoryBundleStatusBox");
+            if (box) { box.className = "conn-card ok"; box.style.display = "block"; box.textContent = "📋 Diagnóstico sanitizado (sem chaves) copiado! Cole no GitHub ou Orca Cloud."; }
+            showAlert("Diagnóstico copiado (sem chaves).", "success");
+        };
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(report).then(done).catch(() => {
+                const ta = document.createElement("textarea"); ta.value = report; document.body.appendChild(ta); ta.select(); document.execCommand("copy"); document.body.removeChild(ta); done();
+            });
+        } else {
+            const ta = document.createElement("textarea"); ta.value = report; document.body.appendChild(ta); ta.select(); document.execCommand("copy"); document.body.removeChild(ta); done();
+        }
+    });
+}
+
 document.getElementById("btnExportMemoryBundle").addEventListener("click", () => { notifyPlugin({ type: "export_memory_bundle" }); });
 document.getElementById("impMemoryFileInput").addEventListener("change", e => {
     const file = e.target.files && e.target.files[0];
