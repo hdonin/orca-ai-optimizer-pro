@@ -5,7 +5,7 @@
 # name = "Orca AI Optimizer Pro"
 # description = "Automatically optimizes your print settings for every 3D model using offline 3D geometry physics and Multi-AI (Gemini, ChatGPT, Qwen, Grok) while strictly respecting your printer hardware limits. Includes post-slice G-code quality audits, 3 instant print scenarios (Fast / Balanced / Max Quality), XY fit tolerance control, photo defect diagnosis, print cost & pricing calculator, and 23 languages."
 # author = "sevenlabs3d"
-# version = "1.2.0"
+# version = "1.2.1"
 # ///
 """
 Orca AI Optimizer Pro — v1.1.3 (Multi-Language EN/PT/ES)
@@ -43,7 +43,7 @@ try:
 except ImportError:
     np = None
 
-PLUGIN_VERSION = "1.2.0"
+PLUGIN_VERSION = "1.2.1"
 
 SUPPORTED_UI_LANGUAGES: Dict[str, str] = {
     "en": "English",
@@ -211,6 +211,13 @@ OPENAI_API_URL = "https://api.openai.com/v1/chat/completions"
 QWEN_INTL_API_URL = "https://dashscope-intl.aliyuncs.com/compatible-mode/v1/chat/completions"
 QWEN_CN_API_URL = "https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions"
 GROK_API_URL = "https://api.x.ai/v1/chat/completions"
+ALLOWED_AI_HOSTS = (
+    "generativelanguage.googleapis.com",
+    "api.openai.com",
+    "dashscope-intl.aliyuncs.com",
+    "dashscope.aliyuncs.com",
+    "api.x.ai",
+)
 RECIPES_FILE = "gemini_user_recipes.json"
 
 SUPPORTED_GEMINI_MODELS: List[Dict[str, str]] = [
@@ -935,36 +942,6 @@ class SharedConfigStore:
             cls._memory_cache["printer_power_watts"] = round(safe_float(data["printer_power_watts"], 150.0), 1)
         if "updated_at" in data and safe_float(data["updated_at"], 0.0) > 0:
             cls._memory_cache["updated_at"] = int(safe_float(data["updated_at"], 0.0))
-
-    @classmethod
-    def _extract_plugin_configs_from_orca_json(cls, raw_data: Any) -> List[Dict[str, Any]]:
-        found: List[Dict[str, Any]] = []
-        our_keys = {"api_key", "thinking_level", "ui_access_mode", "default_goal_modes", "filament_price_kg_brl", "energy_kwh_brl", "machine_safety_margin_pct", "auto_fallback_model"}
-
-        def _walk(obj: Any) -> None:
-            if isinstance(obj, str):
-                s = obj.strip()
-                if s.startswith("{") and s.endswith("}"):
-                    try:
-                        parsed = json.loads(s)
-                        if isinstance(parsed, dict):
-                            _walk(parsed)
-                    except Exception:
-                        pass
-                return
-            if isinstance(obj, dict):
-                if any(k in obj for k in our_keys):
-                    found.append(dict(obj))
-                for v in obj.values():
-                    if isinstance(v, (dict, list, str)):
-                        _walk(v)
-            elif isinstance(obj, list):
-                for item in obj:
-                    if isinstance(item, (dict, list, str)):
-                        _walk(item)
-
-        _walk(raw_data)
-        return found
 
     @classmethod
     def _persist_storage_file_only(cls) -> None:
@@ -4550,6 +4527,26 @@ class GeminiOptimizerEngine:
             raise RuntimeError("A resposta da IA não é um objeto JSON válido.")
         return parsed
 
+    @staticmethod
+    def _https_json_request(
+        url: str,
+        headers: Dict[str, str],
+        payload: Optional[Dict[str, Any]] = None,
+        timeout: int = 65,
+    ) -> Dict[str, Any]:
+        """Single allow-listed HTTPS JSON-only client for user-initiated AI API requests."""
+        parsed = urllib.parse.urlparse(url)
+        host = (parsed.hostname or "").lower()
+        if parsed.scheme != "https" or host not in ALLOWED_AI_HOSTS:
+            raise ValueError(f"Blocked non-allowlisted host: {host}")
+        body = json.dumps(payload, ensure_ascii=False).encode("utf-8") if payload is not None else None
+        req = urllib.request.Request(url, data=body, headers=headers)
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+        if not isinstance(data, dict):
+            raise ValueError("Expected JSON object response from AI endpoint")
+        return data
+
     def _call_openai_or_qwen(
         self,
         provider: str,
@@ -4608,9 +4605,7 @@ class GeminiOptimizerEngine:
                 body_dict["response_format"] = {"type": "json_object"}
             for ep_url in endpoints:
                 try:
-                    req = urllib.request.Request(ep_url, data=json.dumps(body_dict, ensure_ascii=False).encode("utf-8"), headers=headers)
-                    with urllib.request.urlopen(req, timeout=timeout) as resp:
-                        resp_data = json.loads(resp.read().decode("utf-8"))
+                    resp_data = self._https_json_request(ep_url, headers=headers, payload=body_dict, timeout=timeout)
                     choices = resp_data.get("choices") or []
                     if not choices:
                         raise RuntimeError(f"Nenhuma resposta retornada por {prov_label} ({cur_model}).")
@@ -4629,9 +4624,7 @@ class GeminiOptimizerEngine:
                     if he.code == 400 and "response_format" in body_dict:
                         body_dict.pop("response_format", None)
                         try:
-                            req2 = urllib.request.Request(ep_url, data=json.dumps(body_dict, ensure_ascii=False).encode("utf-8"), headers=headers)
-                            with urllib.request.urlopen(req2, timeout=timeout) as resp2:
-                                resp_data2 = json.loads(resp2.read().decode("utf-8"))
+                            resp_data2 = self._https_json_request(ep_url, headers=headers, payload=body_dict, timeout=timeout)
                             choices2 = resp_data2.get("choices") or []
                             content_txt2 = (choices2[0].get("message") or {}).get("content", "") if choices2 else ""
                             parsed2 = self.parse_json_object_from_text(str(content_txt2))
@@ -4714,27 +4707,25 @@ class GeminiOptimizerEngine:
         if cached:
             return cached
         url = f"{GEMINI_API_BASE}?pageSize=100"
-        req = urllib.request.Request(url, headers={"Accept": "application/json", "x-goog-api-key": api_key})
         try:
-            with urllib.request.urlopen(req, timeout=15) as resp:
-                data = json.loads(resp.read().decode("utf-8"))
-                models_raw = data.get("models", [])
-                discovered: List[Dict[str, str]] = []
-                seen_ids = set()
-                for preset in SUPPORTED_GEMINI_MODELS:
-                    discovered.append(preset)
-                    seen_ids.add(preset["id"].strip())
-                for m in models_raw:
-                    name = str(m.get("name", "")).replace("models/", "").strip()
-                    methods = m.get("supportedGenerationMethods", [])
-                    if not name or name in seen_ids:
-                        continue
-                    if "generateContent" in methods and ("gemini" in name or "argon" in name):
-                        display = m.get("displayName") or name
-                        discovered.append({"id": name, "label": f"{display} ({name})"})
-                        seen_ids.add(name)
-                _models_cache.set(cache_key, discovered)
-                return discovered
+            data = cls._https_json_request(url, headers={"Accept": "application/json", "x-goog-api-key": api_key}, payload=None, timeout=15)
+            models_raw = data.get("models", [])
+            discovered: List[Dict[str, str]] = []
+            seen_ids = set()
+            for preset in SUPPORTED_GEMINI_MODELS:
+                discovered.append(preset)
+                seen_ids.add(preset["id"].strip())
+            for m in models_raw:
+                name = str(m.get("name", "")).replace("models/", "").strip()
+                methods = m.get("supportedGenerationMethods", [])
+                if not name or name in seen_ids:
+                    continue
+                if "generateContent" in methods and ("gemini" in name or "argon" in name):
+                    display = m.get("displayName") or name
+                    discovered.append({"id": name, "label": f"{display} ({name})"})
+                    seen_ids.add(name)
+            _models_cache.set(cache_key, discovered)
+            return discovered
         except Exception:
             return SUPPORTED_GEMINI_MODELS
 
@@ -4816,18 +4807,16 @@ class GeminiOptimizerEngine:
             delay = 1.0
             for attempt in range(max_attempts):
                 try:
-                    req = urllib.request.Request(url, data=json.dumps(data, ensure_ascii=False).encode("utf-8"), headers=self._headers())
-                    with urllib.request.urlopen(req, timeout=timeout) as resp:
-                        result_json = json.loads(resp.read().decode("utf-8"))
-                        self.last_model_used = current_model
-                        if model_idx > 0:
-                            self.last_fallback_notice = (
-                                f"A cota gratuita diária do modelo '{self.model}' foi atingida; "
-                                f"a análise foi concluída automaticamente usando o modelo gratuito '{current_model}'."
-                            )
-                        else:
-                            self.last_fallback_notice = ""
-                        return result_json
+                    result_json = self._https_json_request(url, headers=self._headers(), payload=data, timeout=timeout)
+                    self.last_model_used = current_model
+                    if model_idx > 0:
+                        self.last_fallback_notice = (
+                            f"A cota gratuita diária do modelo '{self.model}' foi atingida; "
+                            f"a análise foi concluída automaticamente usando o modelo gratuito '{current_model}'."
+                        )
+                    else:
+                        self.last_fallback_notice = ""
+                    return result_json
                 except urllib.error.HTTPError as e:
                     body = e.read().decode("utf-8", errors="ignore")
                     last_http_code = e.code
@@ -4849,11 +4838,9 @@ class GeminiOptimizerEngine:
                         if changed:
                             time.sleep(0.2)
                             try:
-                                req2 = urllib.request.Request(url, data=json.dumps(data, ensure_ascii=False).encode("utf-8"), headers=self._headers())
-                                with urllib.request.urlopen(req2, timeout=timeout) as resp2:
-                                    result_json = json.loads(resp2.read().decode("utf-8"))
-                                    self.last_model_used = current_model
-                                    return result_json
+                                result_json = self._https_json_request(url, headers=self._headers(), payload=data, timeout=timeout)
+                                self.last_model_used = current_model
+                                return result_json
                             except urllib.error.HTTPError as e2:
                                 last_http_code = e2.code
                                 last_body = e2.read().decode("utf-8", errors="ignore")
@@ -9810,7 +9797,8 @@ document.getElementById("impMemoryFileInput").addEventListener("change", e => {
 
 // === v1.1.3 FULL 23-LANGUAGE ENGINE (MATCHING ORCASLICER 2.5+) ===
 (function initI18nEngine23() {
-    const PACKS = {"en": ["🎯 Optimize", "💰 Pricing", "🧪 Lab & System", "👁️ Focus", "🔄 Sync", "🎯 Zero-Bias", "⚡ Apply to Orca", "↩️ Undo", "⚡ Apply directly to settings", "📋 Copy Quote", "+ Add", "📤 Export Backup (.json)", "🔍 Diagnose Photo", "🧪 Apply Calibration", "📈 Record Outcome", "🚀 Full Flow: 3D Physics → AI Refine", "Applies safe machine-limit baseline, then refines with AI", "🛠️ Offline 3D Physics Only", "Instant / Offline / Real printer JSON limits", "⚡ AI Analysis Only", "Analyzes 3D mesh & vision with AI before applying", "💰 Print Pricing & Marketplaces Calculator", "Electricity Rate (/kWh)", "Machine Depreciation (/h)", "👷 Labor Time (min)", "👷 Labor Rate (/h)", "$"], "pt_BR": ["🎯 Otimizar", "💰 Precificação", "🧪 Lab & Sistema", "👁️ Modo Foco", "🔄 Sincronizar", "🎯 Modo Sem Viés", "⚡ Aplicar no Orca", "↩️ Desfazer", "⚡ Aplicar direto nas configurações", "📋 Copiar Orçamento", "+ Adicionar", "📤 Exportar Backup (.json)", "🔍 Diagnosticar foto", "🧪 Aplicar calibração ao filamento", "📈 Registrar resultado", "🚀 Fluxo Completo: Motor Físico → Refino IA", "Aplica baseline respeitando limites da máquina e refina com IA", "🛠️ Somente Motor Físico", "Instantâneo / Offline / Baseado no JSON da Impressora", "⚡ Somente IA", "Analisa a malha 3D com IA antes de aplicar", "💰 Precificação Profissional & Marketplaces (BR)", "Tarifa Efetiva (R$/kWh)", "Depreciação / Hora-Máq (R$/h)", "👷 Tempo de Mão de Obra (min)", "👷 Valor Hora Mão de Obra (R$/h)", "R$"], "es": ["🎯 Optimizar", "💰 Precios", "🧪 Lab y Sistema", "👁️ Enfoque", "🔄 Sincronizar", "🎯 Sin Sesgo", "⚡ Aplicar en Orca", "↩️ Deshacer", "⚡ Aplicar directo a los ajustes", "📋 Copiar Presupuesto", "+ Añadir", "📤 Exportar Respaldo (.json)", "🔍 Diagnosticar foto", "🧪 Aplicar calibración", "📈 Registrar resultado", "🚀 Flujo Completo: Física 3D → IA", "Aplica base segura y refina con IA", "🛠️ Solo Física 3D Offline", "Instantáneo / Offline / Límites JSON reales", "⚡ Solo Análisis IA", "Analiza malla 3D con IA antes de aplicar", "💰 Calculadora de Precios y Marketplaces", "Tarifa Eléctrica (/kWh)", "Depreciación Máquina (/h)", "👷 Mano de Obra (min)", "👷 Tarifa Mano de Obra (/h)", "€"], "fr": ["🎯 Optimiser", "💰 Tarification", "🧪 Lab & Système", "👁️ Focus", "🔄 Synchroniser", "🎯 Sans Biais", "⚡ Appliquer à Orca", "↩️ Annuler", "⚡ Appliquer aux paramètres", "📋 Copier le devis", "+ Ajouter", "📤 Exporter sauvegarde", "🔍 Diagnostiquer photo", "🧪 Appliquer calibration", "📈 Enregistrer résultat", "🚀 Flux Complet : Physique 3D → IA", "Applique la base physique puis affine avec l'IA", "🛠️ Physique 3D Hors-ligne", "Instantané / Limites JSON de l'imprimante", "⚡ Analyse IA uniquement", "Analyse le maillage 3D avec l'IA avant d'appliquer", "💰 Calculateur de Coûts & Marketplaces", "Tarif Électricité (/kWh)", "Amortissement Machine (/h)", "👷 Main-d'œuvre (min)", "👷 Taux Horaire (/h)", "€"], "de": ["🎯 Optimieren", "💰 Kalkulation", "🧪 Labor & System", "👁️ Fokus", "🔄 Sync", "🎯 Neutral (Auto)", "⚡ In Orca anwenden", "↩️ Rückgängig", "⚡ Direkt anwenden", "📋 Angebot kopieren", "+ Hinzufügen", "📤 Backup exportieren", "🔍 Foto analysieren", "🧪 Kalibrierung anwenden", "📈 Ergebnis speichern", "🚀 Vollmodus: 3D-Physik → KI", "Wendet Physik-Basis an und verfeinert per KI", "🛠️ Nur Offline-3D-Physik", "Sofort / Offline / Echte Drucker-JSON-Limits", "⚡ Nur KI-Analyse", "Analysiert 3D-Netz per KI vor Anwendung", "💰 Druckkosten- & Marktplatz-Rechner", "Stromtarif (/kWh)", "Maschinenkosten (/h)", "👷 Arbeitszeit (min)", "👷 Stundensatz Arbeit (/h)", "€"], "it": ["🎯 Ottimizza", "💰 Prezzi", "🧪 Lab & Sistema", "👁️ Focus", "🔄 Sincronizza", "🎯 Senza Bias", "⚡ Applica su Orca", "↩️ Annulla", "⚡ Applica ai parametri", "📋 Copia preventivo", "+ Aggiungi", "📤 Esporta backup", "🔍 Diagnosi foto", "🧪 Applica calibrazione", "📈 Registra risultato", "🚀 Flusso Completo: Fisica 3D → IA", "Applica base sicura e rifinisce con IA", "🛠️ Solo Fisica 3D Offline", "Istantaneo / Limiti JSON reali", "⚡ Solo Analisi IA", "Analizza mesh 3D con IA prima di applicare", "💰 Calcolatore Prezzi & Marketplace", "Tariffa Elettrica (/kWh)", "Ammortamento Macchina (/h)", "👷 Manodopera (min)", "👷 Tariffa Oraria (/h)", "€"], "zh_CN": ["🎯 优化", "💰 报价计算", "🧪 实验与系统", "👁️ 专注模式", "🔄 同步", "🎯 无偏自动", "⚡ 应用到 Orca", "↩️ 撤销", "⚡ 直接应用配置", "📋 复制报价", "+ 添加", "📤 导出备份 (.json)", "🔍 照片缺陷诊断", "🧪 应用耗材校准", "📈 记录打印结果", "🚀 完整流程：3D物理 → AI精调", "先应用安全物理基线，再由AI精调", "🛠️ 仅离线3D物理引擎", "即时 / 离线 / 基于真实机型JSON限制", "⚡ 仅AI分析", "应用前先由AI分析3D网格", "💰 打印成本与电商报价计算器", "电费单价 (/kWh)", "设备折旧 (/小时)", "👷 人工耗时 (分钟)", "👷 人工时薪 (/小时)", "¥"], "zh_TW": ["🎯 最佳化", "💰 報價計算", "🧪 實驗與系統", "👁️ 專注模式", "🔄 同步", "🎯 無偏自動", "⚡ 套用到 Orca", "↩️ 復原", "⚡ 直接套用設定", "📋 複製報價", "+ 新增", "📤 匯出備份 (.json)", "🔍 照片缺陷診斷", "🧪 套用線材校準", "📈 記錄列印結果", "🚀 完整流程：3D物理 → AI精調", "先套用安全物理基線，再由AI精調", "🛠️ 僅離線3D物理引擎", "即時 / 離線 / 依據真實機型JSON限制", "⚡ 僅AI分析", "套用前先由AI分析3D網格", "💰 列印成本與電商報價計算器", "電費單價 (/kWh)", "設備折舊 (/小時)", "👷 人工耗時 (分鐘)", "👷 人工時薪 (/小時)", "NT$"], "ja": ["🎯 最適化", "💰 価格計算", "🧪 ラボ・設定", "👁️ フォーカス", "🔄 同期", "🎯 自動(無バイアス)", "⚡ Orcaに適用", "↩️ 元に戻す", "⚡ 設定に直接適用", "📋 見積りをコピー", "+ 追加", "📤 バックアップ出力", "🔍 写真で欠陥診断", "🧪 校正を適用", "📈 結果を記録", "🚀 フルフロー: 3D物理 → AI微調整", "安全な物理ベースを適用しAIで最適化", "🛠️ オフライン3D物理のみ", "即時 / オフライン / 実機JSON制限準拠", "⚡ AI分析のみ", "適用前にAIで3Dメッシュを解析", "💰 3Dプリント原価・販売価格計算", "電気料金 (/kWh)", "プリンタ償却費 (/時)", "👷 作業時間 (分)", "👷 人件費単価 (/時)", "¥"], "ko": ["🎯 최적화", "💰 가격 계산", "🧪 실험 및 시스템", "👁️ 집중 모드", "🔄 동기화", "🎯 무편향 자동", "⚡ Orca에 적용", "↩️ 실행 취소", "⚡ 설정에 바로 적용", "📋 견적 복사", "+ 추가", "📤 백업 내보내기", "🔍 사진 결함 진단", "🧪 필라멘트 보정 적용", "📈 출력 결과 기록", "🚀 전체 흐름: 3D 물리 → AI 보정", "안전한 물리 기준 적용 후 AI 정밀 조정", "🛠️ 오프라인 3D 물리만", "즉시 / 오프라인 / 실제 프린터 JSON 한계", "⚡ AI 분석만", "적용 전 AI로 3D 메쉬 분석", "💰 출력 원가 및 마켓 판매가 계산기", "전기 요금 (/kWh)", "장비 감가상각 (/시간)", "👷 작업 시간 (분)", "👷 인건비 시급 (/시간)", "₩"], "ru": ["🎯 Оптимизация", "💰 Расчёт цены", "🧪 Лаб и Система", "👁️ Фокус", "🔄 Синхр.", "🎯 Без смещения", "⚡ Применить", "↩️ Отменить", "⚡ Применить в OrcaSlicer", "📋 Копировать смету", "+ Добавить", "📤 Экспорт бэкапа", "🔍 Диагностика фото", "🧪 Применить калибровку", "📈 Сохранить итог", "🚀 Полный цикл: 3D-физика → ИИ", "Безопасная база + доработка ИИ", "🛠️ Только 3D-физика офлайн", "Мгновенно / Реальные лимиты JSON", "⚡ Только анализ ИИ", "Анализ 3D-сетки через ИИ", "💰 Калькулятор себестоимости и продаж", "Тариф электроэнергии (/кВт·ч)", "Амортизация (/ч)", "👷 Работа (мин)", "👷 Ставка труда (/ч)", "$"], "pl": ["🎯 Optymalizuj", "💰 Wycena", "🧪 Lab i System", "👁️ Skupienie", "🔄 Synchronizuj", "🎯 Auto (Zero-Bias)", "⚡ Zastosuj w Orca", "↩️ Cofnij", "⚡ Zastosuj ustawienia", "📋 Kopiuj wycenę", "+ Dodaj", "📤 Eksportuj kopię", "🔍 Diagnoza zdjęcia", "🧪 Zastosuj kalibrację", "📈 Zapisz wynik", "🚀 Pełny cykl: Fizyka 3D → AI", "Bezpieczna baza + precyzyjne poprawki AI", "🛠️ Tylko Fizyka 3D Offline", "Natychmiast / Limity JSON drukarki", "⚡ Tylko analiza AI", "Analizuje siatkę 3D przed zastosowaniem", "💰 Kalkulator kosztów i sprzedaży", "Cena prądu (/kWh)", "Amortyzacja (/h)", "👷 Czas pracy (min)", "👷 Stawka pracy (/h)", "€"], "cs": ["🎯 Optimalizace", "💰 Cenotvorba", "🧪 Lab a Systém", "👁️ Fokus", "🔄 Synchronizovat", "🎯 Bez zkreslení", "⚡ Použít v Orca", "↩️ Zpět", "⚡ Použít nastavení", "📋 Kopírovat nabídku", "+ Přidat", "📤 Export zálohy", "🔍 Diagnóza fotky", "🧪 Použít kalibraci", "📈 Uložit výsledek", "🚀 Plný režim: 3D fyzika → AI", "Bezpečný základ + doladění pomocí AI", "🛠️ Pouze offline 3D fyzika", "Okamžitě / Skutečné limity JSON", "⚡ Pouze AI analýza", "Analyzuje 3D síť před použitím", "💰 Kalkulačka nákladů a prodeje", "Cena elektřiny (/kWh)", "Odpisy tiskárny (/h)", "👷 Čas práce (min)", "👷 Hodinová sazba (/h)", "€"], "nl": ["🎯 Optimaliseren", "💰 Prijsberekening", "🧪 Lab & Systeem", "👁️ Focus", "🔄 Sync", "🎯 Neutraal (Auto)", "⚡ Toepassen", "↩️ Ongedaan", "⚡ Direct toepassen", "📋 Offerte kopiëren", "+ Toevoegen", "📤 Back-up exporteren", "🔍 Foto-diagnose", "🧪 Kalibratie toepassen", "📈 Resultaat opslaan", "🚀 Volledig: 3D-fysica → AI", "Veilige basis + AI-verfijning", "🛠️ Alleen Offline 3D-fysica", "Direct / Echte printer-JSON-limieten", "⚡ Alleen AI-analyse", "Analyseert 3D-mesh vóór toepassing", "💰 Printkosten & Verkoopcalculator", "Stroomtarief (/kWh)", "Afschrijving (/u)", "👷 Arbeidstijd (min)", "👷 Uurtarief arbeid (/u)", "€"], "tr": ["🎯 Optimize Et", "💰 Fiyatlandırma", "🧪 Lab ve Sistem", "👁️ Odak", "🔄 Eşitle", "🎯 Önyargısız", "⚡ Orca'ya Uygula", "↩️ Geri Al", "⚡ Ayarlara uygula", "📋 Teklifi Kopyala", "+ Ekle", "📤 Yedek Dışa Aktar", "🔍 Fotoğraf Teşhisi", "🧪 Kalibrasyonu Uygula", "📈 Sonucu Kaydet", "🚀 Tam Akış: 3D Fizik → YZ", "Güvenli fizik temeli + YZ ince ayarı", "🛠️ Yalnızca Çevrimdışı 3D Fizik", "Anında / Gerçek yazıcı JSON sınırları", "⚡ Yalnızca YZ Analizi", "Uygulamadan önce YZ ile 3D analiz", "💰 Baskı Maliyeti ve Satış Hesaplayıcı", "Elektrik Fiyatı (/kWh)", "Makine Amortismanı (/sa)", "👷 İşçilik Süresi (dk)", "👷 İşçilik Ücreti (/sa)", "$"], "hu": ["🎯 Optimalizálás", "💰 Árkalkulátor", "🧪 Labor és Rendszer", "👁️ Fókusz", "🔄 Szinkron", "🎯 Torzításmentes", "⚡ Alkalmazás", "↩️ Visszavonás", "⚡ Beállítások alkalmazása", "📋 Árajánlat másolása", "+ Hozzáadás", "📤 Mentés exportálása", "🔍 Fotó diagnosztika", "🧪 Kalibráció alkalmazása", "📈 Eredmény rögzítése", "🚀 Teljes: 3D fizika → AI", "Biztonságos alap + AI finomhangolás", "🛠️ Csak offline 3D fizika", "Azonnali / Valódi JSON korlátok", "⚡ Csak AI elemzés", "3D háló AI elemzése alkalmazás előtt", "💰 Nyomtatási Költség Kalkulátor", "Áramdíj (/kWh)", "Gép amortizáció (/ó)", "👷 Munkaidő (perc)", "👷 Munkadíj (/ó)", "€"], "uk": ["🎯 Оптимізація", "💰 Розрахунок ціни", "🧪 Лаб і Система", "👁️ Фокус", "🔄 Синхр.", "🎯 Без упереджень", "⚡ Застосувати", "↩️ Скасувати", "⚡ Застосувати в Orca", "📋 Копіювати кошторис", "+ Додати", "📤 Експорт бекапу", "🔍 Діагностика фото", "🧪 Застосувати калібрування", "📈 Зберегти результат", "🚀 Повний цикл: 3D-фізика → ШІ", "Безпечна база + точне доопрацювання ШІ", "🛠️ Лише офлайн 3D-фізика", "Миттєво / Реальні ліміти JSON", "⚡ Лише аналіз ШІ", "Аналіз 3D-сітки за допомогою ШІ", "💰 Калькулятор вартості та продажів", "Тариф на електрику (/кВт·год)", "Амортизація (/год)", "👷 Робота (хв)", "👷 Ставка праці (/год)", "$"], "sv": ["🎯 Optimera", "💰 Prissättning", "🧪 Labb & System", "👁️ Fokus", "🔄 Synka", "🎯 Neutral (Auto)", "⚡ Använd i Orca", "↩️ Ångra", "⚡ Använd inställningar", "📋 Kopiera offert", "+ Lägg till", "📤 Exportera backup", "🔍 Fotodiagnos", "🧪 Använd kalibrering", "📈 Spara resultat", "🚀 Fullt flöde: 3D-fysik → AI", "Säker fysikbas + AI-finjustering", "🛠️ Endast Offline 3D-fysik", "Direkt / Verkliga JSON-gränser", "⚡ Endast AI-analys", "Analyserar 3D-mesh med AI först", "💰 Pris- & Marknadsplatskalkylator", "Elpris (/kWh)", "Maskinavskrivning (/tim)", "👷 Arbetstid (min)", "👷 Timkostnad arbete (/tim)", "€"], "ro": ["🎯 Optimizare", "💰 Prețuri", "🧪 Lab & Sistem", "👁️ Focus", "🔄 Sincronizare", "🎯 Fără bias", "⚡ Aplică în Orca", "↩️ Anulează", "⚡ Aplică setările", "📋 Copiază oferta", "+ Adaugă", "📤 Exportă backup", "🔍 Diagnostic foto", "🧪 Aplică calibrarea", "📈 Salvează rezultatul", "🚀 Flux complet: Fizică 3D → AI", "Bază sigură + rafinare AI", "🛠️ Doar Fizică 3D Offline", "Instant / Limite reale JSON", "⚡ Doar analiză AI", "Analizează mesh-ul 3D cu AI", "💰 Calculator Costuri și Vânzare", "Tarif Energie (/kWh)", "Amortizare (/h)", "👷 Manoperă (min)", "👷 Tarif Manoperă (/h)", "€"], "vi": ["🎯 Tối ưu hóa", "💰 Tính giá", "🧪 Lab & Hệ thống", "👁️ Tập trung", "🔄 Đồng bộ", "🎯 Tự động", "⚡ Áp dụng Orca", "↩️ Hoàn tác", "⚡ Áp dụng cài đặt", "📋 Sao chép báo giá", "+ Thêm", "📤 Xuất sao lưu", "🔍 Chẩn đoán ảnh", "🧪 Áp dụng hiệu chuẩn", "📈 Lưu kết quả", "🚀 Toàn diện: Vật lý 3D → AI", "Áp dụng nền vật lý an toàn rồi tinh chỉnh AI", "🛠️ Chỉ Vật lý 3D Ngoại tuyến", "Tức thì / Giới hạn JSON thực tế", "⚡ Chỉ phân tích AI", "Phân tích lưới 3D bằng AI trước", "💰 Máy tính Chi phí & Giá bán", "Giá điện (/kWh)", "Khấu hao máy (/giờ)", "👷 Thời gian công (phút)", "👷 Chi phí nhân công (/giờ)", "$"], "th": ["🎯 ปรับแต่ง", "💰 คำนวณราคา", "🧪 แล็บและระบบ", "👁️ โหมดโฟกัส", "🔄 ซิงค์", "🎯 อัตโนมัติ", "⚡ ใช้กับ Orca", "↩️ เลิกทำ", "⚡ ใช้การตั้งค่าทันที", "📋 คัดลอกใบเสนอราคา", "+ เพิ่ม", "📤 ส่งออกสำรองข้อมูล", "🔍 วิเคราะห์ภาพถ่าย", "🧪 ใช้ค่าปรับเทียบ", "📈 บันทึกผลลัพธ์", "🚀 เต็มรูปแบบ: ฟิสิกส์ 3D → AI", "ใช้ค่าพื้นฐานปลอดภัยแล้วปรับละเอียดด้วย AI", "🛠️ ฟิสิกส์ 3D ออฟไลน์เท่านั้น", "ทันที / ตามขีดจำกัด JSON จริง", "⚡ วิเคราะห์ด้วย AI เท่านั้น", "วิเคราะห์โมเดล 3D ด้วย AI ก่อนใช้", "💰 เครื่องคำนวณต้นทุนและราคาขาย", "ค่าไฟฟ้า (/kWh)", "ค่าเสื่อมเครื่อง (/ชม.)", "👷 เวลาทำงาน (นาที)", "👷 ค่าแรง (/ชม.)", "$"], "id": ["🎯 Optimalkan", "💰 Kalkulasi Harga", "🧪 Lab & Sistem", "👁️ Fokus", "🔄 Sinkron", "🎯 Tanpa Bias", "⚡ Terapkan ke Orca", "↩️ Urungkan", "⚡ Terapkan pengaturan", "📋 Salin Penawaran", "+ Tambah", "📤 Ekspor Cadangan", "🔍 Diagnosis Foto", "🧪 Terapkan Kalibrasi", "📈 Catat Hasil", "🚀 Alur Penuh: Fisika 3D → AI", "Terapkan dasar aman lalu sempurnakan dengan AI", "🛠️ Fisika 3D Offline Saja", "Instan / Batas JSON printer asli", "⚡ Analisis AI Saja", "Analisis mesh 3D dengan AI dulu", "💰 Kalkulator Biaya & Harga Jual", "Tarif Listrik (/kWh)", "Depresiasi Mesin (/jam)", "👷 Waktu Kerja (mnt)", "👷 Upah Kerja (/jam)", "$"], "ca": ["🎯 Optimitzar", "💰 Preus", "🧪 Lab i Sistema", "👁️ Enfocament", "🔄 Sincronitzar", "🎯 Sense Biaix", "⚡ Aplicar a Orca", "↩️ Desfer", "⚡ Aplicar configuració", "📋 Copiar pressupost", "+ Afegir", "📤 Exportar còpia", "🔍 Diagnòstic foto", "🧪 Aplicar calibratge", "📈 Desar resultat", "🚀 Flux complet: Física 3D → IA", "Base segura + refinament amb IA", "🛠️ Només Física 3D Offline", "Instantani / Límits JSON reals", "⚡ Només anàlisi IA", "Analitza la malla 3D amb IA", "💰 Calculadora de Costos i Venda", "Tarifa Elèctrica (/kWh)", "Amortització (/h)", "👷 Mà d'obra (min)", "👷 Tarifa Mà d'obra (/h)", "€"]};
+    const PACKS = {"en":1,"pt_BR":1,"es":1,"fr":1,"de":1,"it":1,"zh_CN":1,"zh_TW":1,"ja":1,"ko":1,"ru":1,"pl":1,"cs":1,"nl":1,"tr":1,"hu":1,"uk":1,"sv":1,"ro":1,"vi":1,"th":1,"id":1,"ca":1};
+    const LANG_CUR = {"en":"$","pt_BR":"R$","es":"€","fr":"€","de":"€","it":"€","zh_CN":"¥","zh_TW":"NT$","ja":"¥","ko":"₩","ru":"₽","pl":"zł","cs":"Kč","nl":"€","tr":"₺","hu":"Ft","uk":"₴","sv":"kr","ro":"lei","vi":"₫","th":"฿","id":"Rp","ca":"€"};
     function normalizeLang(raw) {
         const s = String(raw || '').trim();
         if (PACKS[s]) return s;
@@ -9838,48 +9826,13 @@ document.getElementById("impMemoryFileInput").addEventListener("change", e => {
     }
     window.applyUiLanguage = function(rawLang) {
         const l = normalizeLang(rawLang);
-        const p = PACKS[l] || PACKS.en;
         window.__ACTIVE_UI_LANG__ = l;
-        window.__ACTIVE_CURRENCY__ = p[26] || '$';
+        window.__ACTIVE_CURRENCY__ = LANG_CUR[l] || '$';
         document.documentElement.lang = l.replace('_', '-');
         try { localStorage.setItem('orca_ai_ui_lang', l); } catch (e) {}
         const sel = document.getElementById('langQuickSelect');
         if (sel && sel.value !== l) sel.value = l;
 
-        const tabOpt = document.querySelector('.nav-tab-btn[data-tab="tab-optimize"]');
-        const tabPrc = document.querySelector('.nav-tab-btn[data-tab="tab-pricing"]');
-        const tabLab = document.querySelector('.nav-tab-btn[data-tab="tab-lab"]');
-        if (tabOpt) tabOpt.textContent = p[0];
-        if (tabPrc) tabPrc.textContent = p[1];
-        if (tabLab) tabLab.textContent = p[2];
-
-        setTxt('btnFocusMode', p[3]);
-        setTxt('btnRefresh', p[4]);
-        setTxt('btnSelectCombo', p[5]);
-        setTxt('btnStickyApply', p[6]);
-        setTxt('btnStickyUndo', p[7]);
-        setTxt('btnApplyPreset', p[8]);
-        setTxt('btnUndo', p[7]);
-        setTxt('btnCopyQuote', p[9]);
-        setTxt('btnAddSupply', p[10]);
-        setTxt('btnExportMemoryBundle', p[11]);
-        setTxt('btnDiagnose', p[12]);
-        setTxt('btnApplyCalibration', p[13]);
-        setTxt('btnRecordOutcome', p[14]);
-
-        const heroBtn = document.getElementById('btnFullFlow');
-        if (heroBtn) { const sp = heroBtn.querySelectorAll('span'); if (sp[0]) sp[0].textContent = p[15]; if (sp[1]) sp[1].textContent = p[16]; }
-        const locBtn = document.getElementById('btnOptimizeLocal');
-        if (locBtn) { const sp = locBtn.querySelectorAll('span'); if (sp[0]) sp[0].textContent = p[17]; if (sp[1]) sp[1].textContent = p[18]; }
-        const aiBtn = document.getElementById('btnOptimizeAI');
-        if (aiBtn) { const sp = aiBtn.querySelectorAll('span'); if (sp[0]) sp[0].textContent = p[19]; if (sp[1]) sp[1].textContent = p[20]; }
-
-        const pTitle = document.querySelector('#pricingCalcCard .step-title span');
-        if (pTitle) pTitle.textContent = p[21];
-        setTxt('lblPrcKwh', p[22]);
-        setTxt('lblPrcMachineHr', p[23]);
-        setTxt('lblPrcLaborMin', p[24]);
-        setTxt('lblPrcLaborHr', p[25]);
 
         // Tradução completa de 100% da interface nos 23 idiomas do OrcaSlicer (zero fallback em inglês)
         const I18N_KEYS = ["📌 Abrir Barra Lateral", "🎯 Otimizar", "💰 Precificação", "🧪 Lab & Sistema", "1. Diagnóstico da mesa & Limites Reais da Impressora", "👁️ Modo Foco", "🔄 Sincronizar", "Pronto.", "✏️ Perfil com edições não salvas", "Aguardando sincronização.", "🛡️ Salva-1ª-Camada (Ancoragem Cirúrgica)", "❄️ Proteger Pontas/Topo (Resfriamento)", "Peça", "🔬 Arquétipo & Morfologia 3D", "Camada ideal", "Suporte", "Esbeltez", "🖨️ Impressora & Cinemática", "⚙️ Limites Lidos do JSON da Máquina", "🧵 Filamento & Vazão Máx (MVS)", "📐 Geometria & Overhangs", "2. Modo de Engenharia (Dedução por Geometria vs. Foco Específico)", "🎯 Modo Sem Viés (Auto)", "🎯 Auto-Adaptativo por Geometria (Sem Viés)", "💎 Acabamento Impecável", "🛡️ Ultra Resistente", "🌲 Suportes Cirúrgicos", "🌈 Purga AMS", "⚖️ Balanço Rápido", "🧵 TPU Flexível", "🔩 Encaixes / Furos XY:", "Livre (Sem ajuste)", "Justo (+0.08mm)", "Padrão (+0.15mm)", "Folgado (+0.25mm)", "3. Instruções opcionais", "4. Executar otimização, 3 Cenários & Receitas", "Verificando configuração...", "⚡ Comparador Instantâneo de 3 Cenários (clique para aplicar em 1 clique):", "📚 Biblioteca de Receitas de 1 Clique (Cenários Prontos & Salvos)", "⚡ Aplicar Receita", "Tempo máx. (min, 0 = livre)", "Filamento máx. (g, 0 = livre)", "🚀 Fluxo Completo: Motor Físico → Refino IA", "Aplica baseline respeitando limites da máquina e refina com Gemini", "🛠️ Somente Motor Físico", "Instantâneo / Offline / Baseado no JSON da Impressora", "⚡ Somente Gemini", "Analisa com IA antes de aplicar", "Resultado da Otimização & Certificado de Auditoria", "✅ Perfil Ativo", "⏳ Etapa 1 (Motor Físico) já aplicada! Agora a IA está analisando a malha 3D e refinando os parâmetros...", "🎚️ Simulador em Tempo Real: Economia ↔ Resistência", "⚖️ Equilíbrio Calculado (50%)", "💸 Máx. Economia (Menos tempo/filamento)", "⚖️ Padrão IA/Físico", "🔩 Resistência Brutal (+Paredes/Infill)", "Todos", "🔀 Só Alterados", "🧠 Auditados pela IA", "✨ Qualidade & Costura", "⚡ Velocidades & Acel.", "🛡️ Estrutura & Infill", "🌲 Suportes & Brim", "☑️ Marcar/Desmarcar Visíveis", "Parâmetro & Origem", "Antes (Original)", "Novo (Otimizado)", "Justificativa de Engenharia", "💾 Salvar na Biblioteca", "⚡ Aplicar direto nas configurações", "↩️ Desfazer", "📂 Copiar Caminho do Arquivo (.json)", "📄 Exportar relatório (.md)", "🧬 Copiar receita (base64)", "💰 Precificação Profissional & Marketplaces (ML · Shopee · TikTok)", "📋 Copiar Orçamento", "⚡ Consumo detectado automaticamente pelo modelo da impressora.", "💱 Moeda (ISO 4217)", "📦 Peças na Placa (cópias)", "Tempo (h)", "Peso Filamento (g)", "Filamento (R$/kg)", "Consumo Impressora (W)", "Tarifa de Energia (/kWh)", "Depreciação / Hora-Máq (/h)", "👷 Tempo de Mão de Obra (min)", "👷 Valor Hora Mão de Obra (/h)", "Taxa de Falha / Risco (%)", "Margem de Lucro Líquido (%)", "🏢 Nome da Loja / Empresa", "📝 Nota do Orçamento", "🧲 Insumos Extras (ímãs, chaveiros, embalagem, parafusos...)", "+ Adicionar", "Canal / Marketplace", "Taxas", "Preço Sugerido", "Lucro Líq.", "5. Ciclo fechado (diagnóstico por foto, calibração e memória)", "Foto da peça impressa (diagnóstico multimodal por IA)", "🔍 Diagnosticar foto", "➕ Mesclar ajustes ao resultado", "Temp. torre (°C)", "Retração (mm)", "🧪 Aplicar calibração ao preset de filamento", "Nota da última impressão (1-5)", "5 — Perfeita", "4 — Boa", "3 — Aceitável", "2 — Com defeitos", "1 — Falhou", "Defeito observado", "Nenhum", "Adesão entre camadas", "Cicatrizes de suporte", "Tempo real impresso (min, opcional — calibra o estimador para sua impressora)", "📈 Registrar resultado (alimenta a memória)", "6. 📦 Backup & Migração de Dados (SHA-256)", "📤 Exportar Backup (.json)", "Pronto para aplicar", "⚡ Aplicar no Orca", "Ex: peça decorativa com detalhes finos, priorizar topo liso e suportes fáceis de remover.", "Salvar este perfil como Receita (ex: Miniaturas PLA Matte)", "Ex: SevenLabs 3D", "Ex: Validade 7 dias", "Ex: 74 (0 = não informar)", "Production Cost", "Unit", "Filament", "Energy", "Machine", "Labor", "Supplies", "Risk", "Profit", "Direct Sale"];
@@ -11401,7 +11354,7 @@ class GeminiOptimizerScriptCapability(_ScriptBase):
     def execute(self) -> Any:
         SharedConfigStore.load(self)
         if not orca:
-            print("[Orca AI Optimizer Pro v1.2.0] Modo CLI ativo.")
+            print("[Orca AI Optimizer Pro v1.2.1] Modo CLI ativo.")
             return None
         try:
             OptimizerUIController._dock_closed_by_user = False
@@ -11559,7 +11512,7 @@ else:
 # ==============================================================================
 def main():
     import tempfile as _tf
-    print("=== Validação: Orca AI Optimizer Pro v1.2.0 (by sevenlabs3d) ===")
+    print("=== Validação: Orca AI Optimizer Pro v1.2.1 (by sevenlabs3d) ===")
     _tmp_dir = _tf.mkdtemp(prefix="gemini_opt_selftest_")
     _orig_get_storage = SharedConfigStore._get_storage_file
     SharedConfigStore._get_storage_file = classmethod(lambda cls: os.path.join(_tmp_dir, "gemini_shared_config.json"))
@@ -11749,7 +11702,7 @@ def main():
     assert any("CRÍTICO" in w for w in hw_cf), "Deve alertar entupimento crítico de CF em bico 0.2 mm!"
     assert 'data-tab="tab-lab"' in rendered and "mpPricingTable" in rendered and "btnThemeToggle" in rendered and "stickyActionBar" in rendered and "langQuickSelect" in rendered and "brUtilityRow" in rendered and "prcLaborMin" in rendered and len(SUPPORTED_UI_LANGUAGES) == 23 and "evitar valores desatualizados" not in CONFIG_UI_HTML
     print("7. Recursos v5.1 validados: Dark Mode, 3 Abas, 3 Cenários, Encaixes XY (+0.15mm), Alerta CF×0.2mm, Consumo Real e Precificação ML/Shopee/TikTok + ANEEL.")
-    print("Autoteste concluído com sucesso. Plugin v1.2.0 pronto para uso no OrcaSlicer.")
+    print("Autoteste concluído com sucesso. Plugin v1.2.1 pronto para uso no OrcaSlicer.")
 
 
 if __name__ == "__main__":
