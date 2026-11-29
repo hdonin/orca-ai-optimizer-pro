@@ -5,12 +5,12 @@
 # name = "Orca AI Optimizer Pro"
 # description = "Automatically optimizes your print settings for every 3D model using offline 3D geometry physics and Multi-AI (Gemini, ChatGPT, Qwen, Grok, Claude, Ollama) while strictly respecting your printer hardware limits. Includes post-slice G-code quality audits, 3 instant print scenarios (Fast / Balanced / Max Quality), XY fit tolerance control, photo defect diagnosis, print cost & pricing calculator, and 23 languages."
 # author = "sevenlabs3d"
-# version = "1.5.0"
+# version = "1.5.3"
 # ///
 """
-Orca AI Optimizer Pro — v1.1.3 (Multi-Language EN/PT/ES)
+Orca AI Optimizer Pro — v1.5.3 (23 Languages)
 
-Multi-AI (Google Gemini, OpenAI ChatGPT, Qwen) + Offline 3D Physics Optimizer
+Multi-AI (Gemini, ChatGPT, Qwen, Grok, Claude, Ollama) + Offline 3D Physics Optimizer
 for OrcaSlicer 2.5+ (Script / Page / Slicing Pipeline).
 """
 import base64
@@ -24,6 +24,7 @@ import os
 import random
 import re
 import shutil
+import ssl
 import sys
 import threading
 import time
@@ -43,7 +44,7 @@ try:
 except ImportError:
     np = None
 
-PLUGIN_VERSION = "1.5.2"
+PLUGIN_VERSION = "1.5.3"
 
 SUPPORTED_UI_LANGUAGES: Dict[str, str] = {
     "en": "English",
@@ -534,7 +535,13 @@ class PrinterConfigReader:
     def load_resolved_printer_config(cls, printer_info: Dict[str, Any], data_dir: str) -> Dict[str, Any]:
         preset_name = str((printer_info or {}).get("preset_name", "")).strip()
         preset_file = str((printer_info or {}).get("preset_file", "")).strip()
-        cache_key = f"{preset_name}|{preset_file}"
+        _pf_mtime = 0.0
+        if preset_file and os.path.isfile(preset_file):
+            try:
+                _pf_mtime = os.path.getmtime(preset_file)
+            except Exception:
+                _pf_mtime = 0.0
+        cache_key = f"{preset_name}|{preset_file}|{_pf_mtime:.3f}"
         cached = _printer_json_cache.get(cache_key)
         if cached is not None:
             merged = dict(cached)
@@ -778,6 +785,7 @@ class SharedConfigStore:
         "model": DEFAULT_GEMINI_MODEL,
         "thinking_level": DEFAULT_THINKING_LEVEL,
         "auto_fallback_model": True,
+        "memory_only_keys": False,
         "ui_access_mode": DEFAULT_UI_ACCESS_MODE,
         "default_goal_modes": DEFAULT_GOAL_MODES_STR,
         "force_patch_active_file": True,
@@ -962,7 +970,11 @@ class SharedConfigStore:
         if not storage_file:
             return
         try:
-            payload_str = json.dumps(cls._memory_cache, ensure_ascii=False)
+            disk_payload = dict(cls._memory_cache)
+            if bool(disk_payload.get("memory_only_keys", False)):
+                disk_payload["api_key"] = ""
+                disk_payload["api_keys_by_provider"] = {}
+            payload_str = json.dumps(disk_payload, ensure_ascii=False)
             with open(storage_file, "w", encoding="utf-8") as f:
                 f.write(payload_str)
             try:
@@ -1943,10 +1955,12 @@ class GCodePhysicsAuditor:
         max_retracts_per_10mm = 0
         total_retractions = 0
 
+        truncated_at_lines = 0
         try:
             with open(gcode_path, "r", encoding="utf-8", errors="ignore") as gf:
                 for line_no, raw_line in enumerate(gf):
                     if line_no >= max_lines:
+                        truncated_at_lines = max_lines
                         break
                     line = raw_line.strip()
                     if not line:
@@ -2069,6 +2083,10 @@ class GCodePhysicsAuditor:
 
             sup_pct = round((support_extruded_mm / cum_extruded_mm) * 100.0, 1) if cum_extruded_mm > 0 else 0.0
             prg_pct = round((purge_extruded_mm / cum_extruded_mm) * 100.0, 1) if cum_extruded_mm > 0 else 0.0
+            if truncated_at_lines:
+
+                warnings.append(f"Análise parcial: o G-code excedeu {truncated_at_lines:,} linhas; somente o trecho inicial foi auditado.")
+
             return {
                 "layers_scanned": layer_idx,
                 "support_extrusion_pct": sup_pct,
@@ -2086,7 +2104,8 @@ class GCodePhysicsAuditor:
                 "filament_mvs_limit": fil_mvs,
                 "warnings": warnings,
                 "fix_params": fix_params,
-                "passed": len(warnings) == 0,
+                "truncated_at_lines": truncated_at_lines,
+            "passed": len(warnings) == 0,
             }
         except Exception:
             return {}
@@ -4550,23 +4569,48 @@ class GeminiOptimizerEngine:
         return parsed
 
     @staticmethod
+    def _validate_ai_url(url: str) -> str:
+        parsed = urllib.parse.urlparse(url)
+        if parsed.username or parsed.password:
+            raise ValueError("Blocked URL with embedded credentials")
+        host = (parsed.hostname or "").lower()
+        is_cloud_https = (parsed.scheme == "https" and host in ALLOWED_AI_HOSTS and parsed.port in (None, 443))
+        is_local_ollama = (parsed.scheme == "http" and host in ALLOWED_LOCAL_AI_HOSTS)
+        if not (is_cloud_https or is_local_ollama):
+            raise ValueError(f"Blocked non-allowlisted host: {host}")
+        return host
+
+    @classmethod
     def _https_json_request(
+        cls,
         url: str,
         headers: Dict[str, str],
         payload: Optional[Dict[str, Any]] = None,
         timeout: int = 65,
     ) -> Dict[str, Any]:
         """Single allow-listed HTTPS JSON-only client for user-initiated AI API requests."""
-        parsed = urllib.parse.urlparse(url)
-        host = (parsed.hostname or "").lower()
-        is_cloud_https = (parsed.scheme == "https" and host in ALLOWED_AI_HOSTS)
-        is_local_ollama = (parsed.scheme == "http" and host in ALLOWED_LOCAL_AI_HOSTS)
-        if not (is_cloud_https or is_local_ollama):
-            raise ValueError(f"Blocked non-allowlisted host: {host}")
+        MAX_RESPONSE_BYTES = 8 * 1024 * 1024
+        origin_host = cls._validate_ai_url(url)
+        req_headers = dict(headers or {})
+        req_headers.setdefault("User-Agent", f"OrcaAIOptimizerPro/{PLUGIN_VERSION}")
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8") if payload is not None else None
-        req = urllib.request.Request(url, data=body, headers=headers)
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
+        method = "POST" if body is not None else "GET"
+        req = urllib.request.Request(url, data=body, headers=req_headers, method=method)
+
+        class _StrictRedirectHandler(urllib.request.HTTPRedirectHandler):
+            def redirect_request(self, r, fp, code, msg, hdrs, newurl):
+                new_host = cls._validate_ai_url(newurl)
+                if new_host != origin_host:
+                    raise ValueError(f"Blocked cross-host redirect: {origin_host} -> {new_host}")
+                return super().redirect_request(r, fp, code, msg, hdrs, newurl)
+
+        ssl_ctx = ssl.create_default_context()
+        opener = urllib.request.build_opener(_StrictRedirectHandler, urllib.request.HTTPSHandler(context=ssl_ctx))
+        with opener.open(req, timeout=timeout) as resp:
+            raw = resp.read(MAX_RESPONSE_BYTES + 1)
+            if len(raw) > MAX_RESPONSE_BYTES:
+                raise ValueError("AI endpoint response exceeded 8 MB safety limit")
+            data = json.loads(raw.decode("utf-8"))
         if not isinstance(data, dict):
             raise ValueError("Expected JSON object response from AI endpoint")
         return data
@@ -6389,7 +6433,7 @@ class RecipeLibrary:
 
 
 class MemoryBundleManager:
-    """N3: Exportação e importação unificada (com assinatura SHA-256) de BenchMemory + OutcomeMemory + RecipeLibrary + SessionState."""
+    """Exportação e importação unificada (com verificação de integridade SHA-256) de BenchMemory + OutcomeMemory + RecipeLibrary + SessionState."""
 
     @classmethod
     def export_bundle(cls) -> Dict[str, Any]:
@@ -6412,20 +6456,26 @@ class MemoryBundleManager:
             return False, f"JSON inválido para importação de memórias: {exc}"
         if not isinstance(parsed, dict):
             return False, "Formato de pacote de memória inválido."
-        bundle = parsed.get("bundle") if isinstance(parsed.get("bundle"), dict) else parsed
-        sig = str(parsed.get("sha256", "")).strip()
-        if sig and isinstance(parsed.get("bundle"), dict):
-            expected = hashlib_sha256(json.dumps(bundle, sort_keys=True, ensure_ascii=False))
-            if sig != expected:
-                return False, "Assinatura SHA-256 do pacote não confere (arquivo corrompido ou modificado)."
-        bench = bundle.get("bench_memory")
-        outcomes = bundle.get("outcomes")
-        recipes = bundle.get("user_recipes")
-        sessions = bundle.get("session_state")
+        if not isinstance(parsed.get("bundle"), dict):
+            return False, "Pacote de backup inválido: objeto 'bundle' ausente."
+        bundle = parsed["bundle"]
+        sig = str(parsed.get("sha256", "")).strip().lower()
+        if not sig or len(sig) != 64:
+            return False, "Verificação de integridade SHA-256 ausente ou malformada."
+        expected = hashlib_sha256(json.dumps(bundle, sort_keys=True, ensure_ascii=False))
+        if sig != expected:
+            return False, "Verificação de integridade SHA-256 falhou (arquivo corrompido ou modificado)."
+        _allowed_bundle_keys = {"plugin_version", "exported_at", "bench_memory", "outcomes", "user_recipes", "session_state"}
+        _clean_bundle = {k: v for k, v in bundle.items() if k in _allowed_bundle_keys}
+        bench = _clean_bundle.get("bench_memory")
+        outcomes = _clean_bundle.get("outcomes")
+        recipes = _clean_bundle.get("user_recipes")
+        sessions = _clean_bundle.get("session_state")
         counts = []
         if isinstance(bench, dict):
-            BenchMemory.save(bench)
-            counts.append(f"bancada ({len(bench)} chaves)")
+            safe_bench = {str(k)[:120]: v for k, v in list(bench.items())[:200] if "api_key" not in str(k).lower()}
+            BenchMemory.save(safe_bench)
+            counts.append(f"bancada ({len(safe_bench)} chaves)")
         if isinstance(outcomes, list):
             _outcome_ttl_cache.clear()
             opath = OutcomeMemory._path()
@@ -6636,6 +6686,10 @@ button.save-btn { width: 100%; background: linear-gradient(135deg, #1d4ed8 0%, #
     <label class="chk-label">
         <input type="checkbox" id="cfgAutoFallback" checked>
         <span id="cfgLblFb">Fallback Automático Multi-Modelo e Multi-Provedor se a cota acabar (HTTP 429)</span>
+    </label>
+    <label class="chk-label" style="margin-top:6px;">
+        <input type="checkbox" id="cfgMemoryOnlyKeys">
+        <span id="cfgLblMemOnly">🔒 Manter chaves somente nesta sessão (não gravar chaves de API em disco)</span>
     </label>
 </div>
 <div class="section-card">
@@ -7821,7 +7875,7 @@ function setLoading(isLoading, modeTag) {
         restoreFullFlowLabel();
         updateAIButtonLabel(getConfiguredModel());
         const localBtn = document.getElementById("btnOptimizeLocal");
-        localBtn.innerHTML = "<span>" + tDyn("phys_title") + "</span><span class='hero-sub'>" + tDyn("phys_sub") + "</span>";
+        localBtn.textContent = ""; const _spT = document.createElement("span"); _spT.textContent = tDyn("phys_title"); const _spS = document.createElement("span"); _spS.className = "hero-sub"; _spS.textContent = tDyn("phys_sub"); localBtn.appendChild(_spT); localBtn.appendChild(_spS);
     }
 }
 function showBox(id, text) {
@@ -8954,17 +9008,32 @@ document.getElementById("btnOptimizeLocal").addEventListener("click", () => {
 document.getElementById("photoInput").addEventListener("change", e => {
     const file = e.target.files && e.target.files[0];
     if (!file) return;
-    photoMime = file.type || "image/jpeg";
     const reader = new FileReader();
     reader.onload = ev => {
-        photoBase64 = String(ev.target.result || "").split(",")[1] || "";
-        const diagBox = document.getElementById("diagnosisBox");
-        if (diagBox) {
-            diagBox.className = "conn-card ok";
-            diagBox.style.display = "block";
-            diagBox.textContent = "📷 Foto '" + (file.name || "imagem") + "' carregada! Clique em '🔍 Diagnosticar foto' para iniciar a análise.";
-        }
-        showAlert("Foto carregada. Clique em Diagnosticar.", "success");
+        const finishPhoto = (dataUrl, mime) => {
+            photoMime = mime || "image/jpeg";
+            photoBase64 = String(dataUrl || "").split(",")[1] || "";
+            const diagBox = document.getElementById("diagnosisBox");
+            if (diagBox) {
+                diagBox.className = "conn-card ok";
+                diagBox.style.display = "block";
+                diagBox.textContent = "📷 Foto '" + (file.name || "imagem") + "' carregada (EXIF/GPS removido)! Clique em '🔍 Diagnosticar foto' para iniciar a análise.";
+            }
+            showAlert("Foto carregada (metadados EXIF removidos).", "success");
+        };
+        const img = new Image();
+        img.onload = () => {
+            try {
+                const maxDim = 1600;
+                let w = img.width || 1, h = img.height || 1;
+                if (w > maxDim || h > maxDim) { const s = maxDim / Math.max(w, h); w = Math.round(w * s); h = Math.round(h * s); }
+                const cv = document.createElement("canvas"); cv.width = w; cv.height = h;
+                cv.getContext("2d").drawImage(img, 0, 0, w, h);
+                finishPhoto(cv.toDataURL("image/jpeg", 0.88), "image/jpeg");
+            } catch (err) { finishPhoto(ev.target.result, file.type || "image/jpeg"); }
+        };
+        img.onerror = () => finishPhoto(ev.target.result, file.type || "image/jpeg");
+        img.src = String(ev.target.result || "");
     };
     reader.readAsDataURL(file);
 });
@@ -11579,7 +11648,7 @@ class GeminiOptimizerScriptCapability(_ScriptBase):
     def execute(self) -> Any:
         SharedConfigStore.load(self)
         if not orca:
-            print("[Orca AI Optimizer Pro v1.5.0] Modo CLI ativo.")
+            print(f"[Orca AI Optimizer Pro v{PLUGIN_VERSION}] Modo CLI ativo.")
             return None
         try:
             OptimizerUIController._dock_closed_by_user = False
