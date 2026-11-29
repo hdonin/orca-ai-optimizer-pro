@@ -1,14 +1,14 @@
 # /// script
-# requires-python = ">=3.10"
+# requires-python = ">=3.12"
 # dependencies = ["numpy"]
 # [tool.orcaslicer.plugin]
 # name = "Orca AI Optimizer Pro"
-# description = "Multi-AI (Gemini, ChatGPT, Qwen) & offline 3D physics optimizer for OrcaSlicer 2.5+: zero-bias 3D mesh morphology analysis (NumPy zero-copy), 3-view orthographic vision, real machine JSON limits, closed-loop post-slice G-code audit, 3-scenario comparator, XY fit tolerance assistant, filament-nozzle safety, photo defect diagnosis, full print pricing calculator, and full 23-language support matching OrcaSlicer."
+# description = "Automatically optimizes your print settings for every 3D model using offline 3D geometry physics and Multi-AI (Gemini, ChatGPT, Qwen) while strictly respecting your printer hardware limits. Includes post-slice G-code quality audits, 3 instant print scenarios (Fast / Balanced / Max Quality), XY fit tolerance control, photo defect diagnosis, print cost & pricing calculator, and 23 languages."
 # author = "sevenlabs3d"
-# version = "1.1.0"
+# version = "1.1.3"
 # ///
 """
-Orca AI Optimizer Pro — v1.1.0 (Multi-Language EN/PT/ES)
+Orca AI Optimizer Pro — v1.1.3 (Multi-Language EN/PT/ES)
 
 Multi-AI (Google Gemini, OpenAI ChatGPT, Qwen) + Offline 3D Physics Optimizer
 for OrcaSlicer 2.5+ (Script / Page / Slicing Pipeline).
@@ -43,7 +43,7 @@ try:
 except ImportError:
     np = None
 
-PLUGIN_VERSION = "1.1.0"
+PLUGIN_VERSION = "1.1.3"
 
 SUPPORTED_UI_LANGUAGES: Dict[str, str] = {
     "en": "English",
@@ -240,8 +240,8 @@ AI_PROVIDER_CATALOG: Dict[str, Dict[str, Any]] = {
     "gemini": {"id": "gemini", "label": "Google Gemini", "default_model": "gemini-3.8-flash", "models": SUPPORTED_GEMINI_MODELS, "key_placeholder": "Cole sua chave Google AI Studio (AIza...)", "enabled_v45": True},
     "openai": {"id": "openai", "label": "OpenAI (ChatGPT)", "default_model": "gpt-4o", "models": SUPPORTED_OPENAI_MODELS, "key_placeholder": "Cole sua chave OpenAI (sk-...)", "enabled_v45": True},
     "qwen": {"id": "qwen", "label": "Alibaba Qwen IA (DashScope)", "default_model": "qwen-plus", "models": SUPPORTED_QWEN_MODELS, "key_placeholder": "Cole sua chave Alibaba DashScope (sk-...)", "enabled_v45": True},
-    "claude": {"id": "claude", "label": "Anthropic Claude (Previsto p/ v1.1.0)", "default_model": "claude-3-7-sonnet-latest", "models": [], "key_placeholder": "Disponível em atualização futura", "enabled_v45": False},
-    "grok": {"id": "grok", "label": "xAI Grok (Previsto p/ v1.1.0)", "default_model": "grok-3", "models": [], "key_placeholder": "Disponível em atualização futura", "enabled_v45": False},
+    "claude": {"id": "claude", "label": "Anthropic Claude (Previsto p/ v1.1.3)", "default_model": "claude-3-7-sonnet-latest", "models": [], "key_placeholder": "Disponível em atualização futura", "enabled_v45": False},
+    "grok": {"id": "grok", "label": "xAI Grok (Previsto p/ v1.1.3)", "default_model": "grok-3", "models": [], "key_placeholder": "Disponível em atualização futura", "enabled_v45": False},
 }
 
 
@@ -434,11 +434,12 @@ class PrinterConfigReader:
         try:
             exe_dir = os.path.dirname(os.path.abspath(sys.executable))
             cand_roots = [exe_dir, os.path.dirname(exe_dir), os.path.dirname(os.path.dirname(exe_dir))]
-            for env_k in ("PROGRAMFILES", "PROGRAMFILES(X86)", "LOCALAPPDATA", "APPDATA"):
-                ev = os.environ.get(env_k, "")
-                if ev:
-                    cand_roots.append(os.path.join(ev, "OrcaSlicer"))
-                    cand_roots.append(os.path.join(ev, "Programs", "OrcaSlicer"))
+            user_home = os.path.expanduser("~")
+            cand_roots.extend([
+                os.path.join(user_home, "AppData", "Roaming", "OrcaSlicer"),
+                os.path.join(user_home, "AppData", "Local", "OrcaSlicer"),
+                os.path.join(user_home, "AppData", "Local", "Programs", "OrcaSlicer"),
+            ])
             cand_roots.extend([
                 "C:/Program Files/OrcaSlicer",
                 "C:/Program Files (x86)/OrcaSlicer",
@@ -557,7 +558,7 @@ def read_machine_limits(printer_info: Dict[str, Any]) -> Dict[str, Any]:
     Lê os limites físicos reais da impressora selecionada a partir do arquivo JSON
     (incluindo herança) e do snapshot do OrcaSlicer, separando XY de Z/E.
     """
-    data_dir = SharedConfigStore._get_orca_data_dir() if "SharedConfigStore" in globals() else ""
+    data_dir = SharedConfigStore._get_orca_data_dir()
     resolved = PrinterConfigReader.load_resolved_printer_config(printer_info or {}, data_dir)
 
     def _positive_vals(keys: Tuple[str, ...]) -> List[float]:
@@ -731,15 +732,14 @@ class SharedConfigStore:
         "config_version": PLUGIN_VERSION,
         "updated_at": 0,
         "ai_provider": DEFAULT_AI_PROVIDER,
-        "api_key": (os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY") or "").strip(),
+        "api_key": "",
         "api_keys_by_provider": {
-            "gemini": (os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY") or "").strip(),
-            "openai": (os.environ.get("OPENAI_API_KEY") or "").strip(),
-            "qwen": (os.environ.get("DASHSCOPE_API_KEY") or os.environ.get("QWEN_API_KEY") or "").strip(),
+            "gemini": "",
+            "openai": "",
+            "qwen": "",
         },
         "models_by_provider": {"gemini": DEFAULT_GEMINI_MODEL, "openai": "gpt-4o", "qwen": "qwen-plus"},
         "qwen_base_url": QWEN_INTL_API_URL,
-        "plugin_update_url": "",
         "focus_mode": False,
         "model": DEFAULT_GEMINI_MODEL,
         "thinking_level": DEFAULT_THINKING_LEVEL,
@@ -762,7 +762,6 @@ class SharedConfigStore:
             "api_keys_by_provider": {"gemini": "", "openai": "", "qwen": ""},
             "models_by_provider": {"gemini": DEFAULT_GEMINI_MODEL, "openai": "gpt-4o", "qwen": "qwen-plus"},
             "qwen_base_url": QWEN_INTL_API_URL,
-            "plugin_update_url": "",
             "focus_mode": False,
             "model": DEFAULT_GEMINI_MODEL,
             "thinking_level": DEFAULT_THINKING_LEVEL,
@@ -829,7 +828,7 @@ class SharedConfigStore:
             except Exception:
                 pass
         if sys.platform.startswith("win"):
-            return os.path.join(os.environ.get("APPDATA", ""), "OrcaSlicer")
+            return os.path.join(os.path.expanduser("~"), "AppData", "Roaming", "OrcaSlicer")
         if sys.platform.startswith("darwin"):
             return os.path.expanduser("~/Library/Application Support/OrcaSlicer")
         return os.path.expanduser("~/.config/OrcaSlicer")
@@ -901,8 +900,6 @@ class SharedConfigStore:
         cls._memory_cache["models_by_provider"] = models_map
         if "qwen_base_url" in data and str(data.get("qwen_base_url", "")).strip():
             cls._memory_cache["qwen_base_url"] = str(data["qwen_base_url"]).strip()
-        if "plugin_update_url" in data and data.get("plugin_update_url") is not None:
-            cls._memory_cache["plugin_update_url"] = str(data.get("plugin_update_url") or "").strip()
         if "focus_mode" in data and data.get("focus_mode") is not None:
             cls._memory_cache["focus_mode"] = bool(data.get("focus_mode"))
         if str(data.get("thinking_level", "")).strip():
@@ -993,33 +990,7 @@ class SharedConfigStore:
                         cls._merge_config_dict(data)
             except Exception:
                 pass
-        orca_cfg_path = os.path.join(cls._get_orca_data_dir(), "orca_plugins", "config.json")
         orca_cfg_updated = False
-        if os.path.isfile(orca_cfg_path):
-            try:
-                orca_mtime = os.path.getmtime(orca_cfg_path)
-                with open(orca_cfg_path, "r", encoding="utf-8") as f:
-                    raw_orca_cfg = json.load(f)
-                candidates = cls._extract_plugin_configs_from_orca_json(raw_orca_cfg)
-                if candidates:
-                    def _sort_key(d: Dict[str, Any]) -> Tuple[int, int, int]:
-                        upd = int(safe_float(d.get("updated_at"), 0.0))
-                        has_custom = 1 if ("filament_price_kg_brl" in d or "energy_kwh_brl" in d or str(d.get("ui_access_mode", "")).lower() in ("dock", "dock_only", "page", "page_only")) else 0
-                        has_real_key = 1 if (str(d.get("api_key", "")).strip() not in ("", "__KEEP__")) else 0
-                        return (upd, has_custom, has_real_key)
-                    candidates.sort(key=_sort_key)
-                    for cdict in candidates:
-                        ak = str(cdict.get("api_key", "")).strip()
-                        if ak and ak != "__KEEP__":
-                            cls._memory_cache["api_key"] = ak
-                    best = candidates[-1]
-                    best_upd = int(safe_float(best.get("updated_at"), 0.0))
-                    cur_upd = int(safe_float(cls._memory_cache.get("updated_at"), 0.0))
-                    if best_upd >= cur_upd or orca_mtime >= storage_mtime - 1.0:
-                        cls._merge_config_dict(best)
-                        orca_cfg_updated = True
-            except Exception:
-                pass
         for cap in list(cls._registered_capabilities):
             if hasattr(cap, "get_config"):
                 try:
@@ -1129,7 +1100,7 @@ class BenchMemory:
 
     @classmethod
     def _allowed_bench_keys(cls) -> set:
-        return set(cls.FILAMENT_INTRINSIC_BENCH_KEYS) | set(globals().get("FILAMENT_ONLY_KEYS", ()))
+        return set(cls.FILAMENT_INTRINSIC_BENCH_KEYS) | set(FILAMENT_ONLY_KEYS)
 
     @classmethod
     def record_acceptance(cls, filament_type: str, proposed: Dict[str, Any], accepted: Dict[str, Any]) -> None:
@@ -1948,7 +1919,11 @@ class GCodePhysicsAuditor:
         filament_info: Optional[Dict[str, Any]] = None,
         process_info: Optional[Dict[str, Any]] = None,
         max_lines: int = 350000,
+        min_layer_time_alert_s: float = 5.0,
+        max_retractions_per_10mm_alert: int = 30,
     ) -> Dict[str, Any]:
+        min_layer_thr = max(1.0, min(30.0, safe_float(min_layer_time_alert_s, 5.0)))
+        max_retract_thr = max(10, min(100, int(safe_float(max_retractions_per_10mm_alert, 30.0))))
         if not gcode_path or not os.path.isfile(gcode_path):
             return {}
         fil_mvs = safe_float((filament_info or {}).get("filament_max_volumetric_speed"), 18.0)
@@ -1979,7 +1954,7 @@ class GCodePhysicsAuditor:
                     if line.startswith(";"):
                         up = line.upper()
                         if up.startswith(";LAYER_CHANGE") or up.startswith("; LAYER_CHANGE"):
-                            if layer_idx > 2 and 0.05 < cur_layer_time_s < 5.0:
+                            if layer_idx > 2 and 0.05 < cur_layer_time_s < min_layer_thr:
                                 short_layers.append((layer_idx, round(cur_layer_time_s, 2)))
                             layer_idx += 1
                             cur_layer_time_s = 0.0
@@ -2052,7 +2027,7 @@ class GCodePhysicsAuditor:
                                     peak_mvs = q_mvs
                             if "outer wall" in cur_type and dist > 0.5:
                                 outer_wall_speeds.append(round(cur_f_mm_s, 1))
-            if layer_idx > 2 and 0.05 < cur_layer_time_s < 5.0:
+            if layer_idx > 2 and 0.05 < cur_layer_time_s < min_layer_thr:
                 short_layers.append((layer_idx, round(cur_layer_time_s, 2)))
 
             ow_min = round(min(outer_wall_speeds), 1) if outer_wall_speeds else 0.0
@@ -2066,12 +2041,12 @@ class GCodePhysicsAuditor:
             fix_params: Dict[str, Any] = {}
             if len(short_layers) >= 3:
                 warnings.append(
-                    f"🔥 {len(short_layers)} camadas muito rápidas (<5s; pior: camada #{worst_layer} com {min_layer_t:g}s) — risco de derretimento/pontas moles."
+                    f"🔥 {len(short_layers)} camadas muito rápidas (<{min_layer_thr:g}s; pior: camada #{worst_layer} com {min_layer_t:g}s) — risco de derretimento/pontas moles."
                 )
                 fix_params["slow_down_for_layer_cooling"] = "1"
                 fix_params["slow_down_layer_time"] = 10
                 fix_params["slow_down_min_speed"] = 12
-            if max_retracts_per_10mm >= 30:
+            if max_retracts_per_10mm >= max_retract_thr:
                 warnings.append(
                     f"🧵 Pico de {max_retracts_per_10mm} retrações em apenas 10 mm de filamento (total {total_retractions}) — risco de heat creep/moagem na extrusora."
                 )
@@ -2160,7 +2135,7 @@ class SlicerDataExtractor:
         is_mirrored: bool = False,
         max_numpy_tris: int = 250000,
     ) -> Optional[Dict[str, Any]]:
-        """PERF-v1.1.0: Leitura vetorial zero-copy (mesh.vertices/triangles) + transformação de mundo 4x4."""
+        """PERF-v1.1.3: Leitura vetorial zero-copy (mesh.vertices/triangles) + transformação de mundo 4x4."""
         if np is None or not (hasattr(mesh, "vertices") and hasattr(mesh, "triangles")):
             return None
         try:
@@ -4638,7 +4613,7 @@ class GeminiOptimizerEngine:
                             self.last_provider_used = provider
                             self.last_model_used = cur_model
                             return parsed2
-                        except Exception as e2:
+                        except (urllib.error.HTTPError, urllib.error.URLError, TimeoutError, OSError, ValueError) as e2:
                             last_err = f"HTTP {he.code} em {prov_label} ({cur_model}): {e2}"
                     elif he.code == 401:
                         raise RuntimeError(f"🔑 Chave de API recusada por {prov_label} (HTTP 401). Verifique a chave na aba Configuração.")
@@ -4647,7 +4622,7 @@ class GeminiOptimizerEngine:
                         break
                     else:
                         last_err = f"Erro HTTP {he.code} em {prov_label} ({cur_model}): {err_body[:220]}"
-                except Exception as exc:
+                except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
                     last_err = f"Falha ao conectar a {prov_label} ({cur_model}): {exc}"
         raise RuntimeError(last_err or f"Não foi possível concluir a chamada em {prov_label}.")
 
@@ -4889,14 +4864,14 @@ class GeminiOptimizerEngine:
         prov_label = AI_PROVIDER_CATALOG.get(self.provider, {}).get("label", self.provider.upper())
         if not self.api_key:
             raise RuntimeError(f"🔑 Nenhuma chave de API configurada para {prov_label}. Abra a Configuração do plugin (Gerenciador de Plugins → Configurar) e salve sua chave.")
-        sys_inst = "Você é um perito em controle de qualidade e defeitos de impressão 3D FDM/FFF. Responda estritamente em JSON válido."
+        sys_inst = "3D printing FDM/FFF surface defect analysis assistant. Format the technical diagnosis output as JSON."
         _lang_dir = resolve_ai_language_name(SharedConfigStore._memory_cache.get("ui_language", "auto"))
         prompt = (
             f"Analyze the photo of the 3D printed part and respond in {_lang_dir}.\n"
             "Se a peça estiver bem impressa e sem defeitos críticos, elogie o acabamento em `summary`, retorne `defects: []` e `adjustments: {}`.\n"
             "Se houver defeitos visíveis, identifique-os com precisão e sugira ajustes nas chaves válidas do OrcaSlicer.\n"
             "Contexto do perfil usado:\n" + context_text + "\n"
-            'Retorne APENAS JSON: {"summary": string, "defects": [{"type": string, "severity": "low|medium|high", "note": string}], '
+            'Expected JSON fields: {"summary": string, "defects": [{"type": string, "severity": "low|medium|high", "note": string}], '
             '"adjustments": {chave_orcaslicer: valor}, "next_steps": [string]}'
         )
         parsed: Optional[Dict[str, Any]] = None
@@ -4980,36 +4955,35 @@ class GeminiOptimizerEngine:
         ext_acc_lim = machine_limits.get("extruding_accel_limit", 5000.0)
         trv_acc_lim = machine_limits.get("travel_accel_limit", ext_acc_lim)
         mvs_lim = safe_float(filament_info.get("filament_max_volumetric_speed"), 18.0)
+        target_lang = resolve_ai_language_name(SharedConfigStore._memory_cache.get("ui_language", "auto"))
         system_instruction = (
-            "Você é um Engenheiro Sênior de Manufatura Aditiva FDM/FFF e Físico Computacional especialista no OrcaSlicer.\n"
-            "MISSÃO CRÍTICA — ANÁLISE MORFOLÓGICA DE PRIMEIROS PRINCÍPIOS (ZERO VIÉS / PROIBIDO USAR RECEITA PRONTA):\n"
-            "1. NUNCA aplique um pacote fixo ou clichê (como forçar sempre 5 paredes, 35% gyroid, 0.16mm, Scarf Seam, Ironing ou Suportes sem necessidade).\n"
-            "2. Analise cirurgicamente o RELATÓRIO FORENSE DE MORFOLOGIA 3D POR PEÇA (`per_object`):\n"
-            "   - `archetype_id` / `archetype_label`: arquétipo geométrico real detectado nos triângulos da malha.\n"
-            "   - `sv_ratio_mm_inv` (Relação Superfície/Volume): se >= 1.15, a peça tem paredes finas/delicadas (use 2-3 `wall_loops` com `arachne` e infill 10-15%; usar 4-5 paredes causará superextrusão e perda de detalhe).\n"
-            "   - `prismatic_ratio` vs `curved_wall_ratio`: se a peça é prismática com quinas de 90° (`has_sharp_corners: true` e `needs_scarf_seam: false`), a costura `aligned` já se esconde perfeitamente nas quinas; NÃO ative `scarf_seam_type` (`none`). Só ative `scarf_seam_type: contour` se `needs_scarf_seam: true` (cilindros/superfícies orgânicas lisas sem quinas).\n"
-            "   - `flat_top_mm2` vs `dome_top_mm2`: SÓ ative `ironing_type: top_surfaces` se houver topo plano horizontal expressivo (`flat_top_mm2 >= 120` e maior que `dome_top_mm2`). Se o topo for curvo/domo (`dome_top_mm2 > flat_top_mm2`), mantenha `ironing_type: no_ironing` e reduza `layer_height` (0.10–0.14 mm) para eliminar degraus (stair-stepping).\n"
-            "   - `needs_support`, `overhang_pct`, `severe_overhang_pct`, `self_supporting_chamfer`: se `needs_support: false`, mantenha `enable_support: '0'`! Se houver chanfro autoportante (`self_supporting_chamfer: true`), prefira `wall_sequence: 'inner wall/outer wall'` com `precise_outer_wall: '1'` para ancorar o balanço sem suporte.\n"
-            "   - `z_taper_ratio` e `slenderness`: se a peça afila no topo (`z_taper_ratio < 0.25`) ou é esbelta (`slenderness > 1.2`), aumente `slow_down_layer_time` (10–14s) e reduza acelerações para evitar derretimento da ponta ou oscilação.\n"
-            "REGRAS RÍGIDAS DE LIMITES DA MÁQUINA SELECIONADA (LIDOS DO JSON DA IMPRESSORA):\n"
-            f"- NUNCA proponha velocidades XY (`outer_wall_speed`, `inner_wall_speed`, `sparse_infill_speed`, `travel_speed`) acima de {xy_spd_lim:g} mm/s.\n"
-            f"- NUNCA proponha acelerações de impressão (`default_acceleration`, `outer_wall_acceleration`, `inner_wall_acceleration`, `initial_layer_acceleration`) acima de {ext_acc_lim:g} mm/s².\n"
-            f"- NUNCA proponha `travel_acceleration` acima de {trv_acc_lim:g} mm/s².\n"
-            f"- Respeite o fluxo volumétrico máximo do filamento ({mvs_lim:g} mm³/s): velocidade <= MVS / (largura_linha * altura_camada).\n"
-            f"Use somente estas chaves válidas do OrcaSlicer: [{allowed_keys_str}].\n"
-            "MODO DIFF CIRÚRGICO (v5.0 — ALTA PRECISÃO):\n"
-            "- Se uma imagem ortográfica 3-vistas (Frente XZ | Lateral YZ | Topo XY) for anexada, use-a para inspecionar visualmente a forma real da peça (vermelho = overhang, âmbar = ponte ancorada, verde = topo plano).\n"
-            "- Retorne em `parameters` APENAS as 4 a 12 chaves de maior impacto físico/geométrico que realmente precisam ser ajustadas para esta peça específica (evite devolver 35 chaves genéricas inalteradas).\n"
-            "- Preencha `confidence_pct` (0 a 100) refletindo sua confiança técnica e `geometry_diagnosis` com o diagnóstico morfológico exclusivo da peça.\n"
-            f"RESPONSE LANGUAGE: Write all human-readable strings (summary, geometry_diagnosis, category_highlights, explanations, expert_tips, per_object_plan, per_layer_strategy) in {resolve_ai_language_name(SharedConfigStore._memory_cache.get('ui_language', 'auto'))}. Keep all OrcaSlicer JSON parameter keys and enum values exact.\n"
-            "Retorne apenas JSON válido com summary, geometry_diagnosis, confidence_pct, category_highlights, parameters, explanations, expert_tips, per_object_plan e per_layer_strategy.\n"
+            "Context: OrcaSlicer 3D printing FDM/FFF slicing parameter advisor.\n"
+            "Engineering methodology (first-principles mesh morphology):\n"
+            "1. Tailor parameters to the actual 3D mesh metrics rather than using a fixed generic preset.\n"
+            "2. Evaluate each object in `per_object`:\n"
+            "   - `archetype_id` / `archetype_label`: detected geometric archetype.\n"
+            "   - `sv_ratio_mm_inv`: when >= 1.15 (thin/delicate walls), prefer 2-3 `wall_loops` with `arachne` and 10-15% infill.\n"
+            "   - `prismatic_ratio` vs `curved_wall_ratio`: for prismatic parts with sharp corners (`has_sharp_corners: true`, `needs_scarf_seam: false`), keep `scarf_seam_type: none` and `aligned` seam; enable `scarf_seam_type: contour` only when `needs_scarf_seam: true`.\n"
+            "   - `flat_top_mm2` vs `dome_top_mm2`: enable `ironing_type: top_surfaces` only for substantial flat tops (`flat_top_mm2 >= 120` and > `dome_top_mm2`); for domes, keep `ironing_type: no_ironing` and lower `layer_height` (0.10-0.14 mm).\n"
+            "   - `needs_support`, `overhang_pct`, `severe_overhang_pct`, `self_supporting_chamfer`: keep `enable_support: '0'` when `needs_support: false`; for self-supporting chamfers, prefer `wall_sequence: 'inner wall/outer wall'` with `precise_outer_wall: '1'`.\n"
+            "   - `z_taper_ratio` and `slenderness`: for tapered tips (`z_taper_ratio < 0.25`) or tall slender parts (`slenderness > 1.2`), increase `slow_down_layer_time` (10-14s) and moderate acceleration.\n"
+            "Printer hardware envelope (from printer profile):\n"
+            f"- Keep XY speeds (`outer_wall_speed`, `inner_wall_speed`, `sparse_infill_speed`, `travel_speed`) <= {xy_spd_lim:g} mm/s.\n"
+            f"- Keep print accelerations (`default_acceleration`, `outer_wall_acceleration`, `inner_wall_acceleration`, `initial_layer_acceleration`) <= {ext_acc_lim:g} mm/s^2.\n"
+            f"- Keep `travel_acceleration` <= {trv_acc_lim:g} mm/s^2.\n"
+            f"- Keep volumetric flow within filament MVS ({mvs_lim:g} mm^3/s): speed <= MVS / (line_width * layer_height).\n"
+            f"Allowed OrcaSlicer parameter keys: [{allowed_keys_str}].\n"
+            "Output format (surgical diff):\n"
+            "- If a 3-view orthographic mesh preview (XZ | YZ | XY) is attached, consider its red overhangs, amber bridges, and green flat tops.\n"
+            "- Include in `parameters` only the 4 to 12 highest-impact keys that benefit this specific geometry.\n"
+            f"- Populate `confidence_pct` (0-100), `geometry_diagnosis`, `summary`, `category_highlights`, `parameters`, `explanations`, `expert_tips`, `per_object_plan`, and `per_layer_strategy` as JSON, using {target_lang} for descriptive text while keeping OrcaSlicer parameter keys and enum values exact.\n"
         )
         extra_blob = ""
         if extra_context:
             locked_str = ""
             if extra_context.get("user_locked_actions"):
                 locked_str = (
-                    "--- CORREÇÕES JÁ ESCOLHIDAS PELO USUÁRIO NO DIAGNÓSTICO (OBRIGATÓRIO MANTER ESTES VALORES) ---\n"
+                    "--- User-selected diagnostic overrides ---\n"
                     f"{json.dumps(extra_context.get('user_locked_actions', {}), ensure_ascii=False, default=str)}\n\n"
                 )
             extra_blob = (
@@ -5145,7 +5119,7 @@ class GeminiOptimizerEngine:
 
 # ==============================================================================
 # 11. PRESET MANAGER (APLICAÇÃO DIRETA + CLAMP REAL + BACKUP/DESFAZER)
-#     v1.1.0: FIX-02 (sem patch de preset de sistema), FIX-03 (só preset usuário mais
+#     v1.1.3: FIX-02 (sem patch de preset de sistema), FIX-03 (só preset usuário mais
 #     recente), FIX-04 (roteamento de chaves de filamento), FIX-09 (materialização de
 #     travel_acceleration), FIX-10 (repair com TTL+backup), IMP-03 (use_backup_source),
 #     IMP-05 (type-hint de restore_backup).
@@ -6371,11 +6345,96 @@ class MemoryBundleManager:
 
 
 # ==============================================================================
-# 12. INTERFACES HTML (CONFIG UI + PAINEL COMPLETO v1.1.0)
+# 12. INTERFACES HTML (CONFIG UI + PAINEL COMPLETO v1.1.3)
 #     IMP-01: polling de live-changes pausa com documento oculto.
 #     IMP-02: seenMsgIds com teto de 500 entradas.
 #     UX-01: linha de estimativa atualizada também após stage1_applied.
 # ==============================================================================
+SLICING_CONFIG_UI_HTML = r"""<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<style>
+body { background: var(--orca-bg, #f8fafc); color: var(--orca-fg, #0f172a); font-family: var(--orca-font, system-ui, sans-serif); padding: 14px; font-size: 12.5px; line-height: 1.45; }
+h3 { margin: 0 0 10px 0; font-size: 14.5px; display: flex; align-items: center; justify-content: space-between; }
+.card { background: #ffffff; border: 1px solid #cbd5e1; border-radius: 7px; padding: 12px; margin-bottom: 10px; }
+.sec-title { font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.4px; color: #059669; margin-bottom: 8px; }
+label { display: block; font-size: 11.5px; font-weight: 600; margin-bottom: 4px; color: #334155; }
+.chk { display: flex; align-items: center; gap: 7px; margin-bottom: 8px; cursor: pointer; font-weight: 600; }
+.row-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 6px; }
+input[type="number"] { width: 100%; padding: 6px 8px; border: 1px solid #94a3b8; border-radius: 5px; font-size: 12px; box-sizing: border-box; }
+.save-btn { width: 100%; background: #059669; color: #ffffff; border: none; border-radius: 6px; padding: 9px; font-size: 12.5px; font-weight: 700; cursor: pointer; }
+.save-btn:hover { background: #047857; }
+.msg { display: none; margin-top: 8px; padding: 7px 10px; border-radius: 5px; background: #ecfdf5; border: 1px solid #10b981; color: #065f46; font-weight: 700; font-size: 11.5px; }
+.hint { font-size: 11px; color: #64748b; margin-top: 4px; }
+@media (prefers-color-scheme: dark) {
+    body { background: #181b20; color: #e5e7eb; }
+    .card { background: #22262f; border-color: #323846; color: #e5e7eb; }
+    .sec-title { color: #34d399; }
+    label { color: #cbd5e1; }
+    input[type="number"] { background: #14171c; border-color: #3a4152; color: #f3f4f6; }
+    .msg { background: #064e3b; color: #d1fae5; border-color: #10b981; }
+    .hint { color: #94a3b8; }
+}
+</style>
+</head>
+<body>
+<h3><span>🎯 Orca AI Telemetry &amp; G-code Auditor</span><span style="font-size:11px; font-weight:700; color:#10b981;">v__PLUGIN_VERSION__</span></h3>
+<div class="card">
+    <div class="sec-title">Post-Slice Closed-Loop Audit Settings</div>
+    <label class="chk"><input type="checkbox" id="spEnableAudit" checked><span>Enable automatic G-code physics audit after slicing</span></label>
+    <label class="chk"><input type="checkbox" id="spAutoCalibrate" checked><span>Auto-calibrate printer time estimator using real sliced G-code time</span></label>
+    <div class="row-2">
+        <div>
+            <label>Min. Safe Layer Time Alert (s):</label>
+            <input type="number" id="spMinLayerSec" min="1" max="30" step="0.5" value="5.0">
+        </div>
+        <div>
+            <label>Retraction Spike Alert (per 10mm):</label>
+            <input type="number" id="spMaxRetracts" min="10" max="100" step="5" value="30">
+        </div>
+    </div>
+    <div class="hint">Main AI keys, language, and optimization modes are configured in the <strong>✨ Orca AI Optimizer Pro</strong> capability above.</div>
+</div>
+<button class="save-btn" id="btnSaveSp">💾 Save Auditor Settings</button>
+<div class="msg" id="spSavedMsg">✅ Settings saved!</div>
+<script>
+function loadSpConfig() {
+    let cfg = {};
+    try {
+        if (window.orca && typeof window.orca.getConfig === "function") {
+            const raw = window.orca.getConfig();
+            cfg = (typeof raw === "string") ? JSON.parse(raw || "{}") : (raw || {});
+        }
+    } catch (e) {}
+    if (cfg.enable_gcode_audit !== undefined) document.getElementById("spEnableAudit").checked = Boolean(cfg.enable_gcode_audit);
+    if (cfg.auto_calibrate_time !== undefined) document.getElementById("spAutoCalibrate").checked = Boolean(cfg.auto_calibrate_time);
+    if (cfg.min_layer_time_alert_s) document.getElementById("spMinLayerSec").value = cfg.min_layer_time_alert_s;
+    if (cfg.max_retractions_per_10mm_alert) document.getElementById("spMaxRetracts").value = cfg.max_retractions_per_10mm_alert;
+}
+function saveSpConfig() {
+    const payload = {
+        enable_gcode_audit: Boolean(document.getElementById("spEnableAudit").checked),
+        auto_calibrate_time: Boolean(document.getElementById("spAutoCalibrate").checked),
+        min_layer_time_alert_s: parseFloat(document.getElementById("spMinLayerSec").value || "5.0") || 5.0,
+        max_retractions_per_10mm_alert: parseInt(document.getElementById("spMaxRetracts").value || "30", 10) || 30
+    };
+    try {
+        if (window.orca && typeof window.orca.saveConfig === "function") {
+            window.orca.saveConfig(JSON.stringify(payload));
+        }
+    } catch (e) {}
+    const m = document.getElementById("spSavedMsg");
+    m.style.display = "block";
+    setTimeout(() => { m.style.display = "none"; }, 3000);
+}
+document.getElementById("btnSaveSp").addEventListener("click", saveSpConfig);
+loadSpConfig();
+</script>
+</body>
+</html>
+"""
+
 CONFIG_UI_HTML = r"""<!DOCTYPE html>
 <html lang="pt-BR">
 <head>
@@ -8025,10 +8084,6 @@ function handleMessage(msg) {
         if (msg.applied_params) updateCurrentValuesInDiffTable(msg.applied_params);
         showInlineFlowStatus(msg.message, !msg.success);
         showAlert(msg.message, msg.success ? "success" : "error");
-    } else if (msg.type === "plugin_update_result") {
-        const uBox = document.getElementById("pluginUpdateStatusBox");
-        if (uBox) { uBox.className = "conn-card " + (msg.success ? "ok" : "warn"); uBox.style.display = "block"; uBox.textContent = msg.message || ""; }
-        showAlert(msg.message || "Atualização concluída.", msg.success ? "success" : "error");
     } else if (msg.type === "calibration_result") {
         const calBtn = document.getElementById("btnApplyCalibration");
         if (calBtn) {
@@ -9090,7 +9145,7 @@ document.getElementById("impMemoryFileInput").addEventListener("change", e => {
     };
 })();
 
-// === v1.1.0 FULL 23-LANGUAGE ENGINE (MATCHING ORCASLICER 2.5+) ===
+// === v1.1.3 FULL 23-LANGUAGE ENGINE (MATCHING ORCASLICER 2.5+) ===
 (function initI18nEngine23() {
     const PACKS = {"en": ["🎯 Optimize", "💰 Pricing", "🧪 Lab & System", "👁️ Focus", "🔄 Sync", "🎯 Zero-Bias", "⚡ Apply to Orca", "↩️ Undo", "⚡ Apply directly to settings", "📋 Copy Quote", "+ Add", "📤 Export Backup (.json)", "🔍 Diagnose Photo", "🧪 Apply Calibration", "📈 Record Outcome", "🚀 Full Flow: 3D Physics → AI Refine", "Applies safe machine-limit baseline, then refines with AI", "🛠️ Offline 3D Physics Only", "Instant / Offline / Real printer JSON limits", "⚡ AI Analysis Only", "Analyzes 3D mesh & vision with AI before applying", "💰 Print Pricing & Marketplaces Calculator", "Electricity Rate (/kWh)", "Machine Depreciation (/h)", "👷 Labor Time (min)", "👷 Labor Rate (/h)", "$"], "pt_BR": ["🎯 Otimizar", "💰 Precificação", "🧪 Lab & Sistema", "👁️ Modo Foco", "🔄 Sincronizar", "🎯 Modo Sem Viés", "⚡ Aplicar no Orca", "↩️ Desfazer", "⚡ Aplicar direto nas configurações", "📋 Copiar Orçamento", "+ Adicionar", "📤 Exportar Backup (.json)", "🔍 Diagnosticar foto", "🧪 Aplicar calibração ao filamento", "📈 Registrar resultado", "🚀 Fluxo Completo: Motor Físico → Refino IA", "Aplica baseline respeitando limites da máquina e refina com IA", "🛠️ Somente Motor Físico", "Instantâneo / Offline / Baseado no JSON da Impressora", "⚡ Somente IA", "Analisa a malha 3D com IA antes de aplicar", "💰 Precificação Profissional & Marketplaces (BR)", "Tarifa Efetiva (R$/kWh)", "Depreciação / Hora-Máq (R$/h)", "👷 Tempo de Mão de Obra (min)", "👷 Valor Hora Mão de Obra (R$/h)", "R$"], "es": ["🎯 Optimizar", "💰 Precios", "🧪 Lab y Sistema", "👁️ Enfoque", "🔄 Sincronizar", "🎯 Sin Sesgo", "⚡ Aplicar en Orca", "↩️ Deshacer", "⚡ Aplicar directo a los ajustes", "📋 Copiar Presupuesto", "+ Añadir", "📤 Exportar Respaldo (.json)", "🔍 Diagnosticar foto", "🧪 Aplicar calibración", "📈 Registrar resultado", "🚀 Flujo Completo: Física 3D → IA", "Aplica base segura y refina con IA", "🛠️ Solo Física 3D Offline", "Instantáneo / Offline / Límites JSON reales", "⚡ Solo Análisis IA", "Analiza malla 3D con IA antes de aplicar", "💰 Calculadora de Precios y Marketplaces", "Tarifa Eléctrica (/kWh)", "Depreciación Máquina (/h)", "👷 Mano de Obra (min)", "👷 Tarifa Mano de Obra (/h)", "€"], "fr": ["🎯 Optimiser", "💰 Tarification", "🧪 Lab & Système", "👁️ Focus", "🔄 Synchroniser", "🎯 Sans Biais", "⚡ Appliquer à Orca", "↩️ Annuler", "⚡ Appliquer aux paramètres", "📋 Copier le devis", "+ Ajouter", "📤 Exporter sauvegarde", "🔍 Diagnostiquer photo", "🧪 Appliquer calibration", "📈 Enregistrer résultat", "🚀 Flux Complet : Physique 3D → IA", "Applique la base physique puis affine avec l'IA", "🛠️ Physique 3D Hors-ligne", "Instantané / Limites JSON de l'imprimante", "⚡ Analyse IA uniquement", "Analyse le maillage 3D avec l'IA avant d'appliquer", "💰 Calculateur de Coûts & Marketplaces", "Tarif Électricité (/kWh)", "Amortissement Machine (/h)", "👷 Main-d'œuvre (min)", "👷 Taux Horaire (/h)", "€"], "de": ["🎯 Optimieren", "💰 Kalkulation", "🧪 Labor & System", "👁️ Fokus", "🔄 Sync", "🎯 Neutral (Auto)", "⚡ In Orca anwenden", "↩️ Rückgängig", "⚡ Direkt anwenden", "📋 Angebot kopieren", "+ Hinzufügen", "📤 Backup exportieren", "🔍 Foto analysieren", "🧪 Kalibrierung anwenden", "📈 Ergebnis speichern", "🚀 Vollmodus: 3D-Physik → KI", "Wendet Physik-Basis an und verfeinert per KI", "🛠️ Nur Offline-3D-Physik", "Sofort / Offline / Echte Drucker-JSON-Limits", "⚡ Nur KI-Analyse", "Analysiert 3D-Netz per KI vor Anwendung", "💰 Druckkosten- & Marktplatz-Rechner", "Stromtarif (/kWh)", "Maschinenkosten (/h)", "👷 Arbeitszeit (min)", "👷 Stundensatz Arbeit (/h)", "€"], "it": ["🎯 Ottimizza", "💰 Prezzi", "🧪 Lab & Sistema", "👁️ Focus", "🔄 Sincronizza", "🎯 Senza Bias", "⚡ Applica su Orca", "↩️ Annulla", "⚡ Applica ai parametri", "📋 Copia preventivo", "+ Aggiungi", "📤 Esporta backup", "🔍 Diagnosi foto", "🧪 Applica calibrazione", "📈 Registra risultato", "🚀 Flusso Completo: Fisica 3D → IA", "Applica base sicura e rifinisce con IA", "🛠️ Solo Fisica 3D Offline", "Istantaneo / Limiti JSON reali", "⚡ Solo Analisi IA", "Analizza mesh 3D con IA prima di applicare", "💰 Calcolatore Prezzi & Marketplace", "Tariffa Elettrica (/kWh)", "Ammortamento Macchina (/h)", "👷 Manodopera (min)", "👷 Tariffa Oraria (/h)", "€"], "zh_CN": ["🎯 优化", "💰 报价计算", "🧪 实验与系统", "👁️ 专注模式", "🔄 同步", "🎯 无偏自动", "⚡ 应用到 Orca", "↩️ 撤销", "⚡ 直接应用配置", "📋 复制报价", "+ 添加", "📤 导出备份 (.json)", "🔍 照片缺陷诊断", "🧪 应用耗材校准", "📈 记录打印结果", "🚀 完整流程：3D物理 → AI精调", "先应用安全物理基线，再由AI精调", "🛠️ 仅离线3D物理引擎", "即时 / 离线 / 基于真实机型JSON限制", "⚡ 仅AI分析", "应用前先由AI分析3D网格", "💰 打印成本与电商报价计算器", "电费单价 (/kWh)", "设备折旧 (/小时)", "👷 人工耗时 (分钟)", "👷 人工时薪 (/小时)", "¥"], "zh_TW": ["🎯 最佳化", "💰 報價計算", "🧪 實驗與系統", "👁️ 專注模式", "🔄 同步", "🎯 無偏自動", "⚡ 套用到 Orca", "↩️ 復原", "⚡ 直接套用設定", "📋 複製報價", "+ 新增", "📤 匯出備份 (.json)", "🔍 照片缺陷診斷", "🧪 套用線材校準", "📈 記錄列印結果", "🚀 完整流程：3D物理 → AI精調", "先套用安全物理基線，再由AI精調", "🛠️ 僅離線3D物理引擎", "即時 / 離線 / 依據真實機型JSON限制", "⚡ 僅AI分析", "套用前先由AI分析3D網格", "💰 列印成本與電商報價計算器", "電費單價 (/kWh)", "設備折舊 (/小時)", "👷 人工耗時 (分鐘)", "👷 人工時薪 (/小時)", "NT$"], "ja": ["🎯 最適化", "💰 価格計算", "🧪 ラボ・設定", "👁️ フォーカス", "🔄 同期", "🎯 自動(無バイアス)", "⚡ Orcaに適用", "↩️ 元に戻す", "⚡ 設定に直接適用", "📋 見積りをコピー", "+ 追加", "📤 バックアップ出力", "🔍 写真で欠陥診断", "🧪 校正を適用", "📈 結果を記録", "🚀 フルフロー: 3D物理 → AI微調整", "安全な物理ベースを適用しAIで最適化", "🛠️ オフライン3D物理のみ", "即時 / オフライン / 実機JSON制限準拠", "⚡ AI分析のみ", "適用前にAIで3Dメッシュを解析", "💰 3Dプリント原価・販売価格計算", "電気料金 (/kWh)", "プリンタ償却費 (/時)", "👷 作業時間 (分)", "👷 人件費単価 (/時)", "¥"], "ko": ["🎯 최적화", "💰 가격 계산", "🧪 실험 및 시스템", "👁️ 집중 모드", "🔄 동기화", "🎯 무편향 자동", "⚡ Orca에 적용", "↩️ 실행 취소", "⚡ 설정에 바로 적용", "📋 견적 복사", "+ 추가", "📤 백업 내보내기", "🔍 사진 결함 진단", "🧪 필라멘트 보정 적용", "📈 출력 결과 기록", "🚀 전체 흐름: 3D 물리 → AI 보정", "안전한 물리 기준 적용 후 AI 정밀 조정", "🛠️ 오프라인 3D 물리만", "즉시 / 오프라인 / 실제 프린터 JSON 한계", "⚡ AI 분석만", "적용 전 AI로 3D 메쉬 분석", "💰 출력 원가 및 마켓 판매가 계산기", "전기 요금 (/kWh)", "장비 감가상각 (/시간)", "👷 작업 시간 (분)", "👷 인건비 시급 (/시간)", "₩"], "ru": ["🎯 Оптимизация", "💰 Расчёт цены", "🧪 Лаб и Система", "👁️ Фокус", "🔄 Синхр.", "🎯 Без смещения", "⚡ Применить", "↩️ Отменить", "⚡ Применить в OrcaSlicer", "📋 Копировать смету", "+ Добавить", "📤 Экспорт бэкапа", "🔍 Диагностика фото", "🧪 Применить калибровку", "📈 Сохранить итог", "🚀 Полный цикл: 3D-физика → ИИ", "Безопасная база + доработка ИИ", "🛠️ Только 3D-физика офлайн", "Мгновенно / Реальные лимиты JSON", "⚡ Только анализ ИИ", "Анализ 3D-сетки через ИИ", "💰 Калькулятор себестоимости и продаж", "Тариф электроэнергии (/кВт·ч)", "Амортизация (/ч)", "👷 Работа (мин)", "👷 Ставка труда (/ч)", "$"], "pl": ["🎯 Optymalizuj", "💰 Wycena", "🧪 Lab i System", "👁️ Skupienie", "🔄 Synchronizuj", "🎯 Auto (Zero-Bias)", "⚡ Zastosuj w Orca", "↩️ Cofnij", "⚡ Zastosuj ustawienia", "📋 Kopiuj wycenę", "+ Dodaj", "📤 Eksportuj kopię", "🔍 Diagnoza zdjęcia", "🧪 Zastosuj kalibrację", "📈 Zapisz wynik", "🚀 Pełny cykl: Fizyka 3D → AI", "Bezpieczna baza + precyzyjne poprawki AI", "🛠️ Tylko Fizyka 3D Offline", "Natychmiast / Limity JSON drukarki", "⚡ Tylko analiza AI", "Analizuje siatkę 3D przed zastosowaniem", "💰 Kalkulator kosztów i sprzedaży", "Cena prądu (/kWh)", "Amortyzacja (/h)", "👷 Czas pracy (min)", "👷 Stawka pracy (/h)", "€"], "cs": ["🎯 Optimalizace", "💰 Cenotvorba", "🧪 Lab a Systém", "👁️ Fokus", "🔄 Synchronizovat", "🎯 Bez zkreslení", "⚡ Použít v Orca", "↩️ Zpět", "⚡ Použít nastavení", "📋 Kopírovat nabídku", "+ Přidat", "📤 Export zálohy", "🔍 Diagnóza fotky", "🧪 Použít kalibraci", "📈 Uložit výsledek", "🚀 Plný režim: 3D fyzika → AI", "Bezpečný základ + doladění pomocí AI", "🛠️ Pouze offline 3D fyzika", "Okamžitě / Skutečné limity JSON", "⚡ Pouze AI analýza", "Analyzuje 3D síť před použitím", "💰 Kalkulačka nákladů a prodeje", "Cena elektřiny (/kWh)", "Odpisy tiskárny (/h)", "👷 Čas práce (min)", "👷 Hodinová sazba (/h)", "€"], "nl": ["🎯 Optimaliseren", "💰 Prijsberekening", "🧪 Lab & Systeem", "👁️ Focus", "🔄 Sync", "🎯 Neutraal (Auto)", "⚡ Toepassen", "↩️ Ongedaan", "⚡ Direct toepassen", "📋 Offerte kopiëren", "+ Toevoegen", "📤 Back-up exporteren", "🔍 Foto-diagnose", "🧪 Kalibratie toepassen", "📈 Resultaat opslaan", "🚀 Volledig: 3D-fysica → AI", "Veilige basis + AI-verfijning", "🛠️ Alleen Offline 3D-fysica", "Direct / Echte printer-JSON-limieten", "⚡ Alleen AI-analyse", "Analyseert 3D-mesh vóór toepassing", "💰 Printkosten & Verkoopcalculator", "Stroomtarief (/kWh)", "Afschrijving (/u)", "👷 Arbeidstijd (min)", "👷 Uurtarief arbeid (/u)", "€"], "tr": ["🎯 Optimize Et", "💰 Fiyatlandırma", "🧪 Lab ve Sistem", "👁️ Odak", "🔄 Eşitle", "🎯 Önyargısız", "⚡ Orca'ya Uygula", "↩️ Geri Al", "⚡ Ayarlara uygula", "📋 Teklifi Kopyala", "+ Ekle", "📤 Yedek Dışa Aktar", "🔍 Fotoğraf Teşhisi", "🧪 Kalibrasyonu Uygula", "📈 Sonucu Kaydet", "🚀 Tam Akış: 3D Fizik → YZ", "Güvenli fizik temeli + YZ ince ayarı", "🛠️ Yalnızca Çevrimdışı 3D Fizik", "Anında / Gerçek yazıcı JSON sınırları", "⚡ Yalnızca YZ Analizi", "Uygulamadan önce YZ ile 3D analiz", "💰 Baskı Maliyeti ve Satış Hesaplayıcı", "Elektrik Fiyatı (/kWh)", "Makine Amortismanı (/sa)", "👷 İşçilik Süresi (dk)", "👷 İşçilik Ücreti (/sa)", "$"], "hu": ["🎯 Optimalizálás", "💰 Árkalkulátor", "🧪 Labor és Rendszer", "👁️ Fókusz", "🔄 Szinkron", "🎯 Torzításmentes", "⚡ Alkalmazás", "↩️ Visszavonás", "⚡ Beállítások alkalmazása", "📋 Árajánlat másolása", "+ Hozzáadás", "📤 Mentés exportálása", "🔍 Fotó diagnosztika", "🧪 Kalibráció alkalmazása", "📈 Eredmény rögzítése", "🚀 Teljes: 3D fizika → AI", "Biztonságos alap + AI finomhangolás", "🛠️ Csak offline 3D fizika", "Azonnali / Valódi JSON korlátok", "⚡ Csak AI elemzés", "3D háló AI elemzése alkalmazás előtt", "💰 Nyomtatási Költség Kalkulátor", "Áramdíj (/kWh)", "Gép amortizáció (/ó)", "👷 Munkaidő (perc)", "👷 Munkadíj (/ó)", "€"], "uk": ["🎯 Оптимізація", "💰 Розрахунок ціни", "🧪 Лаб і Система", "👁️ Фокус", "🔄 Синхр.", "🎯 Без упереджень", "⚡ Застосувати", "↩️ Скасувати", "⚡ Застосувати в Orca", "📋 Копіювати кошторис", "+ Додати", "📤 Експорт бекапу", "🔍 Діагностика фото", "🧪 Застосувати калібрування", "📈 Зберегти результат", "🚀 Повний цикл: 3D-фізика → ШІ", "Безпечна база + точне доопрацювання ШІ", "🛠️ Лише офлайн 3D-фізика", "Миттєво / Реальні ліміти JSON", "⚡ Лише аналіз ШІ", "Аналіз 3D-сітки за допомогою ШІ", "💰 Калькулятор вартості та продажів", "Тариф на електрику (/кВт·год)", "Амортизація (/год)", "👷 Робота (хв)", "👷 Ставка праці (/год)", "$"], "sv": ["🎯 Optimera", "💰 Prissättning", "🧪 Labb & System", "👁️ Fokus", "🔄 Synka", "🎯 Neutral (Auto)", "⚡ Använd i Orca", "↩️ Ångra", "⚡ Använd inställningar", "📋 Kopiera offert", "+ Lägg till", "📤 Exportera backup", "🔍 Fotodiagnos", "🧪 Använd kalibrering", "📈 Spara resultat", "🚀 Fullt flöde: 3D-fysik → AI", "Säker fysikbas + AI-finjustering", "🛠️ Endast Offline 3D-fysik", "Direkt / Verkliga JSON-gränser", "⚡ Endast AI-analys", "Analyserar 3D-mesh med AI först", "💰 Pris- & Marknadsplatskalkylator", "Elpris (/kWh)", "Maskinavskrivning (/tim)", "👷 Arbetstid (min)", "👷 Timkostnad arbete (/tim)", "€"], "ro": ["🎯 Optimizare", "💰 Prețuri", "🧪 Lab & Sistem", "👁️ Focus", "🔄 Sincronizare", "🎯 Fără bias", "⚡ Aplică în Orca", "↩️ Anulează", "⚡ Aplică setările", "📋 Copiază oferta", "+ Adaugă", "📤 Exportă backup", "🔍 Diagnostic foto", "🧪 Aplică calibrarea", "📈 Salvează rezultatul", "🚀 Flux complet: Fizică 3D → AI", "Bază sigură + rafinare AI", "🛠️ Doar Fizică 3D Offline", "Instant / Limite reale JSON", "⚡ Doar analiză AI", "Analizează mesh-ul 3D cu AI", "💰 Calculator Costuri și Vânzare", "Tarif Energie (/kWh)", "Amortizare (/h)", "👷 Manoperă (min)", "👷 Tarif Manoperă (/h)", "€"], "vi": ["🎯 Tối ưu hóa", "💰 Tính giá", "🧪 Lab & Hệ thống", "👁️ Tập trung", "🔄 Đồng bộ", "🎯 Tự động", "⚡ Áp dụng Orca", "↩️ Hoàn tác", "⚡ Áp dụng cài đặt", "📋 Sao chép báo giá", "+ Thêm", "📤 Xuất sao lưu", "🔍 Chẩn đoán ảnh", "🧪 Áp dụng hiệu chuẩn", "📈 Lưu kết quả", "🚀 Toàn diện: Vật lý 3D → AI", "Áp dụng nền vật lý an toàn rồi tinh chỉnh AI", "🛠️ Chỉ Vật lý 3D Ngoại tuyến", "Tức thì / Giới hạn JSON thực tế", "⚡ Chỉ phân tích AI", "Phân tích lưới 3D bằng AI trước", "💰 Máy tính Chi phí & Giá bán", "Giá điện (/kWh)", "Khấu hao máy (/giờ)", "👷 Thời gian công (phút)", "👷 Chi phí nhân công (/giờ)", "$"], "th": ["🎯 ปรับแต่ง", "💰 คำนวณราคา", "🧪 แล็บและระบบ", "👁️ โหมดโฟกัส", "🔄 ซิงค์", "🎯 อัตโนมัติ", "⚡ ใช้กับ Orca", "↩️ เลิกทำ", "⚡ ใช้การตั้งค่าทันที", "📋 คัดลอกใบเสนอราคา", "+ เพิ่ม", "📤 ส่งออกสำรองข้อมูล", "🔍 วิเคราะห์ภาพถ่าย", "🧪 ใช้ค่าปรับเทียบ", "📈 บันทึกผลลัพธ์", "🚀 เต็มรูปแบบ: ฟิสิกส์ 3D → AI", "ใช้ค่าพื้นฐานปลอดภัยแล้วปรับละเอียดด้วย AI", "🛠️ ฟิสิกส์ 3D ออฟไลน์เท่านั้น", "ทันที / ตามขีดจำกัด JSON จริง", "⚡ วิเคราะห์ด้วย AI เท่านั้น", "วิเคราะห์โมเดล 3D ด้วย AI ก่อนใช้", "💰 เครื่องคำนวณต้นทุนและราคาขาย", "ค่าไฟฟ้า (/kWh)", "ค่าเสื่อมเครื่อง (/ชม.)", "👷 เวลาทำงาน (นาที)", "👷 ค่าแรง (/ชม.)", "$"], "id": ["🎯 Optimalkan", "💰 Kalkulasi Harga", "🧪 Lab & Sistem", "👁️ Fokus", "🔄 Sinkron", "🎯 Tanpa Bias", "⚡ Terapkan ke Orca", "↩️ Urungkan", "⚡ Terapkan pengaturan", "📋 Salin Penawaran", "+ Tambah", "📤 Ekspor Cadangan", "🔍 Diagnosis Foto", "🧪 Terapkan Kalibrasi", "📈 Catat Hasil", "🚀 Alur Penuh: Fisika 3D → AI", "Terapkan dasar aman lalu sempurnakan dengan AI", "🛠️ Fisika 3D Offline Saja", "Instan / Batas JSON printer asli", "⚡ Analisis AI Saja", "Analisis mesh 3D dengan AI dulu", "💰 Kalkulator Biaya & Harga Jual", "Tarif Listrik (/kWh)", "Depresiasi Mesin (/jam)", "👷 Waktu Kerja (mnt)", "👷 Upah Kerja (/jam)", "$"], "ca": ["🎯 Optimitzar", "💰 Preus", "🧪 Lab i Sistema", "👁️ Enfocament", "🔄 Sincronitzar", "🎯 Sense Biaix", "⚡ Aplicar a Orca", "↩️ Desfer", "⚡ Aplicar configuració", "📋 Copiar pressupost", "+ Afegir", "📤 Exportar còpia", "🔍 Diagnòstic foto", "🧪 Aplicar calibratge", "📈 Desar resultat", "🚀 Flux complet: Física 3D → IA", "Base segura + refinament amb IA", "🛠️ Només Física 3D Offline", "Instantani / Límits JSON reals", "⚡ Només anàlisi IA", "Analitza la malla 3D amb IA", "💰 Calculadora de Costos i Venda", "Tarifa Elèctrica (/kWh)", "Amortització (/h)", "👷 Mà d'obra (min)", "👷 Tarifa Mà d'obra (/h)", "€"]};
     function normalizeLang(raw) {
@@ -9111,6 +9166,7 @@ document.getElementById("impMemoryFileInput").addEventListener("change", e => {
         } catch (e) {}
         const initState = window.__INITIAL_ORCA_STATE__ || {};
         if (initState.ui_language && initState.ui_language !== 'auto') return normalizeLang(initState.ui_language);
+        if (initState.host_app_language) return normalizeLang(initState.host_app_language);
         return normalizeLang(navigator.language || 'en');
     }
     function setTxt(id, txt) {
@@ -9183,7 +9239,7 @@ document.getElementById("impMemoryFileInput").addEventListener("change", e => {
 
 
 # ==============================================================================
-# 13. CONTROLADOR DE UI (v1.1.0 — FIX-01: workers apenas enfileiram; FIX-04: roteamento
+# 13. CONTROLADOR DE UI (v1.1.3 — FIX-01: workers apenas enfileiram; FIX-04: roteamento
 #     de chaves de filamento; FIX-08: aviso de reinício ao trocar para modo 'page')
 # ==============================================================================
 class OptimizerUIController:
@@ -9226,7 +9282,7 @@ class OptimizerUIController:
 
     @classmethod
     def notify_lifecycle_event(cls, event: Any, ctx: Any = None) -> None:
-        """PERF-v1.1.0: Handler ultrarrápido (<0.05ms) e thread-safe para on_lifecycle_event do OrcaSlicer 2.5."""
+        """PERF-v1.1.3: Handler ultrarrápido (<0.05ms) e thread-safe para on_lifecycle_event do OrcaSlicer 2.5."""
         try:
             ev_name = str(event or "")
             cls._last_lifecycle_event = ev_name
@@ -9238,8 +9294,15 @@ class OptimizerUIController:
             cls._lifecycle_dirty = True
 
     @classmethod
-    def parse_and_record_sliced_gcode(cls, gcode_path: str) -> Optional[Dict[str, Any]]:
-        """PERF-v1.1.0: Extrai tempo real e gramas do G-code no passo psGCodePostProcess e calibra o PrintEstimator."""
+    def parse_and_record_sliced_gcode(
+        cls,
+        gcode_path: str,
+        enable_gcode_audit: bool = True,
+        auto_calibrate_time: bool = True,
+        min_layer_time_alert_s: float = 5.0,
+        max_retractions_per_10mm_alert: int = 30,
+    ) -> Optional[Dict[str, Any]]:
+        """PERF-v1.1.3: Extrai tempo real e gramas do G-code no passo psGCodePostProcess e calibra o PrintEstimator."""
         if not gcode_path or not os.path.isfile(gcode_path):
             return None
         try:
@@ -9295,7 +9358,7 @@ class OptimizerUIController:
             prn_name = str((cls._last_printer_snapshot or {}).get("preset_name", "")).strip()
             est_minutes = safe_float((cls._last_estimate or {}).get("minutes"), 0.0)
             new_factor = None
-            if prn_name and sliced_minutes > 1.0 and est_minutes > 1.0:
+            if auto_calibrate_time and prn_name and sliced_minutes > 1.0 and est_minutes > 1.0:
                 new_factor = BenchMemory.record_time_factor(prn_name, sliced_minutes, est_minutes)
 
             price_kg = safe_float(SharedConfigStore._memory_cache.get("filament_price_kg_brl", 100.0), 100.0)
@@ -9303,10 +9366,16 @@ class OptimizerUIController:
             prn_kw = safe_float(SharedConfigStore._memory_cache.get("printer_power_w", 150.0), 150.0) / 1000.0
             real_cost_brl = round((sliced_grams * (price_kg / 1000.0)) + ((sliced_minutes / 60.0) * prn_kw * kwh_price), 2)
 
-            gcode_audit = GCodePhysicsAuditor.audit_gcode(
-                gcode_path,
-                filament_info=cls._last_filament_snapshot,
-                process_info=cls._last_process_snapshot,
+            gcode_audit = (
+                GCodePhysicsAuditor.audit_gcode(
+                    gcode_path,
+                    filament_info=cls._last_filament_snapshot,
+                    process_info=cls._last_process_snapshot,
+                    min_layer_time_alert_s=min_layer_time_alert_s,
+                    max_retractions_per_10mm_alert=max_retractions_per_10mm_alert,
+                )
+                if enable_gcode_audit
+                else {}
             )
             telemetry = {
                 "sliced_minutes": round(sliced_minutes, 1),
@@ -9573,6 +9642,8 @@ class OptimizerUIController:
             "thinking_level": cfg.get("thinking_level", DEFAULT_THINKING_LEVEL),
             "auto_fallback_model": bool(cfg.get("auto_fallback_model", True)),
             "ui_access_mode": str(cfg.get("ui_access_mode", DEFAULT_UI_ACCESS_MODE)),
+            "ui_language": str(cfg.get("ui_language", "auto")),
+            "host_app_language": (str(orca.host.app_language() or "").strip() if (orca and hasattr(orca, "host") and hasattr(orca.host, "app_language")) else ""),
             "default_goal_modes": str(cfg.get("default_goal_modes", DEFAULT_GOAL_MODES_STR)),
             "force_patch_active_file": bool(cfg.get("force_patch_active_file", True)),
             "auto_apply_ai_only": bool(cfg.get("auto_apply_ai_only", False)),
@@ -9581,7 +9652,6 @@ class OptimizerUIController:
             "filament_price_kg_brl": safe_float(cfg.get("filament_price_kg_brl", 100.0), 100.0),
             "energy_kwh_brl": safe_float(cfg.get("energy_kwh_brl", 0.95), 0.95),
             "printer_power_watts": safe_float(cfg.get("printer_power_watts", 150.0), 150.0),
-            "plugin_update_url": str(cfg.get("plugin_update_url", "")),
             "focus_mode": bool(cfg.get("focus_mode", False)),
             "recipes": RecipeLibrary.list_all(),
             "scenarios_3": PrintEstimator.compute_3_scenarios(geom, proc, kin, fil, prn),
@@ -9632,7 +9702,7 @@ class OptimizerUIController:
                 if lvl is not None:
                     orca.host.ui.push_notification(
                         lvl,
-                        "✨ Gemini Optimizer: modo 'Botão Superior' selecionado. Reinicie o OrcaSlicer para ativar a aba na barra superior.",
+                        "✨ Orca AI Optimizer Pro: modo 'Botão Superior' selecionado. Reinicie o OrcaSlicer para ativar a aba na barra superior.",
                     )
             except Exception:
                 pass
@@ -9877,7 +9947,7 @@ class OptimizerUIController:
         if msg_type == "check_live_changes":
             cls._drain_completed_jobs_on_main_thread(post_fn)
             now_ts = time.time()
-            # PERF-v1.1.0: Evita consultar orca.host a cada 1.8s quando on_lifecycle_event não sinalizou mudanças
+            # PERF-v1.1.3: Evita consultar orca.host a cada 1.8s quando on_lifecycle_event não sinalizou mudanças
             if (not cls._lifecycle_dirty) and (now_ts - cls._last_sig_check_ts < 10.0):
                 return
             cls._lifecycle_dirty = False
@@ -10520,7 +10590,7 @@ class GeminiOptimizerPageCapability(_PagesBase):
         OptimizerUIController.handle_web_message(self, data, self._safe_post_to_page)
 
     def on_lifecycle_event(self, event: Any, ctx: Any = None) -> None:
-        # PERF-v1.1.0: Nunca bloqueia a thread chamadora; sinaliza flag atômica para o loop principal
+        # PERF-v1.1.3: Nunca bloqueia a thread chamadora; sinaliza flag atômica para o loop principal
         OptimizerUIController.notify_lifecycle_event(event, ctx)
 
 
@@ -10557,13 +10627,13 @@ class GeminiOptimizerScriptCapability(_ScriptBase):
     def execute(self) -> Any:
         SharedConfigStore.load(self)
         if not orca:
-            print("[Orca AI Optimizer Pro v1.1.0] Modo CLI ativo.")
+            print("[Orca AI Optimizer Pro v1.1.3] Modo CLI ativo.")
             return None
         try:
             OptimizerUIController._dock_closed_by_user = False
             OptimizerUIController.open_or_show_dock_panel(self)
             if hasattr(orca, "ExecutionResult") and hasattr(orca.ExecutionResult, "success"):
-                return orca.ExecutionResult.success("Barra lateral Gemini Optimizer ativa.")
+                return orca.ExecutionResult.success("Barra lateral Orca AI Optimizer Pro ativa.")
             return None
         except Exception as exc:
             if hasattr(orca, "ExecutionResult") and hasattr(orca.ExecutionResult, "failure"):
@@ -10585,7 +10655,7 @@ _SlicingBase = (
 
 
 class GeminiSlicingPipelineCapability(_SlicingBase):
-    """PERF-v1.1.0: Hook pós-fatiamento (psGCodePostProcess) para capturar tempo/peso reais do G-code e auto-calibrar o estimador."""
+    """PERF-v1.1.3: Hook pós-fatiamento (psGCodePostProcess) para capturar tempo/peso reais do G-code e auto-calibrar o estimador."""
 
     def __init__(self):
         if orca and hasattr(orca, "slicing") and hasattr(orca.slicing, "SlicingPipelineCapabilityBase"):
@@ -10597,6 +10667,20 @@ class GeminiSlicingPipelineCapability(_SlicingBase):
     def get_name(self) -> str:
         return "🎯 Orca AI Telemetry & G-code Auditor"
 
+    def has_config_ui(self) -> bool:
+        return True
+
+    def get_config_ui(self) -> str:
+        return SLICING_CONFIG_UI_HTML.replace("__PLUGIN_VERSION__", PLUGIN_VERSION)
+
+    def get_default_config(self) -> Dict[str, Any]:
+        return {
+            "enable_gcode_audit": True,
+            "auto_calibrate_time": True,
+            "min_layer_time_alert_s": 5.0,
+            "max_retractions_per_10mm_alert": 30,
+        }
+
     def execute(self, ctx: Any = None) -> Any:
         try:
             if orca and hasattr(orca, "slicing") and hasattr(orca.slicing, "Step"):
@@ -10606,11 +10690,30 @@ class GeminiSlicingPipelineCapability(_SlicingBase):
                     if hasattr(orca, "ExecutionResult") and hasattr(orca.ExecutionResult, "success"):
                         return orca.ExecutionResult.success()
                     return None
+            cfg = dict(self.get_default_config())
+            if hasattr(self, "get_config"):
+                try:
+                    raw_cfg = self.get_config()
+                    parsed = json.loads(raw_cfg) if isinstance(raw_cfg, str) and raw_cfg.strip() else (raw_cfg if isinstance(raw_cfg, dict) else {})
+                    if isinstance(parsed, dict):
+                        cfg.update(parsed)
+                except Exception:
+                    pass
+            enable_audit = bool(cfg.get("enable_gcode_audit", True))
+            auto_cal = bool(cfg.get("auto_calibrate_time", True))
+            min_layer_s = safe_float(cfg.get("min_layer_time_alert_s"), 5.0)
+            max_retract_10 = int(safe_float(cfg.get("max_retractions_per_10mm_alert"), 30.0))
             gcode_path = str(getattr(ctx, "gcode_path", "") or "").strip() if ctx is not None else ""
-            if gcode_path:
-                OptimizerUIController.parse_and_record_sliced_gcode(gcode_path)
+            if gcode_path and (enable_audit or auto_cal):
+                OptimizerUIController.parse_and_record_sliced_gcode(
+                    gcode_path,
+                    enable_gcode_audit=enable_audit,
+                    auto_calibrate_time=auto_cal,
+                    min_layer_time_alert_s=min_layer_s,
+                    max_retractions_per_10mm_alert=max_retract_10,
+                )
             if orca and hasattr(orca, "ExecutionResult") and hasattr(orca.ExecutionResult, "success"):
-                return orca.ExecutionResult.success("Telemetria pós-fatiamento sincronizada com o Gemini Optimizer.")
+                return orca.ExecutionResult.success("Telemetria pós-fatiamento sincronizada com o Orca AI Optimizer Pro.")
         except Exception:
             if orca and hasattr(orca, "ExecutionResult") and hasattr(orca.ExecutionResult, "success"):
                 return orca.ExecutionResult.success()
@@ -10627,19 +10730,14 @@ if orca and hasattr(orca, "plugin"):
     class GeminiOptimizerPluginPackage(_PluginBase):
         def register_capabilities(self):
             try:
-                data_dir = str(SharedConfigStore._get_orca_data_dir() or "").strip()
-                fs_rw = [data_dir] if (data_dir and os.path.isdir(data_dir)) else []
+                # data_dir() e a pasta do G-code em psGCodePostProcess já são pré-aprovados pelo Audit Hook do OrcaSlicer.
                 net_urls = [
                     "https://generativelanguage.googleapis.com",
                     "https://api.openai.com",
                     "https://dashscope-intl.aliyuncs.com",
                     "https://dashscope.aliyuncs.com",
                 ]
-                perm_kwargs: Dict[str, Any] = {"network_http": net_urls, "threading": True}
-                if fs_rw:
-                    perm_kwargs["fs_read"] = fs_rw
-                    perm_kwargs["fs_readwrite"] = fs_rw
-                orca.request_permissions(**perm_kwargs)
+                orca.request_permissions(network_http=net_urls, threading=True)
             except Exception:
                 try:
                     orca.request_permissions(
@@ -10676,11 +10774,11 @@ else:
 
 
 # ==============================================================================
-# 15. AUTOTESTE COMPLETO (v1.1.0)
+# 15. AUTOTESTE COMPLETO (v1.1.3)
 # ==============================================================================
 def main():
     import tempfile as _tf
-    print("=== Validação: Orca AI Optimizer Pro v1.1.0 (by sevenlabs3d) ===")
+    print("=== Validação: Orca AI Optimizer Pro v1.1.3 (by sevenlabs3d) ===")
     _tmp_dir = _tf.mkdtemp(prefix="gemini_opt_selftest_")
     _orig_get_storage = SharedConfigStore._get_storage_file
     SharedConfigStore._get_storage_file = classmethod(lambda cls: os.path.join(_tmp_dir, "gemini_shared_config.json"))
@@ -10773,9 +10871,9 @@ def main():
     bundle_exp = MemoryBundleManager.export_bundle()
     ok_imp, _ = MemoryBundleManager.import_bundle(json.dumps(bundle_exp))
     assert ok_imp, "Exportação/Importação unificada com SHA-256 (N3) deve validar integridade!"
-    print("5. Recursos v1.1.0 (Sessão por Placa, Seam Advisor, Fator de Tempo, Sparkline e Backup SHA-256) validados.")
+    print("5. Recursos v1.1.3 (Sessão por Placa, Seam Advisor, Fator de Tempo, Sparkline e Backup SHA-256) validados.")
 
-    # 6. Validação das 5 melhorias de performance v1.1.0 (NumPy zero-copy + Matriz 4x4, on_lifecycle_event, SlicingPipeline G-code)
+    # 6. Validação das 5 melhorias de performance v1.1.3 (NumPy zero-copy + Matriz 4x4, on_lifecycle_event, SlicingPipeline G-code)
     if np is not None:
         class _DummyNumpyMesh:
             def __init__(self, n_tris: int = 50000):
@@ -10840,6 +10938,7 @@ def main():
         ]
         gf.write("\n".join(lines_gc) + "\n")
     slicing_cap = GeminiSlicingPipelineCapability()
+    assert slicing_cap.has_config_ui() is True and "spEnableAudit" in slicing_cap.get_config_ui()
     class _DummySliceCtx:
         gcode_path = sample_gcode
         step = None
@@ -10857,7 +10956,7 @@ def main():
 
     SharedConfigStore._get_storage_file = _orig_get_storage
     shutil.rmtree(_tmp_dir, ignore_errors=True)
-    print(f"6. Performance v1.1.0 validada: 50.000 triângulos via NumPy Zero-Copy + Matriz 4x4 em {dt_np_ms} ms | G-code Pipeline (84 min / 33g / 312 camadas) | on_lifecycle_event atômico OK.")
+    print(f"6. Performance v1.1.3 validada: 50.000 triângulos via NumPy Zero-Copy + Matriz 4x4 em {dt_np_ms} ms | G-code Pipeline (84 min / 33g / 312 camadas) | on_lifecycle_event atômico OK.")
     # 7. Validação v5.1 (Consumo por Impressora, 3 Cenários, Encaixes XY, Alerta Filamento×Bico, Dark Mode & 3 Abas)
     pwr_kobra = estimate_printer_power_watts("Anycubic Kobra X 0.4 nozzle", "PETG")
     assert pwr_kobra["watts"] > 140.0, f"Consumo PETG Kobra X deve refletir mesa quente: {pwr_kobra}"
@@ -10869,7 +10968,7 @@ def main():
     assert any("CRÍTICO" in w for w in hw_cf), "Deve alertar entupimento crítico de CF em bico 0.2 mm!"
     assert 'data-tab="tab-lab"' in rendered and "mpPricingTable" in rendered and "btnThemeToggle" in rendered and "stickyActionBar" in rendered and "langQuickSelect" in rendered and "brUtilityRow" in rendered and "prcLaborMin" in rendered and len(SUPPORTED_UI_LANGUAGES) == 23 and "evitar valores desatualizados" not in CONFIG_UI_HTML
     print("7. Recursos v5.1 validados: Dark Mode, 3 Abas, 3 Cenários, Encaixes XY (+0.15mm), Alerta CF×0.2mm, Consumo Real e Precificação ML/Shopee/TikTok + ANEEL.")
-    print("Autoteste concluído com sucesso. Plugin v1.1.0 pronto para uso no OrcaSlicer.")
+    print("Autoteste concluído com sucesso. Plugin v1.1.3 pronto para uso no OrcaSlicer.")
 
 
 if __name__ == "__main__":
