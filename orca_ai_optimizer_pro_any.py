@@ -43,7 +43,7 @@ try:
 except ImportError:
     np = None
 
-PLUGIN_VERSION = "1.5.1"
+PLUGIN_VERSION = "1.5.2"
 
 SUPPORTED_UI_LANGUAGES: Dict[str, str] = {
     "en": "English",
@@ -324,12 +324,12 @@ def escape_json_for_html(payload: Any) -> str:
 
 
 def truncate_geometry_for_ai(geometry: Dict[str, Any]) -> Dict[str, Any]:
-    data = dict(geometry or {})
+    data = {k: v for k, v in (geometry or {}).items() if k not in ("ortho_preview_b64", "normal_samples")}
     objs = data.get("objects", [])
     if isinstance(objs, list):
         clean_objs = []
         for o in objs[:6]:
-            co = {k: v for k, v in o.items() if k != "normal_samples"}
+            co = {k: v for k, v in o.items() if k not in ("normal_samples", "ortho_preview_b64")}
             clean_objs.append(co)
         data["objects"] = clean_objs
         if len(objs) > 6:
@@ -4492,7 +4492,12 @@ def format_friendly_gemini_error(
     if http_code in (500, 502, 503, 504) or "overloaded" in body_lower or "unavailable" in body_lower:
         return f"🌐 Os servidores do Google Gemini estão temporariamente sobrecarregados (HTTP {http_code}). Aguarde alguns segundos e tente novamente."
     if http_code == 0:
-        return "📡 Sem resposta do servidor Gemini (tempo limite esgotado ou falha de conexão). Verifique sua conexão com a internet."
+        detail = body_str.strip()[:140]
+        if "timed out" in body_lower or "timeout" in body_lower:
+            return f"⏱️ O modelo '{model_str}' excedeu o tempo limite de resposta. Tente novamente ou selecione um modelo Flash mais rápido na Configuração. ({detail})"
+        if "ssl" in body_lower or "certificate" in body_lower:
+            return f"🔒 Falha de certificado SSL ao conectar à API Gemini ({detail}). Verifique a data/hora do sistema ou proxy/antivírus."
+        return f"📡 Sem resposta do servidor Gemini ({detail or 'tempo limite esgotado ou falha de conexão'}). Verifique sua conexão com a internet."
     return f"⚠️ Não foi possível concluir a consulta na IA no modelo '{model_str}' (Código {http_code}). Tente novamente em instantes ou troque o modelo na Configuração do plugin."
 
 
@@ -4942,6 +4947,12 @@ class GeminiOptimizerEngine:
                 except (urllib.error.URLError, TimeoutError, ConnectionError) as exc:
                     last_http_code = 0
                     last_body = str(exc)
+                    is_timeout = isinstance(exc, TimeoutError) or ("timed out" in str(exc).lower())
+                    if is_timeout:
+                        # Do not double-wait on the same timed-out model; fall back to next faster model if available
+                        if model_idx < len(candidate_models) - 1:
+                            break
+                        raise RuntimeError(format_friendly_gemini_error(0, current_model, str(exc), context_kind=context_kind))
                     if attempt < max_attempts - 1:
                         time.sleep(delay)
                         continue
@@ -5140,7 +5151,7 @@ class GeminiOptimizerEngine:
                         image_base64=ortho_b64, mime_type="image/png", timeout=65,
                     )
                 else:
-                    resp_json = self._generate_content(payload)
+                    resp_json = self._generate_content(payload, timeout=90)
                     candidates = resp_json.get("candidates", [])
                     if not candidates:
                         baseline["ai_warning"] = "A IA não retornou candidatos. Usando baseline local."
