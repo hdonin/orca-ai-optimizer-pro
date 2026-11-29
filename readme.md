@@ -3,9 +3,9 @@
 **Optimize every 3D print for your exact printer limits and price every plate — without leaving OrcaSlicer.**
 
 [](https://github.com/OrcaSlicer/OrcaSlicer/releases)
-[Orca Cloud](https://www.google.com/search?q=https://cloud.orcaslicer.com/p/5ad6ec2107fe)
+[Orca Cloud](https://cloud.orcaslicer.com/p/5ad6ec2107fe)
 [](#features)
-[Author](https://www.google.com/search?q=https://cloud.orcaslicer.com/p/5ad6ec2107fe)
+[Author](https://cloud.orcaslicer.com/p/5ad6ec2107fe)
 
 **Orca AI Optimizer Pro** is a native Python plugin for **OrcaSlicer 2.5+** by **sevenlabs3d**. It inspects your 3D mesh geometry and real printer hardware limits to optimize slicing parameters (100% offline or refined with **Google Gemini**, **OpenAI ChatGPT**, or **Alibaba Qwen**), audits sliced G-code for hidden defects, and includes a full multi-currency print pricing & marketplace calculator.
 
@@ -39,11 +39,11 @@ Open **File → Plugins → Orca AI Optimizer Pro → Configuration** to set you
 ## Installation
 
 ### Option 1 — Orca Cloud (Recommended)
-1. Open **[Orca AI Optimizer Pro on Orca Cloud](https://www.google.com/search?q=https://cloud.orcaslicer.com/p/5ad6ec2107fe)** and click **Subscribe**.
+1. Open **[Orca AI Optimizer Pro on Orca Cloud](https://cloud.orcaslicer.com/p/5ad6ec2107fe)** and click **Subscribe**.
 2. In OrcaSlicer 2.5+, open **File → Plugins**, click **Refresh**, and check **Activate**.
 
 ### Option 2 — Local Install
-1. Download `orca_ai_optimizer_pro_any.py` from the [latest Release](https://www.google.com/search?q=https://github.com/hdonin/orca-ai-optimizer-pro/releases).
+1. Download `orca_ai_optimizer_pro_any.py` from the [latest Release](https://github.com/hdonin/orca-ai-optimizer-pro/releases).
 2. In OrcaSlicer 2.5+, open **File → Plugins → Install local plugin** and select `orca_ai_optimizer_pro_any.py`.
 
 ## Requirements
@@ -51,4 +51,4 @@ Open **File → Plugins → Orca AI Optimizer Pro → Configuration** to set you
 - `numpy` (automatically installed by OrcaSlicer from PEP 723 metadata).
 
 ## Feedback & Contributions
-Have ideas, bug reports, or translation suggestions? Open an [Issue](https://www.google.com/search?q=https://github.com/hdonin/orca-ai-optimizer-pro/issues) or leave a comment on [Orca Cloud](https://www.google.com/search?q=https://cloud.orcaslicer.com/p/5ad6ec2107fe).
+Have ideas, bug reports, or translation suggestions? Open an [Issue](https://github.com/hdonin/orca-ai-optimizer-pro/issues) or leave a comment on [Orca Cloud](https://cloud.orcaslicer.com/p/5ad6ec2107fe).
