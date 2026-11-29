@@ -10,7 +10,7 @@ permissions:
 
 env:
   PLUGIN_FILE: "orca_ai_optimizer_pro_any.py"
-  DESCRIPTION_FILE: "[invalid URL]"
+  DESCRIPTION_FILE: "orca-cloud.md"
   PUBLISH_URL: "https://api.orcaslicer.com/api/v1/plugin-publish/plugins/52048b51-85a8-4c9b-bb73-5eb1b0c5f211/releases"
 
 jobs:
@@ -34,6 +34,7 @@ jobs:
         run: |
           set -euo pipefail
 
+          # 1. Build clean metadata.json in Python (immune to semicolons/newlines/quotes)
           python - << 'PYEOF'
           import json, os, sys
 
@@ -54,7 +55,7 @@ jobs:
           desc_path = os.environ.get("DESCRIPTION_FILE", "").strip()
           if desc_path and os.path.isfile(desc_path):
               with open(desc_path, "r", encoding="utf-8") as df:
-                  desc_text = [invalid URL]().strip()
+                  desc_text = df.read().strip()
               if 100 <= len(desc_text) <= 10000:
                   meta_obj["description"] = desc_text
                   meta_obj["description_path"] = desc_path
@@ -65,6 +66,7 @@ jobs:
               json.dump(meta_obj, mf, ensure_ascii=False)
           PYEOF
 
+          # 2. Fetch OIDC token and upload via curl (native TLS/User-Agent avoids Cloudflare 1010)
           oidc_token="$(curl -sS -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
             "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=orcacloud" | jq -r .value)"
 
