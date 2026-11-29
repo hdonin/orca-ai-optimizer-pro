@@ -43,7 +43,7 @@ try:
 except ImportError:
     np = None
 
-PLUGIN_VERSION = "1.5.0"
+PLUGIN_VERSION = "1.5.1"
 
 SUPPORTED_UI_LANGUAGES: Dict[str, str] = {
     "en": "English",
@@ -816,7 +816,7 @@ class SharedConfigStore:
     def get_active_provider(cls, cfg: Optional[Dict[str, Any]] = None) -> str:
         c = cfg if isinstance(cfg, dict) else cls._memory_cache
         prov = str(c.get("ai_provider", DEFAULT_AI_PROVIDER)).strip().lower()
-        if prov not in ("gemini", "openai", "qwen"):
+        if prov not in AI_PROVIDER_CATALOG:
             prov = DEFAULT_AI_PROVIDER
         return prov
 
@@ -897,16 +897,16 @@ class SharedConfigStore:
             for pk, pv in data["api_keys_by_provider"].items():
                 pks = str(pk).strip().lower()
                 pvs = str(pv or "").strip()
-                if pks in ("gemini", "openai", "qwen") and pvs and pvs != "__KEEP__":
+                if pks in AI_PROVIDER_CATALOG and pvs and pvs != "__KEEP__":
                     vault[pks] = pvs
         if isinstance(data.get("models_by_provider"), dict):
             for mk, mv in data["models_by_provider"].items():
                 mks = str(mk).strip().lower()
                 mvs = str(mv or "").strip()
-                if mks in ("gemini", "openai", "qwen") and mvs:
+                if mks in AI_PROVIDER_CATALOG and mvs:
                     models_map[mks] = mvs
         prov = str(data.get("ai_provider", "")).strip().lower()
-        if prov in ("gemini", "openai", "qwen"):
+        if prov in AI_PROVIDER_CATALOG:
             cls._memory_cache["ai_provider"] = prov
         else:
             prov = cls.get_active_provider()
@@ -4505,10 +4505,14 @@ class GeminiOptimizerEngine:
         provider: str = DEFAULT_AI_PROVIDER,
     ):
         self.provider = str(provider or SharedConfigStore.get_active_provider()).strip().lower()
-        if self.provider not in ("gemini", "openai", "qwen"):
+        if self.provider not in AI_PROVIDER_CATALOG:
             m_low = str(model or "").strip().lower()
             if m_low.startswith(("gpt-", "o1", "o3", "chatgpt")):
                 self.provider = "openai"
+            elif m_low.startswith("grok"):
+                self.provider = "grok"
+            elif m_low.startswith("claude"):
+                self.provider = "claude"
             elif m_low.startswith("qwen"):
                 self.provider = "qwen"
             else:
@@ -4948,7 +4952,7 @@ class GeminiOptimizerEngine:
 
     def run_visual_diagnosis(self, image_base64: str, mime_type: str, context_text: str) -> Dict[str, Any]:
         prov_label = AI_PROVIDER_CATALOG.get(self.provider, {}).get("label", self.provider.upper())
-        if not self.api_key:
+        if not self.api_key and self.provider != "ollama":
             raise RuntimeError(f"🔑 Nenhuma chave de API configurada para {prov_label}. Abra a Configuração do plugin (Gerenciador de Plugins → Configurar) e salve sua chave.")
         sys_inst = "3D printing FDM/FFF surface defect analysis assistant. Format the technical diagnosis output as JSON."
         _lang_dir = resolve_ai_language_name(SharedConfigStore._memory_cache.get("ui_language", "auto"))
@@ -5018,13 +5022,14 @@ class GeminiOptimizerEngine:
             baseline["baseline_parameters"] = dict(baseline.get("parameters", {}))
             baseline["ai_proposed_keys"] = []
             return baseline
-        if not self.api_key:
-            raise RuntimeError("Nenhuma chave Gemini configurada. Abra a aba Configuração do plugin e salve a chave uma única vez.")
+        if not self.api_key and self.provider != "ollama":
+            _pl = AI_PROVIDER_CATALOG.get(self.provider, {}).get("label", self.provider.upper())
+            raise RuntimeError(f"🔑 Nenhuma chave de API configurada para {_pl}. Abra a Configuração do plugin (Gerenciador de Plugins → Configurar) e salve sua chave.")
         per_object = baseline.get("per_object", [])
         conflicts = baseline.get("conflicts", [])
         cache_payload = {
             "plugin_version": PLUGIN_VERSION,
-            "ui_language": str(cfg.get("ui_language", "auto")), "provider": self.provider, "model": self.model,
+            "ui_language": str(SharedConfigStore._memory_cache.get("ui_language", "auto")), "provider": self.provider, "model": self.model,
             "thinking": self.thinking_level, "goal_modes": goal_modes,
             "custom": sanitize_custom_instructions(custom_instructions),
             "geometry": truncate_geometry_for_ai(geometry_info), "filament": filament_info,
@@ -6797,11 +6802,14 @@ function updateKeyStatus() {
     const uiMode = document.getElementById("cfgUiAccessMode").value;
     const modeLabel = (uiMode === "page") ? "Botão Superior (Aba)" : "Barra Lateral";
     const savedList = [];
-    ["gemini", "openai", "qwen"].forEach(p => {
+    Object.keys(PROVIDER_CATALOG).forEach(p => {
         const k = (p === activeProvider && typedKey && typedKey !== "__KEEP__") ? typedKey : apiKeysByProvider[p];
-        if (k) savedList.push(PROVIDER_CATALOG[p].label);
+        if (k || p === "ollama") savedList.push(PROVIDER_CATALOG[p].label);
     });
-    if (curKey) {
+    if (activeProvider === "ollama") {
+        box.className = "status ok";
+        box.textContent = "✔ " + meta.label + " ativo (100% offline/local — sem chave) · Modo: " + modeLabel + ".";
+    } else if (curKey) {
         box.className = "status ok";
         box.textContent = "✔ " + meta.label + " ativo (" + maskKey(curKey) + ") · Modo: " + modeLabel + (savedList.length > 1 ? (" · Cofre: " + savedList.join(", ")) : "") + ".";
     } else {
@@ -6863,7 +6871,7 @@ function initConfigUI() {
         const cfg = (hostUpd > preUpd) ? Object.assign({}, preloaded, hostCfg) : Object.assign({}, hostCfg, preloaded);
         if (preloaded.api_keys_by_provider && typeof preloaded.api_keys_by_provider === "object") Object.assign(apiKeysByProvider, preloaded.api_keys_by_provider);
         if (hostCfg.api_keys_by_provider && typeof hostCfg.api_keys_by_provider === "object") {
-            ["gemini", "openai", "qwen"].forEach(p => {
+            Object.keys(PROVIDER_CATALOG).forEach(p => {
                 const v = String(hostCfg.api_keys_by_provider[p] || "").trim();
                 if (v && v !== "__KEEP__") apiKeysByProvider[p] = v;
             });
@@ -7821,7 +7829,8 @@ window.tDyn = function(k) {
 function renderTelemetry(data) {
     if (!data) return;
     const model = data.model || "gemini-3.8-flash";
-    const provShort = (data.ai_provider === "openai") ? "ChatGPT" : ((data.ai_provider === "qwen") ? "Qwen IA" : "Gemini");
+    const _provMap = {gemini: "Gemini", openai: "ChatGPT", qwen: "Qwen IA", grok: "xAI Grok", claude: "Anthropic Claude", ollama: "Ollama (Local)"};
+    const provShort = _provMap[data.ai_provider] || "Gemini";
     document.getElementById("modelBadge").textContent = provShort + " · " + model;
     if (data.focus_mode !== undefined && !initialGoalsApplied) focusModeActive = Boolean(data.focus_mode);
     if (Array.isArray(data.recipes)) renderRecipeDropdown(data.recipes);
@@ -10553,9 +10562,9 @@ class OptimizerUIController:
         active_key = SharedConfigStore.get_provider_api_key(active_prov, cfg)
         active_model = SharedConfigStore.get_provider_model(active_prov, cfg)
         prov_label = AI_PROVIDER_CATALOG.get(active_prov, {}).get("label", "Google Gemini")
-        masked_by_prov = {p: mask_api_key(SharedConfigStore.get_provider_api_key(p, cfg)) for p in ("gemini", "openai", "qwen")}
-        has_key_by_prov = {p: bool(SharedConfigStore.get_provider_api_key(p, cfg)) for p in ("gemini", "openai", "qwen")}
-        models_by_prov = {p: SharedConfigStore.get_provider_model(p, cfg) for p in ("gemini", "openai", "qwen")}
+        masked_by_prov = {p: mask_api_key(SharedConfigStore.get_provider_api_key(p, cfg)) for p in AI_PROVIDER_CATALOG}
+        has_key_by_prov = {p: (True if p == "ollama" else bool(SharedConfigStore.get_provider_api_key(p, cfg))) for p in AI_PROVIDER_CATALOG}
+        models_by_prov = {p: SharedConfigStore.get_provider_model(p, cfg) for p in AI_PROVIDER_CATALOG}
         safe_proc = dict(proc or {})
         safe_proc.pop("preset_file", None)
         safe_proc.pop("bundle_id", None)
@@ -11718,7 +11727,7 @@ else:
 # ==============================================================================
 def main():
     import tempfile as _tf
-    print("=== Validação: Orca AI Optimizer Pro v1.5.0 (by sevenlabs3d) ===")
+    print(f"=== Validação: Orca AI Optimizer Pro v{PLUGIN_VERSION} (by sevenlabs3d) ===")
     _tmp_dir = _tf.mkdtemp(prefix="gemini_opt_selftest_")
     _orig_get_storage = SharedConfigStore._get_storage_file
     SharedConfigStore._get_storage_file = classmethod(lambda cls: os.path.join(_tmp_dir, "gemini_shared_config.json"))
@@ -11908,7 +11917,7 @@ def main():
     assert any("CRÍTICO" in w for w in hw_cf), "Deve alertar entupimento crítico de CF em bico 0.2 mm!"
     assert 'data-tab="tab-lab"' in rendered and "mpPricingTable" in rendered and "btnThemeToggle" in rendered and "stickyActionBar" in rendered and "langQuickSelect" in rendered and "brUtilityRow" in rendered and "prcLaborMin" in rendered and len(SUPPORTED_UI_LANGUAGES) == 23 and "evitar valores desatualizados" not in CONFIG_UI_HTML
     print("7. Recursos v5.1 validados: Dark Mode, 3 Abas, 3 Cenários, Encaixes XY (+0.15mm), Alerta CF×0.2mm, Consumo Real e Precificação ML/Shopee/TikTok + ANEEL.")
-    print("Autoteste concluído com sucesso. Plugin v1.5.0 pronto para uso no OrcaSlicer.")
+    print(f"Autoteste concluído com sucesso. Plugin v{PLUGIN_VERSION} pronto para uso no OrcaSlicer.")
 
 
 if __name__ == "__main__":
