@@ -32,16 +32,11 @@ jobs:
 
       - name: Publish release to OrcaCloud
         run: |
-          python - << 'PYEOF'
-          import json, os, sys, urllib.error, urllib.request, uuid
+          set -euo pipefail
 
-          token_url = os.environ["ACTIONS_ID_TOKEN_REQUEST_URL"] + "&audience=orcacloud"
-          token_req = urllib.request.Request(
-              token_url,
-              headers={"Authorization": "Bearer " + os.environ["ACTIONS_ID_TOKEN_REQUEST_TOKEN"]},
-          )
-          with urllib.request.urlopen(token_req, timeout=30) as resp:
-              oidc_token = json.loads(resp.read().decode("utf-8"))["value"]
+          # 1. Build clean metadata.json in Python (immune to semicolons/newlines/quotes)
+          python - << 'PYEOF'
+          import json, os, sys
 
           ref_name = os.environ.get("GITHUB_REF_NAME", "")
           version = ref_name[1:] if ref_name.startswith("v") else ref_name
@@ -67,58 +62,24 @@ jobs:
               else:
                   print(f"Skipping {desc_path}: length {len(desc_text)} outside 100..10000", file=sys.stderr)
 
-          metadata_json = json.dumps(meta_obj, ensure_ascii=True)
-
-          plugin_file = os.environ["PLUGIN_FILE"]
-          with open(plugin_file, "rb") as pf:
-              file_bytes = pf.read()
-
-          boundary = "----OrcaPublishBoundary" + uuid.uuid4().hex
-          parts = [
-              (
-                  f"--{boundary}\r\n"
-                  f'Content-Disposition: form-data; name="metadata"\r\n'
-                  f"Content-Type: application/json; charset=utf-8\r\n\r\n"
-                  f"{metadata_json}\r\n"
-              ).encode("utf-8"),
-              (
-                  f"--{boundary}\r\n"
-                  f'Content-Disposition: form-data; name="files"; filename="{os.path.basename(plugin_file)}"\r\n'
-                  f"Content-Type: text/x-python\r\n\r\n"
-              ).encode("utf-8")
-              + file_bytes
-              + b"\r\n",
-              f"--{boundary}--\r\n".encode("utf-8"),
-          ]
-          body = b"".join(parts)
-
-          req = urllib.request.Request(
-              os.environ["PUBLISH_URL"],
-              data=body,
-              method="POST",
-              headers={
-                  "Authorization": f"Bearer {oidc_token}",
-                  "Content-Type": f"multipart/form-data; boundary={boundary}",
-                  "Content-Length": str(len(body)),
-              },
-          )
-          try:
-              with urllib.request.urlopen(req, timeout=60) as resp:
-                  raw = resp.read().decode("utf-8", errors="ignore")
-                  try:
-                      data = json.loads(raw)
-                      summary = {
-                          "status": resp.status,
-                          "version": data.get("version", version),
-                          "level": (data.get("security") or {}).get("level"),
-                      }
-                      print(json.dumps(summary))
-                  except Exception:
-                      print("HTTP", resp.status)
-                  if resp.status != 201:
-                      sys.exit(1)
-          except urllib.error.HTTPError as exc:
-              print(f"Publish failed with HTTP {exc.code}", file=sys.stderr)
-              print(exc.read().decode("utf-8", errors="ignore"), file=sys.stderr)
-              sys.exit(1)
+          with open("metadata.json", "w", encoding="utf-8") as mf:
+              json.dump(meta_obj, mf, ensure_ascii=False)
           PYEOF
+
+          # 2. Fetch OIDC token and upload via curl (native TLS/User-Agent avoids Cloudflare 1010)
+          oidc_token="$(curl -sS -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=orcacloud" | jq -r .value)"
+
+          status="$(curl -sS -o response.json -w '%{http_code}' \
+            -H "Authorization: Bearer $oidc_token" \
+            -F "metadata=<metadata.json;type=application/json" \
+            -F "files=@$PLUGIN_FILE" \
+            "$PUBLISH_URL")"
+
+          if [ "$status" != "201" ]; then
+            echo "Publish failed with HTTP $status" >&2
+            jq -c '.error // .' response.json >&2 || cat response.json >&2
+            exit 1
+          fi
+
+          jq -c --arg status "$status" '{status: $status, version, level: .security.level}' response.json
