@@ -3,6 +3,12 @@ name: Publish to OrcaCloud
 on:
   release:
     types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to publish (e.g. v1.1.0)"
+        required: true
+        default: "v1.1.0"
 
 permissions:
   id-token: write
@@ -34,11 +40,16 @@ jobs:
           set -euo pipefail
           oidc_token="$(curl -sS -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
             "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=orcacloud" | jq -r .value)"
-          version="${GITHUB_REF_NAME#v}"
+          raw_tag="${{ github.event.inputs.tag || github.ref_name }}"
+          version="${raw_tag#v}"
           changelog="$(jq -r '.release.body // ""' "$GITHUB_EVENT_PATH" | head -c 4000)"
-          metadata="$(jq -cn --arg version "$version" --arg changelog "$changelog" \
-            '{version: $version} + (if $changelog == "" then {} else {changelog: $changelog} end)')"
-          args=(-F "metadata=$metadata")
+          if [ -z "$changelog" ]; then
+            changelog="Release v${version} of Orca AI Optimizer Pro."
+          fi
+          jq -cn --arg version "$version" --arg changelog "$changelog" \
+            '{version: $version, changelog: $changelog}' > metadata.json
+          # Use -F "metadata=<metadata.json" so semicolons/quotes inside changelog never break curl -F parsing
+          args=(-F "metadata=<metadata.json")
           shopt -s nullglob
           for file in $PLUGIN_FILES; do
             args+=(-F "files=@$file")
