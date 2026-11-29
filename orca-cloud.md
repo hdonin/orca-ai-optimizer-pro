@@ -2,9 +2,9 @@
 
 **Optimize every 3D print for your exact printer limits and price every plate — without leaving OrcaSlicer.**
 
-Orca AI Optimizer Pro adds a clean sidebar to OrcaSlicer 2.5+ that automatically follows OrcaSlicer's Light/Dark theme. It inspects your 3D mesh geometry and real printer hardware limits to tune slicing parameters (100% offline or refined with Gemini, ChatGPT, or Qwen), audits your sliced G-code for hidden defects and support/purge waste, and includes a complete multi-currency print pricing & quote calculator.
+Orca AI Optimizer Pro adds a clean sidebar to OrcaSlicer 2.5+ that automatically follows OrcaSlicer's Light/Dark theme. It inspects your 3D mesh geometry and real printer hardware limits to tune slicing parameters (100% offline or refined with Gemini, ChatGPT, or Qwen), audits your sliced G-code for hidden defects and support/purge waste, and includes a complete multi-currency print pricing & branded quote calculator.
 
-
+![Optimize Tab](https://raw.githubusercontent.com/hdonin/orca-ai-optimizer-pro/main/img/01-optimize.png)
 
 ## What it does
 
@@ -12,9 +12,9 @@ Orca AI Optimizer Pro adds a clean sidebar to OrcaSlicer 2.5+ that automatically
 - **Respects your real printer limits:** Reads your active printer's actual XY speed, acceleration, and filament max volumetric flow (MVS) so suggested settings never exceed what your hardware can handle.
 - **Zero-bias 3D mesh analysis & 1-click per-parameter revert:** Inspects overhangs, thin walls, domes, bridges, and tall/slender parts to adapt layer height, walls, seams, supports, and cooling automatically — with individual **↩️ Revert** buttons for every changed setting.
 - **3 Instant Scenarios & 1-Click Recipes:** Switch between **Fast**, **Balanced**, and **Max Quality** in one click, adjust **XY Fit / Hole Tolerance** (`+0.08 / +0.15 / +0.25 mm`), or save reusable recipes.
-- **Complete Print Pricing & Quote Calculator:** Auto-fills print time, filament weight, printer wattage, filament cost, and part/clone count — or **import any sliced `.gcode` file** directly without re-slicing. Supports **27+ ISO 4217 currencies**, labor & machine wear, shipping per order, per-plate or per-part extra supplies, **custom sales channels**, visual cost breakdown bar, quick margins (**25% / 40% / 60% / 80%**), marketplace fees (**Etsy, Amazon, eBay, TikTok Shop, Mercado Livre, Shopee**), **PDF/HTML quotes**, and **CSV export**.
+- **Complete Print Pricing & Branded Quote Calculator:** Auto-fills print time, filament weight, printer wattage, filament cost, and part/clone count — or **import any sliced `.gcode` file** directly without re-slicing. Supports **27+ ISO 4217 currencies**, labor & machine wear, shipping per order, per-plate or per-part extra supplies, **custom sales channels**, visual cost breakdown bar, quick margins (**25% / 40% / 60% / 80%**), marketplace fees (**Etsy, Amazon, eBay, TikTok Shop, Mercado Livre, Shopee**), **branded PDF/HTML quotes with your Shop Logo, Product Photo & Contacts (WhatsApp, Instagram, TikTok, Website)**, and **CSV export**.
 
-
+![Pricing Tab](https://raw.githubusercontent.com/hdonin/orca-ai-optimizer-pro/main/img/02-pricing.png)
 
 - **Support & Purge Waste Breakdown:** Automatically separates model extrusion from support structures and AMS/MMU purge towers after slicing or `.gcode` import, showing waste percentage and cost.
 - **Closed-Loop Photo Diagnosis & Calibration:** Upload a photo of a printed part for AI defect diagnosis, apply temp-tower/flow/retraction calibrations directly to your filament preset, and track print ratings over time.
@@ -22,15 +22,15 @@ Orca AI Optimizer Pro adds a clean sidebar to OrcaSlicer 2.5+ that automatically
 - **23 Languages & Native Theme Sync:** Complete UI translation across all 23 OrcaSlicer languages, automatically matching OrcaSlicer's active language and Light/Dark theme.
 - **Private & Low Risk:** Your API keys, bench memory, and pricing settings stay local on your machine, with one-click SHA-256 JSON backup and restore.
 
-
+![Lab & System Tab](https://raw.githubusercontent.com/hdonin/orca-ai-optimizer-pro/main/img/03-lab-system.png)
 
 ## Settings
 
 Open **File → Plugins → Orca AI Optimizer Pro → Configuration** to choose your AI provider (**Gemini, ChatGPT, or Qwen**), preferred UI language, and sidebar mode, or fine-tune post-slice G-code audit thresholds under **Orca AI Telemetry & G-code Auditor**.
 
+![Multi-AI Settings](https://raw.githubusercontent.com/hdonin/orca-ai-optimizer-pro/main/img/04-settings-ai.png)
 
-
-
+![G-code Auditor Settings](https://raw.githubusercontent.com/hdonin/orca-ai-optimizer-pro/main/img/05-settings-auditor.png)
 
 ## Getting started
 
