@@ -5,7 +5,7 @@
 # name = "Orca AI Optimizer Pro"
 # description = "Automatically optimizes your print settings for every 3D model using offline 3D geometry physics and Multi-AI (Gemini, ChatGPT, Qwen, Grok, Claude, Ollama) while strictly respecting your printer hardware limits. Includes post-slice G-code quality audits, 3 instant print scenarios (Fast / Balanced / Max Quality), XY fit tolerance control, photo defect diagnosis, print cost & pricing calculator, and 23 languages."
 # author = "sevenlabs3d"
-# version = "1.6.0"
+# version = "1.6.1"
 # ///
 """
 Orca AI Optimizer Pro — v1.6.0 (23 Languages)
@@ -44,7 +44,7 @@ try:
 except ImportError:
     np = None
 
-PLUGIN_VERSION = "1.6.0"
+PLUGIN_VERSION = "1.6.1"
 
 SUPPORTED_UI_LANGUAGES: Dict[str, str] = {
     "en": "English",
@@ -7903,6 +7903,240 @@ window.tDyn = function(k) {
     const d = DYN_I18N[lg] || DYN_I18N.en;
     return d[k] || DYN_I18N.en[k] || k;
 };
+const LANG_CUR_MAP = {"en":"$","pt_BR":"R$","es":"€","fr":"€","de":"€","it":"€","zh_CN":"¥","zh_TW":"NT$","ja":"¥","ko":"₩","ru":"₽","pl":"zł","cs":"Kč","nl":"€","tr":"₺","hu":"Ft","uk":"₴","sv":"kr","ro":"lei","vi":"₫","th":"฿","id":"Rp","ca":"€"};
+function getActiveUiLang() {
+    if (window.__ACTIVE_UI_LANG__) return window.__ACTIVE_UI_LANG__;
+    const sel = document.getElementById("langQuickSelect");
+    if (sel && sel.value) return sel.value;
+    return "en";
+}
+function getUiCurrency() {
+    return LANG_CUR_MAP[getActiveUiLang()] || "$";
+}
+const DYN_EXT = {
+    pt_BR: {
+        focus_mode: "👁️ Modo Foco", expand_all: "🔍 Expandir Tudo",
+        focus_active: "👁️ Modo Foco Ativo: Limites mecânicos, orientação e radar saudáveis",
+        synced: "sincronizado", yes: "Sim", no: "Não", no_self_sup: "Não (Autoportante)",
+        radar_lbl: "Radar", warp: "Empenamento", adhesion: "Adesão", stringing: "Stringing", bridging: "Pontes", support: "Suporte",
+        executed: "✅ Executado:", safety_lbl: "🛡️ Segurança:",
+        est_cur: "💰 Estimativa atual:", est_s1: "💰 Estimativa aplicada (Etapa 1):", est_cal: "⏱️ Calibrado",
+        qa_saved: "✅ Executado e salvo para esta placa:", qa_kept: "(Mantido mesmo se reiniciar o OrcaSlicer ou rodar a IA).",
+        fil_upd: "🧵 Filamento atualizado:", apply_now: "⚡ Aplicar agora", executing: "⏳ Executando...",
+        apply_all_a: "✨ Executar Todas as ", apply_all_b: " Correções Acima Agora",
+        apply_all_done_a: "Todas as ", apply_all_done_b: " correções de qualidade superficial foram aplicadas!",
+        gcode_ok_a: "🛡️ Auditoria Física do G-code (", gcode_ok_b: " camadas · Pico ", gcode_ok_c: " mm³/s): 0 anomalias térmicas ou de retração detectadas!",
+        gcode_warn_a: "🔬 Auditoria de Malha Fechada do G-code (", gcode_warn_b: " alerta(s) real(is)):",
+        gcode_fix_a: "⚡ Corrigir Falhas do G-code Agora (", gcode_fix_b: " ajuste(s))",
+        gcode_fix_busy: "⏳ Aplicando correção cirúrgica...",
+        gcode_fix_done: "Correção de malha fechada do G-code aplicada! Fatie novamente para validar.",
+        sliced_ok: "✅ G-code Fatiado Real Capturado:", layers: "camadas", first_layer: "1ª camada:", time_fac: "Fator de tempo auto-calibrado:",
+        sync_ok_m: "Mesa e arquivo de configuração da impressora sincronizados.", sync_err_m: "Falha ao sincronizar.",
+        scenario_w: "Cenário", walls_w: "paredes", applied_w: "aplicado!",
+        arch_thin_shell_delicate: "Casca Fina / Geometria Delgada (Alta Relação Superfície/Volume)",
+        arch_tapered_spire: "Cônica / Afunilada no Topo (Pontas sensíveis a calor)",
+        arch_organic_sculptural: "Orgânica / Escultural com Domos Curvos",
+        arch_flat_plaque: "Placa / Painel Horizontal de Topo Amplo",
+        arch_prismatic_mechanical: "Prismática / Funcional de Faces Planas e Quinas de 90°",
+        arch_hybrid_functional: "Geometria Híbrida (Faces Mistas Planas/Curvas)",
+        sc_fast: "⚡ Rápido (Rascunho)", sc_balanced: "⚖️ Equilibrado", sc_quality: "💎 Ultra Qualidade", sc_strong: "🛡️ Máxima Resistência"
+    },
+    en: {
+        focus_mode: "👁️ Focus Mode", expand_all: "🔍 Expand All",
+        focus_active: "👁️ Focus Mode Active: Mechanical limits, orientation & radar healthy",
+        synced: "synced", yes: "Yes", no: "No", no_self_sup: "No (Self-supporting)",
+        radar_lbl: "Radar", warp: "Warping", adhesion: "Adhesion", stringing: "Stringing", bridging: "Bridging", support: "Support",
+        executed: "✅ Applied:", safety_lbl: "🛡️ Safety:",
+        est_cur: "💰 Current estimate:", est_s1: "💰 Applied estimate (Stage 1):", est_cal: "⏱️ Calibrated",
+        qa_saved: "✅ Applied and saved for this plate:", qa_kept: "(Preserved even if you restart OrcaSlicer or run AI).",
+        fil_upd: "🧵 Filament updated:", apply_now: "⚡ Apply now", executing: "⏳ Applying...",
+        apply_all_a: "✨ Apply All ", apply_all_b: " Fixes Above Now",
+        apply_all_done_a: "All ", apply_all_done_b: " surface quality fixes have been applied!",
+        gcode_ok_a: "🛡️ G-code Physics Audit (", gcode_ok_b: " layers · Peak ", gcode_ok_c: " mm³/s): 0 thermal or retraction anomalies detected!",
+        gcode_warn_a: "🔬 Closed-Loop G-code Audit (", gcode_warn_b: " real warning(s)):",
+        gcode_fix_a: "⚡ Fix G-code Issues Now (", gcode_fix_b: " change(s))",
+        gcode_fix_busy: "⏳ Applying surgical fix...",
+        gcode_fix_done: "Closed-loop G-code fix applied! Slice again to verify.",
+        sliced_ok: "✅ Real Sliced G-code Captured:", layers: "layers", first_layer: "1st layer:", time_fac: "Auto-calibrated time factor:",
+        sync_ok_m: "Build plate and printer configuration synced.", sync_err_m: "Sync failed.",
+        scenario_w: "Scenario", walls_w: "walls", applied_w: "applied!",
+        arch_thin_shell_delicate: "Thin Shell / Delicate Geometry (High Surface-to-Volume)",
+        arch_tapered_spire: "Tapered / Pointed Top (Heat-sensitive tips)",
+        arch_organic_sculptural: "Organic / Sculptural with Curved Domes",
+        arch_flat_plaque: "Flat Plaque / Wide Horizontal Top",
+        arch_prismatic_mechanical: "Prismatic / Functional Flat Faces & 90° Edges",
+        arch_hybrid_functional: "Hybrid Geometry (Mixed Flat & Curved Faces)",
+        sc_fast: "⚡ Fast (Draft)", sc_balanced: "⚖️ Balanced", sc_quality: "💎 Ultra Quality", sc_strong: "🛡️ Max Strength"
+    },
+    es: {
+        focus_mode: "👁️ Modo Enfoque", expand_all: "🔍 Expandir Todo",
+        focus_active: "👁️ Modo Enfoque Activo: Límites mecánicos, orientación y radar saludables",
+        synced: "sincronizado", yes: "Sí", no: "No", no_self_sup: "No (Autoportante)",
+        radar_lbl: "Radar", warp: "Alabeo", adhesion: "Adhesión", stringing: "Hilos", bridging: "Puentes", support: "Soporte",
+        executed: "✅ Aplicado:", safety_lbl: "🛡️ Seguridad:",
+        est_cur: "💰 Estimación actual:", est_s1: "💰 Estimación aplicada (Etapa 1):", est_cal: "⏱️ Calibrado",
+        qa_saved: "✅ Aplicado y guardado para esta placa:", qa_kept: "(Se mantiene incluso si reinicias OrcaSlicer o ejecutas la IA).",
+        fil_upd: "🧵 Filamento actualizado:", apply_now: "⚡ Aplicar ahora", executing: "⏳ Aplicando...",
+        apply_all_a: "✨ Aplicar las ", apply_all_b: " Correcciones Ahora",
+        apply_all_done_a: "¡Se aplicaron las ", apply_all_done_b: " correcciones de calidad!",
+        gcode_ok_a: "🛡️ Auditoría Física de G-code (", gcode_ok_b: " capas · Pico ", gcode_ok_c: " mm³/s): ¡0 anomalías detectadas!",
+        gcode_warn_a: "🔬 Auditoría de G-code (", gcode_warn_b: " alerta(s)):",
+        gcode_fix_a: "⚡ Corregir G-code Ahora (", gcode_fix_b: " ajuste(s))",
+        gcode_fix_busy: "⏳ Aplicando corrección...",
+        gcode_fix_done: "¡Corrección de G-code aplicada! Lamina de nuevo para validar.",
+        sliced_ok: "✅ G-code Real Capturado:", layers: "capas", first_layer: "1ª capa:", time_fac: "Factor de tiempo calibrado:",
+        sync_ok_m: "Placa y perfil de impresora sincronizados.", sync_err_m: "Error al sincronizar.",
+        scenario_w: "Escenario", walls_w: "paredes", applied_w: "¡aplicado!",
+        arch_thin_shell_delicate: "Pared Fina / Geometría Delicada (Alta Relación Superficie/Volumen)",
+        arch_tapered_spire: "Cónica / Puntiaguda en la Cima (Puntas sensibles al calor)",
+        arch_organic_sculptural: "Orgánica / Escultórica con Cúpulas Curvas",
+        arch_flat_plaque: "Placa / Panel Horizontal de Tope Amplio",
+        arch_prismatic_mechanical: "Prismática / Funcional de Caras Planas y 90°",
+        arch_hybrid_functional: "Geometría Híbrida (Caras Mixtas Planas y Curvas)",
+        sc_fast: "⚡ Rápido (Borrador)", sc_balanced: "⚖️ Equilibrado", sc_quality: "💎 Ultra Calidad", sc_strong: "🛡️ Máxima Resistencia"
+    },
+    fr: {
+        focus_mode: "👁️ Mode Focus", expand_all: "🔍 Tout Déplier",
+        focus_active: "👁️ Mode Focus Actif : Limites mécaniques, orientation et radar OK",
+        synced: "synchronisé", yes: "Oui", no: "Non", no_self_sup: "Non (Autoportant)",
+        radar_lbl: "Radar", warp: "Gauchissement", adhesion: "Adhérence", stringing: "Filaments", bridging: "Ponts", support: "Support",
+        executed: "✅ Appliqué :", safety_lbl: "🛡️ Sécurité :",
+        est_cur: "💰 Estimation actuelle :", est_s1: "💰 Estimation appliquée (Étape 1) :", est_cal: "⏱️ Calibré",
+        qa_saved: "✅ Appliqué et sauvegardé pour ce plateau :", qa_kept: "(Conservé même après redémarrage).",
+        fil_upd: "🧵 Filament mis à jour :", apply_now: "⚡ Appliquer", executing: "⏳ Application...",
+        apply_all_a: "✨ Appliquer les ", apply_all_b: " Corrections",
+        apply_all_done_a: "Les ", apply_all_done_b: " corrections ont été appliquées !",
+        gcode_ok_a: "🛡️ Audit G-code (", gcode_ok_b: " couches · Pic ", gcode_ok_c: " mm³/s) : 0 anomalie !",
+        gcode_warn_a: "🔬 Audit G-code (", gcode_warn_b: " alerte(s)) :",
+        gcode_fix_a: "⚡ Corriger le G-code (", gcode_fix_b: " réglage(s))",
+        gcode_fix_busy: "⏳ Correction...", gcode_fix_done: "Correction G-code appliquée !",
+        sliced_ok: "✅ G-code tranché capturé :", layers: "couches", first_layer: "1re couche :", time_fac: "Facteur calibré :",
+        sync_ok_m: "Plateau et imprimante synchronisés.", sync_err_m: "Échec de synchronisation.",
+        scenario_w: "Scénario", walls_w: "parois", applied_w: "appliqué !",
+        arch_thin_shell_delicate: "Coque Fine / Géométrie Délicate",
+        arch_tapered_spire: "Conique / Pointe Sensible à la Chaleur",
+        arch_organic_sculptural: "Organique / Sculpturale à Dômes Courbes",
+        arch_flat_plaque: "Plaque / Surface Supérieure Plane",
+        arch_prismatic_mechanical: "Prismatique / Pièce Mécanique à Faces Planes",
+        arch_hybrid_functional: "Géométrie Hybride (Faces Planes et Courbes)",
+        sc_fast: "⚡ Rapide", sc_balanced: "⚖️ Équilibré", sc_quality: "💎 Ultra Qualité", sc_strong: "🛡️ Haute Résistance"
+    },
+    de: {
+        focus_mode: "👁️ Fokusmodus", expand_all: "🔍 Alles aufklappen",
+        focus_active: "👁️ Fokusmodus aktiv: Grenzen, Ausrichtung & Radar OK",
+        synced: "synchronisiert", yes: "Ja", no: "Nein", no_self_sup: "Nein (Selbsttragend)",
+        radar_lbl: "Radar", warp: "Warping", adhesion: "Haftung", stringing: "Stringing", bridging: "Brücken", support: "Stütze",
+        executed: "✅ Angewendet:", safety_lbl: "🛡️ Sicherheit:",
+        est_cur: "💰 Aktuelle Schätzung:", est_s1: "💰 Schätzung (Stufe 1):", est_cal: "⏱️ Kalibriert",
+        qa_saved: "✅ Für diese Druckplatte gespeichert:", qa_kept: "(Bleibt auch nach Neustart erhalten).",
+        fil_upd: "🧵 Filament aktualisiert:", apply_now: "⚡ Anwenden", executing: "⏳ Wird angewendet...",
+        apply_all_a: "✨ Alle ", apply_all_b: " Korrekturen anwenden",
+        apply_all_done_a: "Alle ", apply_all_done_b: " Korrekturen angewendet!",
+        gcode_ok_a: "🛡️ G-Code-Prüfung (", gcode_ok_b: " Schichten · Spitze ", gcode_ok_c: " mm³/s): 0 Anomalien!",
+        gcode_warn_a: "🔬 G-Code-Prüfung (", gcode_warn_b: " Warnung(en)):",
+        gcode_fix_a: "⚡ G-Code korrigieren (", gcode_fix_b: " Anpassung(en))",
+        gcode_fix_busy: "⏳ Korrektur läuft...", gcode_fix_done: "G-Code-Korrektur angewendet!",
+        sliced_ok: "✅ G-Code erfasst:", layers: "Schichten", first_layer: "1. Schicht:", time_fac: "Zeitfaktor:",
+        sync_ok_m: "Druckplatte synchronisiert.", sync_err_m: "Synchronisation fehlgeschlagen.",
+        scenario_w: "Szenario", walls_w: "Wände", applied_w: "angewendet!",
+        arch_thin_shell_delicate: "Dünnwandig / Filigrane Geometrie",
+        arch_tapered_spire: "Spitz zulaufend (Wärmeempfindliche Spitzen)",
+        arch_organic_sculptural: "Organisch / Skulptural mit Kuppeln",
+        arch_flat_plaque: "Flache Platte / Breite Oberseite",
+        arch_prismatic_mechanical: "Prismatisch / Funktionales Bauteil (90°)",
+        arch_hybrid_functional: "Hybrid-Geometrie (Flach & Gebogen)",
+        sc_fast: "⚡ Schnell", sc_balanced: "⚖️ Ausgewogen", sc_quality: "💎 Ultra Qualität", sc_strong: "🛡️ Maximale Festigkeit"
+    }
+};
+function tDyn2(k) {
+    const l = getActiveUiLang();
+    const pack = DYN_EXT[l] || DYN_EXT.en;
+    return (pack && pack[k] !== undefined) ? pack[k] : (DYN_EXT.en[k] || k);
+}
+function locScenarioLabel(sc) {
+    if (!sc) return "";
+    const id = String(sc.id || "").toLowerCase();
+    if (id === "fast" || id === "draft") return tDyn2("sc_fast");
+    if (id === "balanced") return tDyn2("sc_balanced");
+    if (id === "quality" || id === "ultra") return tDyn2("sc_quality");
+    if (id === "strong" || id === "strength") return tDyn2("sc_strong");
+    return locBackend(sc.label || id);
+}
+function locBackend(raw) {
+    const s = String(raw || "");
+    const l = getActiveUiLang();
+    if (!s || l === "pt_BR") return s;
+    const isEs = (l === "es");
+    const rules = [
+        [/Camada atual \(([^)]+)\) deixará efeito escada \(stair-stepping\) visível nos domos\/curvas suaves da peça \(ideal ~([^)]+)\)\./g,
+         isEs ? "La altura de capa actual ($1) dejará efecto escalera visible en cúpulas/curvas suaves (ideal ~$2)." : "Current layer height ($1) will show visible stair-stepping on smooth domes/curves (ideal ~$2)."],
+        [/⚡ Refinar Camada p\/ ([^\s]+ mm)/g, isEs ? "⚡ Refinar Capa a $1" : "⚡ Refine Layer to $1"],
+        [/Altura de camada ajustada para ([^\s]+ mm) conforme curvatura da malha 3D!/g,
+         isEs ? "¡Altura de capa ajustada a $1 según la curvatura 3D!" : "Layer height tuned to $1 for 3D mesh curvature!"],
+        [/Mesa a ([^ ]+) é baixa para ABS\/ASA \(recomendado ([^)]+)\)\./g,
+         isEs ? "Cama a $1 es baja para ABS/ASA (recomendado $2)." : "Bed at $1 is low for ABS/ASA (recommended $2)."],
+        [/câmara fechada/g, isEs ? "cámara cerrada" : "enclosed chamber"],
+        [/recomendado/g, isEs ? "recomendado" : "recommended"],
+        [/Precise Outer Wall ativo junto com sequência Sandwich \(gera aviso de conflito no OrcaSlicer\)\./g,
+         isEs ? "Precise Outer Wall activo con secuencia Sandwich (causa conflicto en OrcaSlicer)." : "Precise Outer Wall active with Sandwich sequence (triggers conflict warning in OrcaSlicer)."],
+        [/⚡ Desativar Precise Outer Wall \(Remover Aviso\)/g, isEs ? "⚡ Desactivar Precise Outer Wall" : "⚡ Disable Precise Outer Wall"],
+        [/Sequência 'outer\/inner' prejudica balanços inclinados \(a parede externa imprime no ar sem ancoragem interna\)\./g,
+         isEs ? "La secuencia 'outer/inner' empeora voladizos inclinados (la pared externa imprime en el aire)." : "Outer/inner wall order hurts overhangs (outer wall prints in mid-air without inner anchoring)."],
+        [/⚡ Mudar p\/ Inner\/Outer \(Ancorar Balanços\)/g, isEs ? "⚡ Cambiar a Inner/Outer" : "⚡ Switch to Inner/Outer"],
+        [/Sequência de paredes \('([^']+)'\) coerente com a geometria dos balanços da peça\./g,
+         isEs ? "Secuencia de paredes ('$1') adecuada para los voladizos de la pieza." : "Wall order ('$1') matches the model's overhang geometry."],
+        [/Ironing \(alisamento\) está ativo, mas o topo da peça é curvo\/orgânico \(causará cicatrizes e acúmulo de plástico no domo\)\./g,
+         isEs ? "El alisado (Ironing) está activo en una superficie curva/orgánica (causará marcas)." : "Ironing is enabled on a curved/organic top (will cause scarring/blobs on domes)."],
+        [/⚡ Desativar Ironing em Topo Curvo/g, isEs ? "⚡ Desactivar Alisado (Ironing)" : "⚡ Disable Ironing on Curved Top"],
+        [/Velocidade externa \(([^)]+)\) na faixa de ressonância de passo dos motores \(VFA 42-53 mm\/s\)\./g,
+         isEs ? "Velocidad externa ($1) en zona de resonancia VFA (42-53 mm/s)." : "Outer wall speed ($1) is inside stepper VFA resonance band (42-53 mm/s)."],
+        [/Velocidade externa \(([^)]+)\) acima do limite XY da impressora \(([^)]+)\)\./g,
+         isEs ? "Velocidad externa ($1) supera el límite XY de la impresora ($2)." : "Outer wall speed ($1) exceeds printer XY limit ($2)."],
+        [/Velocidade externa \(([^)]+)\) elevada para acabamento fino \(risco de Ghosting\/variação de brilho\)\./g,
+         isEs ? "Velocidad externa ($1) alta para acabado fino (riesgo de Ghosting/brillo desigual)." : "Outer wall speed ($1) is high for fine finish (ghosting / sheen variation risk)."],
+        [/Velocidade de parede externa \(([^)]+)\) dentro da janela estável da máquina\./g,
+         isEs ? "Velocidad de pared externa ($1) dentro del rango estable." : "Outer wall speed ($1) is within the printer's stable window."],
+        [/⚡ (?:Ajustar|Limitar) p\/ ([^\s]+ mm\/s)/g, isEs ? "⚡ Ajustar a $1" : "⚡ Set to $1"],
+        [/⚡ Calibrar Parede Externa \(([^)]+)\)/g, isEs ? "⚡ Calibrar Pared Externa ($1)" : "⚡ Tune Outer Wall ($1)"],
+        [/Infill '([^']+)' \(padrão no OrcaSlicer 2\.5\+\) cruza linhas na mesma camada gerando atrito de bico \(ative Gyroid ou estratégia non_crossing\)\./g,
+         isEs ? "El relleno '$1' cruza líneas en la misma capa causando choque de boquilla (usa Gyroid o non_crossing)." : "'$1' infill crosses lines on the same layer causing nozzle scrape (switch to Gyroid or non_crossing)."],
+        [/⚡ Mudar p\/ Gyroid \+ Smooth 20%/g, isEs ? "⚡ Cambiar a Gyroid + Smooth 20%" : "⚡ Switch to Gyroid + 20% Smooth"],
+        [/Infill '([^']+)' \(([^)]+)\) sem cruzamento destrutivo na mesma camada\./g,
+         isEs ? "Relleno '$1' ($2) sin cruces destructivos." : "'$1' infill ($2) avoids nozzle-crossing collisions."],
+        [/Arc Fitting está em 'enabled' numa impressora Klipper[^\.]*\./g,
+         isEs ? "Arc Fitting está activado en Klipper (se recomienda 'disabled' en OrcaSlicer 2.5)." : "Arc Fitting is enabled on Klipper (OrcaSlicer 2.5 recommends 'disabled' for Klipper)."],
+        [/⚡ Desativar Arc Fitting \(Klipper\)/g, isEs ? "⚡ Desactivar Arc Fitting (Klipper)" : "⚡ Disable Arc Fitting (Klipper)"],
+        [/Geometria possui balanços críticos \(>55°\/pontes sem apoio\), mas os suportes estão desativados\./g,
+         isEs ? "La geometría tiene voladizos críticos (>55°), pero los soportes están desactivados." : "Geometry has critical overhangs (>55°/unsupported bridges), but supports are disabled."],
+        [/⚡ Ativar Suporte Árvore/g, isEs ? "⚡ Activar Soporte Árbol" : "⚡ Enable Tree Support"],
+        [/⚡ Desativar Suporte Desnecessário/g, isEs ? "⚡ Desactivar Soporte Innecesario" : "⚡ Disable Unneeded Support"],
+        [/⚡ Ajustar Folga Z \(([^)]+)\)/g, isEs ? "⚡ Ajustar Distancia Z ($1)" : "⚡ Tune Support Top Z ($1)"],
+        [/⚡ Ativar Brim Externo \(([^)]+)\)/g, isEs ? "⚡ Activar Brim Externo ($1)" : "⚡ Enable Outer Brim ($1)"],
+        [/⚡ Ativar Scarf Seam \(Curvas\)/g, isEs ? "⚡ Activar Costura Scarf" : "⚡ Enable Scarf Seam"],
+        [/⚡ Suavizar Suporte \(([^)]+)\): Tree Organic/g, isEs ? "⚡ Suavizar Soporte ($1): Tree Organic" : "⚡ Smooth Support ($1): Tree Organic"],
+        [/⚡ Anti-Empenamento \(([^)]+)\): Brim 6mm/g, isEs ? "⚡ Anti-Alabeo ($1): Brim 6mm" : "⚡ Anti-Warping ($1): 6mm Brim"],
+        [/⚡ Cortar Stringing \(([^)]+)\): Wipe Ativo/g, isEs ? "⚡ Reducir Hilos ($1): Wipe Activo" : "⚡ Cut Stringing ($1): Active Wipe"],
+        [/⚡ Calibrar Pontes \(([^)]+)\): 28 mm\/s/g, isEs ? "⚡ Calibrar Puentes ($1): 28 mm/s" : "⚡ Tune Bridges ($1): 28 mm/s"],
+        [/⚡ Limitar Velocidade p\/ ([^\s]+ mm\/s)/g, isEs ? "⚡ Limitar Velocidad a $1" : "⚡ Cap Speed to $1"],
+        [/⚡ Limitar Aceleração a ([^\s]+ mm\/s²)/g, isEs ? "⚡ Limitar Aceleración a $1" : "⚡ Cap Acceleration to $1"],
+        [/⚡ Limitar Velocidades XY a ([^\s]+ mm\/s)/g, isEs ? "⚡ Limitar XY a $1" : "⚡ Cap XY Speeds to $1"],
+        [/⚡ Proteger Balanços no Perfil[^\"]*/g, isEs ? "⚡ Proteger Voladizos (girar malla 3D: tecla [R])" : "⚡ Protect Overhangs (rotate 3D mesh: [R] key)"],
+        [/🪡 Esconder Costura nas Costas \+ Scarf/g, isEs ? "🪡 Ocultar Costura Atrás + Scarf" : "🪡 Hide Back Seam + Scarf"],
+        [/🪡 Ativar Costura Invisível 360° \(Scarf 15 passos\)/g, isEs ? "🪡 Activar Costura Invisible 360° (Scarf)" : "🪡 Enable 360° Invisible Seam (Scarf)"],
+        [/⚡ Equilibrar Placa \(Camada 0\.16mm \+ Suporte\)/g, isEs ? "⚡ Equilibrar Placa (Capa 0.16mm + Soporte)" : "⚡ Balance Plate (0.16mm + Support)"],
+        [/Cenário ([^\(]+) \(([^)]+)\) aplicado!/g, isEs ? "¡Escenario $1 ($2) aplicado!" : "Scenario $1 ($2) applied!"],
+        [/Equilibrado/g, isEs ? "Equilibrado" : "Balanced"],
+        [/paredes/g, isEs ? "paredes" : "walls"],
+        [/aplicado!/g, isEs ? "¡aplicado!" : "applied!"],
+        [/Ajuste aplicado!/g, isEs ? "¡Ajuste aplicado!" : "Adjustment applied!"]
+    ];
+    let out = s;
+    for (let i = 0; i < rules.length; i++) {
+        out = out.replace(rules[i][0], rules[i][1]);
+    }
+    return out;
+}
+
 function renderTelemetry(data) {
     if (!data) return;
     const model = data.model || "gemini-3.8-flash";
@@ -7972,8 +8206,10 @@ function renderTelemetry(data) {
     if (!isEmptyPlate) {
         (data.per_object || []).forEach(p => {
             const tr = document.createElement("tr");
-            const morphTxt = (p.archetype_label || p.detail_class || "-") + (p.morphology_summary ? (" — " + p.morphology_summary) : "");
-            [p.name, morphTxt, (p.layer_demand_mm || 0) + " mm", p.needs_support ? "Sim" : "Não (Autoportante)", p.needs_brim ? "Sim" : "Não", p.slenderness].forEach(txt => {
+            const archKey = p.archetype_id ? ("arch_" + p.archetype_id) : "";
+            const archLbl = (archKey && DYN_EXT.en[archKey]) ? tDyn2(archKey) : locBackend(p.archetype_label || p.detail_class || "-");
+            const morphTxt = archLbl + (p.morphology_summary ? (" — " + locBackend(p.morphology_summary)) : "");
+            [p.name, morphTxt, (p.layer_demand_mm || 0) + " mm", p.needs_support ? tDyn2("yes") : tDyn2("no_self_sup"), p.needs_brim ? tDyn2("yes") : tDyn2("no"), p.slenderness].forEach(txt => {
                 const td = document.createElement("td");
                 td.textContent = txt;
                 tr.appendChild(td);
@@ -7985,15 +8221,15 @@ function renderTelemetry(data) {
     function makeActionButton(act, category) {
         const btn = document.createElement("button");
         btn.className = "quick-action-btn";
-        btn.textContent = act.btn_label || "⚡ Aplicar agora";
+        btn.textContent = locBackend(act.btn_label) || tDyn2("apply_now");
         btn.addEventListener("click", () => {
             btn.disabled = true;
-            btn.textContent = "⏳ Executando...";
+            btn.textContent = tDyn2("executing");
             notifyPlugin({
                 type: "execute_quick_action",
                 action_id: act.id || ("act_" + Date.now()),
                 category: category || "general",
-                done_label: act.done_label || act.btn_label || "Ajuste aplicado!",
+                done_label: locBackend(act.done_label || act.btn_label || tDyn2("applied_w")),
                 params: act.params || {},
                 object_name: act.object_name || "",
                 rot_kind: act.rot_kind || ""
@@ -8051,7 +8287,7 @@ function renderTelemetry(data) {
                     row.className = "action-row";
                     const badge = document.createElement("span");
                     badge.className = "action-done-badge";
-                    badge.textContent = "✅ Executado: " + done.text;
+                    badge.textContent = tDyn2("executed") + " " + locBackend(done.text);
                     row.appendChild(badge);
                     orientBox.appendChild(row);
                 });
@@ -8075,7 +8311,7 @@ function renderTelemetry(data) {
                 riskBox.style.display = "block";
                 const topRow = document.createElement("div");
                 topRow.style.marginBottom = "4px";
-                topRow.textContent = "Radar — Empenamento " + s.warping + "/100 · Adesão " + s.layer_adhesion + "/100 · Stringing " + s.stringing + "/100 · Pontes " + s.bridging + "/100 · Suporte " + s.support_scarring + "/100.";
+                topRow.textContent = tDyn2("radar_lbl") + " — " + tDyn2("warp") + " " + s.warping + "/100 · " + tDyn2("adhesion") + " " + s.layer_adhesion + "/100 · " + tDyn2("stringing") + " " + s.stringing + "/100 · " + tDyn2("bridging") + " " + s.bridging + "/100 · " + tDyn2("support") + " " + s.support_scarring + "/100.";
                 riskBox.appendChild(topRow);
                 const radarDone = executedLog.filter(e => e.category === "radar");
                 radarDone.forEach(done => {
@@ -8083,7 +8319,7 @@ function renderTelemetry(data) {
                     dRow.style.marginTop = "4px";
                     const badge = document.createElement("span");
                     badge.className = "action-done-badge";
-                    badge.textContent = "✅ Executado: " + done.text;
+                    badge.textContent = tDyn2("executed") + " " + locBackend(done.text);
                     dRow.appendChild(badge);
                     riskBox.appendChild(dRow);
                 });
@@ -8108,7 +8344,7 @@ function renderTelemetry(data) {
                     row.className = "action-row";
                     const badge = document.createElement("span");
                     badge.className = "action-done-badge";
-                    badge.textContent = "✅ Executado: " + done.text;
+                    badge.textContent = tDyn2("executed") + " " + locBackend(done.text);
                     row.appendChild(badge);
                     safetyBox.appendChild(row);
                 });
@@ -8118,14 +8354,14 @@ function renderTelemetry(data) {
                         row.className = "action-row";
                         const span = document.createElement("span");
                         span.className = "action-text";
-                        span.textContent = "🛡️ " + sAct.text;
+                        span.textContent = "🛡️ " + locBackend(sAct.text);
                         row.appendChild(span);
                         row.appendChild(makeActionButton(sAct, "safety"));
                         safetyBox.appendChild(row);
                     });
                 } else if (data.safety && data.safety.length > 0) {
                     const div = document.createElement("div");
-                    div.textContent = "🛡️ Segurança: " + data.safety.join(" | ");
+                    div.textContent = tDyn2("safety_lbl") + " " + data.safety.map(locBackend).join(" | ");
                     safetyBox.appendChild(div);
                 }
             } else safetyBox.style.display = "none";
@@ -8133,19 +8369,19 @@ function renderTelemetry(data) {
         let estText = "";
         if (data.estimate && data.estimate.minutes) {
             const calF = data.estimate.time_calibration_factor || 1.0;
-            const calTag = (Math.abs(calF - 1.0) >= 0.02) ? (" [⏱️ Calibrado ×" + calF + "]") : "";
-            estText = "💰 Estimativa atual: ~" + data.estimate.time_h + " h · " + data.estimate.grams + " g · R$ " + data.estimate.cost_brl + calTag + ".";
+            const calTag = (Math.abs(calF - 1.0) >= 0.02) ? (" [" + tDyn2("est_cal") + " ×" + calF + "]") : "";
+            estText = tDyn2("est_cur") + " ~" + data.estimate.time_h + " h · " + data.estimate.grams + " g · " + getUiCurrency() + " " + data.estimate.cost_brl + calTag + ".";
         }
         showBox("estimateRow", estText);
         const focusBtn = document.getElementById("btnFocusMode");
-        if (focusBtn) focusBtn.textContent = focusModeActive ? "🔍 Expandir Tudo" : "👁️ Modo Foco";
+        if (focusBtn) focusBtn.textContent = focusModeActive ? tDyn2("expand_all") : tDyn2("focus_mode");
         const focusBox = document.getElementById("focusSummaryBox");
         if (focusModeActive) {
             const hasCritical = Boolean((data.conflicts && data.conflicts.length) || (data.safety && data.safety.length));
             if (!hasCritical) {
                 showBox("splitBox", ""); showBox("orientationBox", ""); showBox("riskBox", "");
                 if (objTable) objTable.style.display = "none";
-                showBox("focusSummaryBox", "👁️ Modo Foco Ativo: Limites mecânicos, orientação e radar saudáveis (" + (estText || "sincronizado") + ").");
+                showBox("focusSummaryBox", tDyn2("focus_active") + " (" + (estText || tDyn2("synced")) + ").");
                 showBox("estimateRow", "");
             } else showBox("focusSummaryBox", "");
         } else showBox("focusSummaryBox", "");
@@ -8164,7 +8400,7 @@ function renderTelemetry(data) {
             li.className = "action-row";
             const badge = document.createElement("span");
             badge.className = "action-done-badge";
-            badge.textContent = "✅ Executado: " + done.text;
+            badge.textContent = tDyn2("executed") + " " + locBackend(done.text);
             li.appendChild(badge);
             warnList.appendChild(li);
         });
@@ -8175,7 +8411,7 @@ function renderTelemetry(data) {
                 li.className = "action-row";
                 const span = document.createElement("span");
                 span.className = "action-text";
-                span.textContent = "⚠️ " + act.text;
+                span.textContent = "⚠️ " + locBackend(act.text);
                 li.appendChild(span);
                 li.appendChild(makeActionButton(act, "audit"));
                 warnList.appendChild(li);
@@ -8185,7 +8421,7 @@ function renderTelemetry(data) {
                 liAll.style.marginTop = "6px";
                 const allParams = {};
                 actionItems.forEach(a => Object.assign(allParams, a.params || {}));
-                const btnAll = makeActionButton({ id: "audit_apply_all", btn_label: "✨ Executar Todas as " + actionItems.length + " Correções Acima Agora", done_label: "Todas as " + actionItems.length + " correções de qualidade superficial foram aplicadas!", params: allParams }, "audit");
+                const btnAll = makeActionButton({ id: "audit_apply_all", btn_label: tDyn2("apply_all_a") + actionItems.length + tDyn2("apply_all_b"), done_label: tDyn2("apply_all_done_a") + actionItems.length + tDyn2("apply_all_done_b"), params: allParams }, "audit");
                 btnAll.style.width = "100%";
                 liAll.appendChild(btnAll);
                 warnList.appendChild(liAll);
@@ -8193,7 +8429,7 @@ function renderTelemetry(data) {
         } else {
             (audit.strengths || []).slice(0, 3).forEach(s => {
                 const li = document.createElement("li");
-                li.textContent = "✅ " + s;
+                li.textContent = "✅ " + locBackend(s);
                 warnList.appendChild(li);
             });
         }
@@ -8261,20 +8497,20 @@ function handleMessage(msg) {
         const objsCount = (msg.data && msg.data.geometry && msg.data.geometry.objects) ? msg.data.geometry.objects.length : 0;
         if (objsCount === 0) setSyncState("done", tDyn("limits_loaded") + " '" + prnLabel + "' " + tDyn("loaded_empty"));
         else setSyncState("done", objsCount + " " + tDyn("parts") + " · '" + prnLabel + "' " + tDyn("plate_synced"));
-        if (msg.manual) showAlert("Mesa e arquivo de configuração da impressora sincronizados.", "success");
+        if (msg.manual) showAlert(tDyn2("sync_ok_m"), "success");
     } else if (msg.type === "quick_action_applied") {
         if (msg.data) { slicerState = msg.data; renderTelemetry(msg.data); }
         if (msg.applied_params) updateCurrentValuesInDiffTable(msg.applied_params);
         const filNote = (msg.applied_filament_params && Object.keys(msg.applied_filament_params).length)
-            ? (" [🧵 Filamento atualizado: " + Object.keys(msg.applied_filament_params).join(", ") + "]")
+            ? (" [" + tDyn2("fil_upd") + " " + Object.keys(msg.applied_filament_params).join(", ") + "]")
             : "";
         const qaBox = document.getElementById("quickActionStatusBox");
         if (qaBox) {
             qaBox.className = "conn-card ok";
             qaBox.style.display = "block";
-            qaBox.textContent = "✅ Executado e salvo para esta placa: " + (msg.done_label || msg.message || "") + filNote + " (Mantido mesmo se reiniciar o OrcaSlicer ou rodar a IA).";
+            qaBox.textContent = tDyn2("qa_saved") + " " + locBackend(msg.done_label || msg.message || "") + filNote + " " + tDyn2("qa_kept");
         }
-        showAlert("✅ Executado: " + (msg.done_label || "Ajuste aplicado!") + filNote, "success");
+        showAlert(tDyn2("executed") + " " + locBackend(msg.done_label || tDyn2("applied_w")) + filNote, "success");
     } else if (msg.type === "sync_error") {
         clearTimeout(syncTimer);
         setSyncState("error", msg.error || tDyn("sync_fail"));
@@ -8282,10 +8518,10 @@ function handleMessage(msg) {
     } else if (msg.type === "post_slice_telemetry") {
         const t = msg.telemetry || {};
         if (t.sliced_minutes || t.sliced_grams) {
-            const facTxt = t.calibrated_factor ? (" · 🎯 Fator de tempo auto-calibrado: ×" + t.calibrated_factor) : "";
-            const layTxt = t.sliced_layers ? (" · " + t.sliced_layers + " camadas") : "";
-            const flTxt = t.sliced_first_layer_time ? (" · 1ª camada: " + t.sliced_first_layer_time) : "";
-            showBox("estimateRow", "✅ G-code Fatiado Real Capturado: " + (t.sliced_hours || 0) + " h (" + (t.sliced_minutes || 0) + " min) · " + (t.sliced_grams || 0) + " g · R$ " + (t.sliced_cost_brl || 0) + layTxt + flTxt + facTxt);
+            const facTxt = t.calibrated_factor ? (" · 🎯 " + tDyn2("time_fac") + " ×" + t.calibrated_factor) : "";
+            const layTxt = t.sliced_layers ? (" · " + t.sliced_layers + " " + tDyn2("layers")) : "";
+            const flTxt = t.sliced_first_layer_time ? (" · " + tDyn2("first_layer") + " " + t.sliced_first_layer_time) : "";
+            showBox("estimateRow", tDyn2("sliced_ok") + " " + (t.sliced_hours || 0) + " h (" + (t.sliced_minutes || 0) + " min) · " + (t.sliced_grams || 0) + " g · " + getUiCurrency() + " " + (t.sliced_cost_brl || 0) + layTxt + flTxt + facTxt);
         }
         const gAudit = t.gcode_audit || null;
         const gaBox = document.getElementById("gcodeAuditBox");
@@ -8295,14 +8531,14 @@ function handleMessage(msg) {
             if (gWarns.length === 0) {
                 gaBox.className = "conn-card ok";
                 gaBox.style.display = "block";
-                gaBox.textContent = "🛡️ Auditoria Física do G-code (" + gAudit.layers_scanned + " camadas · Pico " + (gAudit.peak_volumetric_flow || 0) + " mm³/s): 0 anomalias térmicas ou de retração detectadas!";
+                gaBox.textContent = tDyn2("gcode_ok_a") + gAudit.layers_scanned + tDyn2("gcode_ok_b") + (gAudit.peak_volumetric_flow || 0) + tDyn2("gcode_ok_c");
             } else {
                 gaBox.className = "conn-card warn";
                 gaBox.style.display = "block";
                 const hdrG = document.createElement("div");
                 hdrG.style.fontWeight = "800";
                 hdrG.style.marginBottom = "4px";
-                hdrG.textContent = "🔬 Auditoria de Malha Fechada do G-code (" + gWarns.length + " alerta(s) real(is)):";
+                hdrG.textContent = tDyn2("gcode_warn_a") + gWarns.length + tDyn2("gcode_warn_b");
                 gaBox.appendChild(hdrG);
                 gWarns.forEach(wt => {
                     const line = document.createElement("div");
@@ -8316,15 +8552,15 @@ function handleMessage(msg) {
                     const fixBtn = document.createElement("button");
                     fixBtn.className = "quick-action-btn";
                     fixBtn.style.marginTop = "5px";
-                    fixBtn.textContent = "⚡ Corrigir Falhas do G-code Agora (" + Object.keys(fParams).length + " ajuste(s))";
+                    fixBtn.textContent = tDyn2("gcode_fix_a") + Object.keys(fParams).length + tDyn2("gcode_fix_b");
                     fixBtn.addEventListener("click", () => {
                         fixBtn.disabled = true;
-                        fixBtn.textContent = "⏳ Aplicando correção cirúrgica...";
+                        fixBtn.textContent = tDyn2("gcode_fix_busy");
                         notifyPlugin({
                             type: "execute_quick_action",
                             action_id: "gcode_closed_loop_fix",
                             category: "audit",
-                            done_label: "Correção de malha fechada do G-code aplicada! Fatie novamente para validar.",
+                            done_label: tDyn2("gcode_fix_done"),
                             params: fParams,
                         });
                     });
@@ -8336,7 +8572,7 @@ function handleMessage(msg) {
         if (msg.result) renderResults(msg.result);
         if (msg.applied_params) updateCurrentValuesInDiffTable(msg.applied_params);
         if (msg.result && msg.result.estimate && msg.result.estimate.minutes) {
-            showBox("estimateRow", "💰 Estimativa aplicada (Etapa 1): ~" + msg.result.estimate.time_h + " h · " + msg.result.estimate.grams + " g · R$ " + msg.result.estimate.cost_brl + ".");
+            showBox("estimateRow", tDyn2("est_s1") + " ~" + msg.result.estimate.time_h + " h · " + msg.result.estimate.grams + " g · " + getUiCurrency() + " " + msg.result.estimate.cost_brl + ".");
         }
         const waitBar = document.getElementById("stage2WaitBanner");
         if (waitBar) waitBar.style.display = msg.has_stage2 ? "block" : "none";
@@ -10134,9 +10370,10 @@ document.getElementById("impMemoryFileInput").addEventListener("change", e => {
                 scList.forEach(sc => {
                     const card = document.createElement("div");
                     card.className = "scenario-card" + (sc.id === "balanced" ? " recommended" : "");
-                    const t = document.createElement("div"); t.className = "scenario-title"; t.textContent = sc.label;
+                    const scTitle = locScenarioLabel(sc);
+                    const t = document.createElement("div"); t.className = "scenario-title"; t.textContent = scTitle;
                     const m = document.createElement("div"); m.className = "scenario-meta";
-                    m.textContent = sc.time_h + "h · " + sc.grams + "g · R$" + sc.cost_brl;
+                    m.textContent = sc.time_h + "h · " + sc.grams + "g · " + getUiCurrency() + sc.cost_brl;
                     const s = document.createElement("div"); s.className = "scenario-sub";
                     s.textContent = sc.layer_height + "mm · " + sc.wall_loops + "p · " + sc.infill;
                     card.appendChild(t); card.appendChild(m); card.appendChild(s);
@@ -10145,7 +10382,7 @@ document.getElementById("impMemoryFileInput").addEventListener("change", e => {
                             type: "execute_quick_action",
                             action_id: "scenario_" + sc.id,
                             category: "scenario",
-                            done_label: "Cenário " + sc.label + " (" + sc.layer_height + "mm · " + sc.wall_loops + " paredes) aplicado!",
+                            done_label: tDyn2("scenario_w") + " " + scTitle + " (" + sc.layer_height + "mm · " + sc.wall_loops + " " + tDyn2("walls_w") + ") " + tDyn2("applied_w"),
                             params: sc.params || {},
                         });
                     });
@@ -10269,6 +10506,8 @@ document.getElementById("impMemoryFileInput").addEventListener("change", e => {
             }
         }
         // ANEEL + Bandeira Tarifária exibidos APENAS em Português do Brasil (pt_BR)
+        const fb = document.getElementById('btnFocusMode');
+        if (fb && typeof tDyn2 === 'function') fb.textContent = (typeof focusModeActive !== 'undefined' && focusModeActive) ? tDyn2('expand_all') : tDyn2('focus_mode');
         const brRow = document.getElementById('brUtilityRow');
         if (brRow) brRow.style.display = (l === 'pt_BR') ? 'grid' : 'none';
         if (typeof window.recalcPricingLive === 'function') window.recalcPricingLive();
