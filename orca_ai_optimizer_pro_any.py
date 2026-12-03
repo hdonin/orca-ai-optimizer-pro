@@ -5,7 +5,7 @@
 # name = "Orca AI Optimizer Pro"
 # description = "Automatically optimizes your print settings for every 3D model using offline 3D geometry physics and Multi-AI (Gemini, ChatGPT, Qwen, Grok, Claude, Ollama) while strictly respecting your printer hardware limits. Includes post-slice G-code quality audits, 3 instant print scenarios (Fast / Balanced / Max Quality), XY fit tolerance control, photo defect diagnosis, print cost & pricing calculator, and 23 languages."
 # author = "sevenlabs3d"
-# version = "1.6.4"
+# version = "2.0.0"
 # ///
 """
 Orca AI Optimizer Pro — v1.6.0 (23 Languages)
@@ -44,7 +44,7 @@ try:
 except ImportError:
     np = None
 
-PLUGIN_VERSION = "1.6.4"
+PLUGIN_VERSION = "2.0.0"
 
 SUPPORTED_UI_LANGUAGES: Dict[str, str] = {
     "en": "English",
@@ -781,6 +781,7 @@ class SharedConfigStore:
         },
         "models_by_provider": {"gemini": DEFAULT_GEMINI_MODEL, "openai": "gpt-4o", "qwen": "qwen-plus", "grok": "grok-3", "claude": "claude-sonnet-4-5-20250929", "ollama": "llama3.2"},
         "qwen_base_url": QWEN_INTL_API_URL,
+        "local_ai_base_url": OLLAMA_API_URL,
         "focus_mode": False,
         "model": DEFAULT_GEMINI_MODEL,
         "thinking_level": DEFAULT_THINKING_LEVEL,
@@ -804,6 +805,7 @@ class SharedConfigStore:
             "api_keys_by_provider": {"gemini": "", "openai": "", "qwen": "", "grok": "", "claude": "", "ollama": "local"},
             "models_by_provider": {"gemini": DEFAULT_GEMINI_MODEL, "openai": "gpt-4o", "qwen": "qwen-plus", "grok": "grok-3", "claude": "claude-sonnet-4-5-20250929", "ollama": "llama3.2"},
             "qwen_base_url": QWEN_INTL_API_URL,
+        "local_ai_base_url": OLLAMA_API_URL,
             "focus_mode": False,
             "model": DEFAULT_GEMINI_MODEL,
             "thinking_level": DEFAULT_THINKING_LEVEL,
@@ -936,6 +938,8 @@ class SharedConfigStore:
         cls._memory_cache["models_by_provider"] = models_map
         if "qwen_base_url" in data and str(data.get("qwen_base_url", "")).strip():
             cls._memory_cache["qwen_base_url"] = str(data["qwen_base_url"]).strip()
+        if "local_ai_base_url" in data and str(data.get("local_ai_base_url", "")).strip():
+            cls._memory_cache["local_ai_base_url"] = str(data["local_ai_base_url"]).strip()
         if "focus_mode" in data and data.get("focus_mode") is not None:
             cls._memory_cache["focus_mode"] = bool(data.get("focus_mode"))
         if str(data.get("thinking_level", "")).strip():
@@ -4588,7 +4592,8 @@ class GeminiOptimizerEngine:
             raise ValueError("Blocked URL with embedded credentials")
         host = (parsed.hostname or "").lower()
         is_cloud_https = (parsed.scheme == "https" and host in ALLOWED_AI_HOSTS and parsed.port in (None, 443))
-        is_local_ollama = (parsed.scheme == "http" and host in ALLOWED_LOCAL_AI_HOSTS)
+        is_local_lan = (parsed.scheme in ("http", "https") and (host in ALLOWED_LOCAL_AI_HOSTS or host.startswith(("192.168.", "10.", "172.16.", "172.17.", "172.18.", "172.19.", "172.2", "172.30.", "172.31.")) or host.endswith(".local")))
+        is_local_ollama = is_local_lan
         if not (is_cloud_https or is_local_ollama):
             raise ValueError(f"Blocked non-allowlisted host: {host}")
         return host
@@ -4696,9 +4701,12 @@ class GeminiOptimizerEngine:
         if not api_key and provider != "ollama":
             raise RuntimeError(f"🔑 Nenhuma chave de API configurada para {prov_label}. Abra a aba Configuração e salve sua chave.")
         if provider == "ollama":
-            endpoints = [OLLAMA_API_URL]
-            fallback_models = [model_id, "llama3.2", "qwen2.5:14b"]
-            api_key = api_key or "ollama"
+            raw_local = str(SharedConfigStore._memory_cache.get("local_ai_base_url") or OLLAMA_API_URL).strip()
+            if raw_local and not raw_local.endswith("/chat/completions"):
+                raw_local = raw_local.rstrip("/") + ("/chat/completions" if raw_local.rstrip("/").endswith("/v1") else "/v1/chat/completions")
+            endpoints = [raw_local or OLLAMA_API_URL]
+            fallback_models = [model_id, "llama3.2", "qwen2.5:7b"]
+            api_key = api_key or "local"
         elif provider == "openai":
             endpoints = [OPENAI_API_URL]
             fallback_models = [model_id, "gpt-4o-mini", "gpt-4o"]
@@ -6667,7 +6675,7 @@ button.save-btn { width: 100%; background: linear-gradient(135deg, #1d4ed8 0%, #
                 <option value="openai">🧠 OpenAI — ChatGPT (GPT-4o / o3-mini)</option>
                 <option value="qwen">🚀 Alibaba Qwen IA (Qwen-Plus / Qwen-Max / VL)</option>
                 <option value="claude">🟣 Anthropic Claude (Sonnet 4.5 / 3.7 / Haiku)</option>
-                <option value="ollama">🦙 Ollama Local (100% Offline &amp; Free)</option>
+                <option value="ollama">🦙 Local AI: Ollama / llama.cpp / LM Studio (Offline)</option>
                 <option value="grok">⚡ xAI Grok (Grok 3 / Grok 4 / Vision)</option>
             </select>
         </div>
@@ -6686,6 +6694,18 @@ button.save-btn { width: 100%; background: linear-gradient(135deg, #1d4ed8 0%, #
         <button type="button" class="toggle-btn" id="btnToggleKey" title="Mostrar ou ocultar chave">👁️</button>
     </div>
     <div class="hint" id="vaultHint">Cofre Multi-IA ativo: você pode salvar uma chave para cada provedor (Gemini, ChatGPT e Qwen) sem perder as anteriores ao alternar.</div>
+    <div id="localAiUrlBox" style="display:none; margin-top:6px; padding:8px; border:1px dashed #94a3b8; border-radius:6px; background:#f8fafc;">
+        <label id="cfgLblLocalUrl" style="margin-bottom:3px;">🔌 Local OpenAI-Compatible Endpoint (Ollama / llama.cpp / LM Studio):</label>
+        <input type="text" id="cfgLocalUrl" value="http://127.0.0.1:11434/v1/chat/completions" placeholder="http://127.0.0.1:8080/v1/chat/completions" style="margin-bottom:5px;">
+        <div style="display:flex; gap:5px; flex-wrap:wrap; margin-bottom:4px;">
+            <button type="button" class="toggle-btn" id="btnPreOllama" style="font-size:10.5px; padding:3px 7px;">Ollama (:11434)</button>
+            <button type="button" class="toggle-btn" id="btnPreLlamaCpp" style="font-size:10.5px; padding:3px 7px;">llama.cpp (:8080)</button>
+            <button type="button" class="toggle-btn" id="btnPreLmStudio" style="font-size:10.5px; padding:3px 7px;">LM Studio (:1234)</button>
+            <button type="button" class="toggle-btn" id="btnTestLocal" style="font-size:10.5px; padding:3px 8px; background:#047857; color:#fff; border-color:#047857;">🔌 Test &amp; Load Models</button>
+        </div>
+        <div class="hint" id="cfgLocalHint">Supports llama-server (AMD/Intel/CPU), LM Studio &amp; LAN Ollama. Recommended min model: 3B–4B+ (7B–14B sweet spot) for reliable JSON.</div>
+        <div id="localProbeMsg" style="font-size:11px; font-weight:600; margin-top:3px;"></div>
+    </div>
     <div class="row-2">
         <div>
             <label id="cfgLblModel">Modelo Principal do Provedor:</label>
@@ -6909,6 +6929,7 @@ function buildConfigPayload() {
         thinking_level: document.getElementById("cfgThinking").value,
         auto_fallback_model: Boolean(document.getElementById("cfgAutoFallback").checked),
         ui_language: (document.getElementById("cfgUiLanguage") ? document.getElementById("cfgUiLanguage").value : "auto"),
+        local_ai_base_url: (document.getElementById("cfgLocalUrl") ? document.getElementById("cfgLocalUrl").value.trim() : "http://127.0.0.1:11434/v1/chat/completions"),
         ui_access_mode: normalizeMode(document.getElementById("cfgUiAccessMode").value),
         default_goal_modes: document.getElementById("cfgDefaultGoals").value,
         machine_safety_margin_pct: parseInt(document.getElementById("cfgSafetyMargin").value || "100", 10),
@@ -6980,12 +7001,64 @@ function initConfigUI() {
         if (cfg.force_patch_active_file !== undefined) document.getElementById("cfgForcePatch").checked = Boolean(cfg.force_patch_active_file);
         if (cfg.auto_apply_ai_only !== undefined) document.getElementById("cfgAutoApplyAi").checked = Boolean(cfg.auto_apply_ai_only);
         if (cfg.ui_language && document.getElementById("cfgUiLanguage")) document.getElementById("cfgUiLanguage").value = cfg.ui_language;
+        if (cfg.local_ai_base_url && document.getElementById("cfgLocalUrl")) document.getElementById("cfgLocalUrl").value = cfg.local_ai_base_url;
+        const _lbox = document.getElementById("localAiUrlBox"); if (_lbox) _lbox.style.display = (document.getElementById("cfgProvider").value === "ollama") ? "block" : "none";
         updateKeyStatus();
     } catch (e) {
         updateKeyStatus();
     }
 }
-document.getElementById("cfgProvider").addEventListener("change", () => { onProviderSwitch(); applyCfgLang((document.getElementById("cfgUiLanguage") || {}).value || "auto"); persistConfigNow(true); });
+
+function syncLocalUrlVisibility() {
+    const box = document.getElementById("localAiUrlBox");
+    const pv = document.getElementById("cfgProvider");
+    if (box && pv) box.style.display = (pv.value === "ollama") ? "block" : "none";
+}
+["btnPreOllama", "btnPreLlamaCpp", "btnPreLmStudio"].forEach((bid, idx) => {
+    const b = document.getElementById(bid);
+    const urls = ["http://127.0.0.1:11434/v1/chat/completions", "http://127.0.0.1:8080/v1/chat/completions", "http://127.0.0.1:1234/v1/chat/completions"];
+    if (b) b.addEventListener("click", () => {
+        const inp = document.getElementById("cfgLocalUrl");
+        if (inp) { inp.value = urls[idx]; persistConfigNow(true); }
+    });
+});
+const _lUrlInp = document.getElementById("cfgLocalUrl");
+if (_lUrlInp) _lUrlInp.addEventListener("blur", () => persistConfigNow(false));
+const _btnTestLocal = document.getElementById("btnTestLocal");
+if (_btnTestLocal) _btnTestLocal.addEventListener("click", async () => {
+    const msg = document.getElementById("localProbeMsg");
+    const raw = ((document.getElementById("cfgLocalUrl") || {}).value || "http://127.0.0.1:11434/v1/chat/completions").trim();
+    const mUrl = raw.includes("/chat/completions") ? raw.replace("/chat/completions", "/models") : (raw.replace(/\/+$/, "") + "/v1/models");
+    if (msg) { msg.style.color = "#0284c7"; msg.textContent = "⏳ " + mUrl + "..."; }
+    try {
+        const r = await fetch(mUrl, { method: "GET" });
+        if (!r.ok) throw new Error("HTTP " + r.status);
+        const d = await r.json();
+        const arr = (d && (d.data || d.models)) || [];
+        const names = arr.map(x => (typeof x === "string" ? x : (x.id || x.name || ""))).filter(Boolean);
+        if (names.length) {
+            const mSel = document.getElementById("cfgModel");
+            if (mSel) {
+                names.slice(0, 20).forEach(nm => {
+                    if (!Array.from(mSel.options).some(o => o.value === nm)) {
+                        const opt = document.createElement("option");
+                        opt.value = nm; opt.textContent = nm + " (Detected)";
+                        mSel.appendChild(opt);
+                    }
+                });
+                mSel.value = names[0];
+                persistConfigNow(true);
+            }
+            if (msg) { msg.style.color = "#059669"; msg.textContent = "✅ " + names.length + " model(s): " + names.slice(0, 4).join(", "); }
+        } else {
+            if (msg) { msg.style.color = "#d97706"; msg.textContent = "✅ Connected, 0 models listed. Type model name in Custom model."; }
+        }
+    } catch (e) {
+        if (msg) { msg.style.color = "#dc2626"; msg.textContent = "⚠️ Could not reach " + mUrl + " (" + (e.message || e) + ")"; }
+    }
+});
+
+document.getElementById("cfgProvider").addEventListener("change", () => { onProviderSwitch(); syncLocalUrlVisibility(); applyCfgLang((document.getElementById("cfgUiLanguage") || {}).value || "auto"); persistConfigNow(true); });
 ["cfgModel", "cfgThinking", "cfgAutoFallback", "cfgUiAccessMode", "cfgDefaultGoals", "cfgSafetyMargin", "cfgForcePatch", "cfgAutoApplyAi"].forEach(id => {
     const el = document.getElementById(id);
     if (el) el.addEventListener("change", () => persistConfigNow(true));
@@ -7216,6 +7289,33 @@ button.quick-action-btn:disabled { opacity: 0.6; cursor: not-allowed; }
 .nav-tab-btn:hover { border-color: #059669; color: #047857; }
 [data-theme="dark"] .nav-tab-btn { background: #22262f; color: #d1d5db; border-color: #323846; }
 [data-theme="dark"] .nav-tab-btn:hover { border-color: #10b981; color: #34d399; }
+[data-theme="dark"] .tele-val { color: #f1f5f9 !important; }
+[data-theme="dark"] .tele-label { color: #94a3b8 !important; }
+[data-theme="dark"] .score-banner { background: #1e2430 !important; color: #f1f5f9 !important; border: 1px solid #334155 !important; }
+[data-theme="dark"] .score-circle { background: #0f172a !important; color: #f1f5f9 !important; }
+[data-theme="dark"] .score-list { color: #e2e8f0 !important; }
+[data-theme="dark"] .cat-item { background: #1e2430 !important; color: #f1f5f9 !important; border-color: #334155 !important; }
+[data-theme="dark"] .kpi-lbl { color: #94a3b8 !important; }
+[data-theme="dark"] .kpi-val { color: #f1f5f9 !important; }
+[data-theme="dark"] .kpi-val.up { color: #34d399 !important; }
+[data-theme="dark"] .kpi-val.ai { color: #a5b4fc !important; }
+[data-theme="dark"] .delta-chip-top { color: #f1f5f9 !important; }
+[data-theme="dark"] .val-old { color: #94a3b8 !important; }
+[data-theme="dark"] .val-new { color: #34d399 !important; }
+[data-theme="dark"] .ai-cert-meta { color: #cbd5e1 !important; }
+[data-theme="dark"] .sync-status { color: #cbd5e1 !important; }
+[data-theme="dark"] .sync-status.done { color: #34d399 !important; }
+[data-theme="dark"] .sync-status.loading { color: #fbbf24 !important; }
+[data-theme="dark"] .sync-status.error { color: #f87171 !important; }
+[data-theme="dark"] .row-changed { background: rgba(16, 185, 129, 0.12) !important; }
+[data-theme="dark"] .row-ai-refined { background: rgba(99, 102, 241, 0.15) !important; }
+[data-theme="dark"] .spark-wrap { background: #1e2430 !important; border-color: #334155 !important; }
+[data-theme="dark"] button.local-btn { background: #262b36 !important; color: #f1f5f9 !important; border-color: #3f4759 !important; }
+[data-theme="dark"] button.local-btn:hover { background: #323947 !important; }
+[data-theme="dark"] .tips-box { background: #451a03 !important; border-color: #d97706 !important; color: #fef3c7 !important; }
+[data-theme="dark"] .status-msg.success { background: #064e3b !important; color: #d1fae5 !important; border-color: #10b981 !important; }
+[data-theme="dark"] .status-msg.error { background: #450a0a !important; color: #fecaca !important; border-color: #ef4444 !important; }
+[data-theme="dark"] .conn-card { background: #1e2430; color: #e2e8f0; border-color: #334155; }
 .nav-tab-btn.active {
     background: #059669 !important; color: #ffffff !important; border-color: #047857 !important;
     box-shadow: 0 2px 6px rgba(5, 150, 105, 0.32);
@@ -7313,12 +7413,15 @@ button.quick-action-btn:disabled { opacity: 0.6; cursor: not-allowed; }
     <div id="learnedMemoryBox" class="conn-card ok" style="display:none;"></div>
     <div id="focusSummaryBox" class="conn-card ok" style="display:none;"></div>
     <div id="conflictBox" class="conn-card warn" style="display:none;"></div>
+    <div id="mixedPlateBox" class="conn-card" style="display:none;"></div>
     <div id="splitBox" class="conn-card ok" style="display:none;"></div>
     <div id="orientationBox" class="conn-card ok" style="display:none;"></div>
     <div id="riskBox" class="conn-card warn" style="display:none;"></div>
     <div id="safetyBox" class="conn-card warn" style="display:none;"></div>
     <div id="estimateRow" class="conn-card ok" style="display:none;"></div>
     <div id="gcodeAuditBox" class="conn-card warn" style="display:none;"></div>
+    <div id="gcodeDiffBox" class="conn-card ok" style="display:none;"></div>
+    <div id="purgeOptimizerBox" class="conn-card" style="display:none;"></div>
     <div id="quickActionStatusBox" class="conn-card ok" style="display:none;"></div>
     <table class="diff-table" id="objTable">
         <thead><tr><th>Peça</th><th>🔬 Arquétipo & Morfologia 3D</th><th>Camada ideal</th><th>Suporte</th><th>Brim</th><th>Esbeltez</th></tr></thead>
@@ -7622,6 +7725,21 @@ button.quick-action-btn:disabled { opacity: 0.6; cursor: not-allowed; }
         <button class="secondary-btn" id="btnMergeDiagnosis" style="flex:1; display:none;">➕ Mesclar ajustes ao resultado</button>
     </div>
     <div id="diagnosisBox" class="conn-card warn" style="display:none;"></div>
+        <div id="filamentDoctorCard" style="border:1px dashed var(--border); border-radius:6px; padding:7px; margin:8px 0; background:var(--card);">
+        <div id="lblFilDocTitle" style="font-size:11px; font-weight:800; color:var(--primary); margin-bottom:5px;">🩺 Filament Doctor (Symptom → 1-Click Fix)</div>
+        <div style="display:flex; gap:6px; align-items:center;">
+            <select id="filDocSymptom" style="flex:1; margin:0;">
+                <option value="bulging_corners">Bulging / Rounded Corners (PA &amp; Accel)</option>
+                <option value="under_extrusion_fast">Under-Extrusion at High Speed (MVS)</option>
+                <option value="petg_stringing">Stringing / Oozing (PETG / Silk)</option>
+                <option value="rough_top">Rough / Over-Extruded Top Surface (Flow)</option>
+                <option value="weak_layers">Weak Layer Adhesion (Temp &amp; Walls)</option>
+                <option value="elephants_foot">Elephant Foot on First Layer</option>
+            </select>
+            <button type="button" class="secondary-btn" id="btnFilDocApply" style="white-space:nowrap;">🩺 Apply Fix</button>
+        </div>
+        <div id="filDocResult" style="font-size:10.5px; color:var(--muted); margin-top:4px; display:none;"></div>
+    </div>
     <div class="grid-2">
         <div><label style="font-size:10px; color:var(--muted);">Temp. torre (°C)</label><input type="number" id="calTemp" min="0" value="0"></div>
         <div><label style="font-size:10px; color:var(--muted);">Flow ratio</label><input type="number" id="calFlow" step="0.001" min="0" value="0"></div>
@@ -7824,6 +7942,8 @@ const DYN_EXT = {
     }
 };
 const PACK_23 = {"en": ["Packaging / Label", "Magnet / Keyring / Screw", "New supply", "Moving Y Bed", "Standard Cartesian", "✨ Finish", "🛡️ Strength", "🌲 Supports", "🌈 Purge", "⚙️ Kinematics & Limits"], "pt_BR": ["Embalagem / Etiqueta", "Ímã / Argola / Parafuso", "Novo insumo", "Mesa Móvel Y", "Cartesiana Padrão", "✨ Acabamento", "🛡️ Estrutura", "🌲 Suportes", "🌈 Purga", "⚙️ Cinemática & Limites"], "es": ["Embalaje / Etiqueta", "Imán / Argolla / Tornillo", "Nuevo insumo", "Cama Móvil Y", "Cartesiana Estándar", "✨ Acabado", "🛡️ Estructura", "🌲 Soportes", "🌈 Purga", "⚙️ Cinemática y Límites"], "fr": ["Emballage / Étiquette", "Aimant / Anneau / Vis", "Nouvelle fourniture", "Plateau Mobile Y", "Cartésienne Standard", "✨ Finition", "🛡️ Structure", "🌲 Supports", "🌈 Purge", "⚙️ Cinématique & Limites"], "de": ["Verpackung / Etikett", "Magnet / Ring / Schraube", "Neues Zubehör", "Bewegliches Y-Bett", "Standard-Kartesisch", "✨ Finish", "🛡️ Struktur", "🌲 Stützen", "🌈 Spülung", "⚙️ Kinematik & Limits"], "it": ["Imballaggio / Etichetta", "Magnete / Anello / Vite", "Nuovo materiale", "Piatto Mobile Y", "Cartesiana Standard", "✨ Finitura", "🛡️ Struttura", "🌲 Supporti", "🌈 Spurgo", "⚙️ Cinematica & Limiti"], "zh_CN": ["包装 / 标签", "磁铁 / 钥匙圈 / 螺丝", "新增配件", "Y轴移动热床", "标准笛卡尔", "✨ 表面质量", "🛡️ 结构强度", "🌲 支撑", "🌈 换料冲刷", "⚙️ 运动学与限制"], "zh_TW": ["包裝 / 標籤", "磁鐵 / 鑰匙圈 / 螺絲", "新增配件", "Y軸移動熱床", "標準笛卡爾", "✨ 表面品質", "🛡️ 結構強度", "🌲 支撐", "🌈 換料沖刷", "⚙️ 運動學與限制"], "ja": ["梱包 / ラベル", "磁石 / 金具 / ネジ", "新規資材", "Y軸可動ベッド", "標準直交型", "✨ 仕上げ", "🛡️ 強度", "🌲 サポート", "🌈 パージ", "⚙️ 運動性能と限界"], "ko": ["포장 / 라벨", "자석 / 키링 / 나사", "새 부자재", "Y축 이동 베드", "표준 직교형", "✨ 마감", "🛡️ 구조", "🌲 서포트", "🌈 퍼지", "⚙️ 기구학 및 한계"], "ru": ["Упаковка / Этикетка", "Магнит / Кольцо / Винт", "Новый расходник", "Подвижный стол Y", "Стандартная декартова", "✨ Качество", "🛡️ Прочность", "🌲 Поддержки", "🌈 Продувка", "⚙️ Кинематика и лимиты"], "pl": ["Opakowanie / Etykieta", "Magnes / Kółko / Śruba", "Nowy dodatek", "Ruchomy stół Y", "Standardowa kartezjańska", "✨ Wykończenie", "🛡️ Wytrzymałość", "🌲 Podpory", "🌈 Czyszczenie", "⚙️ Kinematyka i limity"], "cs": ["Balení / Štítek", "Magnet / Kroužek / Šroub", "Nový doplněk", "Pohyblivá podložka Y", "Standardní kartézská", "✨ Povrch", "🛡️ Pevnost", "🌲 Podpory", "🌈 Proplach", "⚙️ Kinematika a limity"], "nl": ["Verpakking / Label", "Magneet / Ring / Schroef", "Nieuw onderdeel", "Bewegend Y-bed", "Standaard Cartesisch", "✨ Afwerking", "🛡️ Sterkte", "🌲 Steunen", "🌈 Spoelen", "⚙️ Kinematica & Limieten"], "tr": ["Paket / Etiket", "Mıknatıs / Halka / Vida", "Yeni malzeme", "Hareketli Y Tabla", "Standart Kartezyen", "✨ Yüzey", "🛡️ Dayanım", "🌲 Destekler", "🌈 Temizleme", "⚙️ Kinematik ve Limitler"], "hu": ["Csomagolás / Címke", "Mágnes / Karika / Csavar", "Új kellék", "Mozgó Y tárgyasztal", "Normál derékszögű", "✨ Felület", "🛡️ Szilárdság", "🌲 Támaszok", "🌈 Öblítés", "⚙️ Kinematika és korlátok"], "uk": ["Упаковка / Етикетка", "Магніт / Кільце / Гвинт", "Новий витратник", "Рухомий стіл Y", "Стандартна декартова", "✨ Якість", "🛡️ Міцність", "🌲 Підтримки", "🌈 Продувка", "⚙️ Кінематика та ліміти"], "sv": ["Förpackning / Etikett", "Magnet / Ring / Skruv", "Nytt tillbehör", "Rörlig Y-bädd", "Standard kartesisk", "✨ Finish", "🛡️ Styrka", "🌲 Stöd", "🌈 Rensning", "⚙️ Kinematik & Gränser"], "ro": ["Ambalaj / Etichetă", "Magnet / Inel / Șurub", "Material nou", "Pat Mobil Y", "Cartezian Standard", "✨ Finisaj", "🛡️ Rezistență", "🌲 Suporturi", "🌈 Purjare", "⚙️ Cinematică & Limite"], "vi": ["Đóng gói / Nhãn", "Nam châm / Móc / Ốc vít", "Phụ kiện mới", "Bàn di chuyển trục Y", "Cartesian Tiêu chuẩn", "✨ Bề mặt", "🛡️ Độ bền", "🌲 Hỗ trợ", "🌈 Xả nhựa", "⚙️ Động học & Giới hạn"], "th": ["บรรจุภัณฑ์ / ฉลาก", "แม่เหล็ก / ห่วง / น็อต", "วัสดุเสริมใหม่", "ฐานเคลื่อนที่แกน Y", "คาร์ทีเซียนมาตรฐาน", "✨ ผิวงาน", "🛡️ ความแข็งแรง", "🌲 ซัพพอร์ต", "🌈 ไล่เส้น", "⚙️ จลนศาสตร์และขีดจำกัด"], "id": ["Kemasan / Label", "Magnet / Ring / Sekrup", "Bahan baru", "Bed Bergerak Y", "Kartesian Standar", "✨ Permukaan", "🛡️ Kekuatan", "🌲 Penopang", "🌈 Purge", "⚙️ Kinematika & Batas"], "ca": ["Embalatge / Etiqueta", "Imant / Anella / Cargol", "Nou subministrament", "Llit Mòbil Y", "Cartesiana Estàndard", "✨ Acabat", "🛡️ Estructura", "🌲 Suports", "🌈 Purga", "⚙️ Cinemàtica i Límits"]};
+const V2_23 = {"en": ["📊 Real Slicing Diff (Before → After):", "🌈 AMS / ACE Pro Purge Saver", "Apply Purge Saver (Flush Infill + Support)", "Already optimized for multicolor purge!", "Est. purge:", "Potential savings:", "4x copies dilution:", "🧩 Mixed-Plate Per-Object Plan (set via Per-Object in OrcaSlicer):", "🩺 Filament Doctor (Symptom → 1-Click Fix)", "🩺 Apply Fix", "Bulging / Rounded Corners (PA & Accel)", "Under-Extrusion at High Speed (MVS)", "Stringing / Oozing (PETG / Silk)", "Rough / Over-Extruded Top Surface (Flow)", "Weak Layer Adhesion (Temp & Walls)", "Elephant Foot on First Layer", "Fix applied to active profile!"], "pt_BR": ["📊 Ganho Real no Fatiamento (Antes → Depois):", "🌈 Economizador de Purga AMS / ACE Pro", "Aplicar Economia de Purga (Infill + Suporte)", "Purga multicolor já otimizada!", "Purga est.:", "Economia potencial:", "Diluição em 4 cópias:", "🧩 Plano por Peça (Placa Mista — ajuste em Per-Object no OrcaSlicer):", "🩺 Doutor de Filamento (Sintoma → Correção 1-Clique)", "🩺 Aplicar Cura", "Cantos Estufados / Arredondados (PA & Acel.)", "Falta de Extrusão em Alta Velocidade (MVS)", "Teias / Stringing (PETG / Silk)", "Topo Áspero / Excesso de Fluxo (Flow)", "Baixa Adesão entre Camadas (Temp. & Paredes)", "Pé de Elefante na 1ª Camada", "Correção aplicada ao perfil ativo!"], "es": ["📊 Diferencia Real de Laminado (Antes → Después):", "🌈 Ahorrador de Purga AMS / ACE Pro", "Aplicar Ahorro de Purga (Relleno + Soporte)", "¡Purga multicolor ya optimizada!", "Purga est.:", "Ahorro potencial:", "Dilución en 4 copias:", "🧩 Plan por Pieza (Placa Mixta — ajustar en Per-Object):", "🩺 Doctor de Filamento (Síntoma → Solución 1-Clic)", "🩺 Aplicar Cura", "Esquinas Abultadas / Redondeadas (PA y Acel.)", "Subextrusión a Alta Velocidad (MVS)", "Hilos / Stringing (PETG / Silk)", "Techo Áspero / Sobreextrusión (Flujo)", "Adhesión Débil entre Capas (Temp. y Paredes)", "Pie de Elefante en 1ª Capa", "¡Corrección aplicada al perfil activo!"], "fr": ["📊 Différence Réelle de Tranchage (Avant → Après) :", "🌈 Économiseur de Purge AMS / ACE Pro", "Appliquer Économie Purge (Rempl. + Support)", "Purge multicouleur déjà optimisée !", "Purge est. :", "Économie potentielle :", "Dilution 4 copies :", "🧩 Plan par Pièce (Plateau Mixte — réglage Per-Object) :", "🩺 Docteur Filament (Symptôme → Correctif 1-Clic)", "🩺 Appliquer", "Coins Gonflés / Arrondis (PA & Accél.)", "Sous-extrusion Haute Vitesse (MVS)", "Filaments / Stringing (PETG / Silk)", "Dessus Rugueux / Sur-extrusion (Débit)", "Faible Adhésion des Couches (Temp. & Parois)", "Pied d'Éléphant (1re Couche)", "Correctif appliqué au profil actif !"], "de": ["📊 Echter Slicing-Vergleich (Vorher → Nachher):", "🌈 AMS / ACE Pro Spül-Sparer", "Spül-Optimierung anwenden (Infill + Stütze)", "Mehrfarb-Spülung bereits optimiert!", "Gesch. Spülung:", "Mögliche Ersparnis:", "Bei 4 Kopien:", "🧩 Mischplatten-Plan (pro Objekt in OrcaSlicer einstellen):", "🩺 Filament-Doktor (Symptom → 1-Klick-Lösung)", "🩺 Anwenden", "Wulstige / Runde Ecken (PA & Beschl.)", "Unterextrusion bei hohem Tempo (MVS)", "Fäden / Stringing (PETG / Silk)", "Raue Oberseite / Überextrusion (Fluss)", "Schwache Schichthaftung (Temp. & Wände)", "Elefantenfuß (1. Schicht)", "Korrektur auf aktives Profil angewendet!"], "it": ["📊 Differenza Reale Slicing (Prima → Dopo):", "🌈 Risparmio Spurgo AMS / ACE Pro", "Applica Risparmio Spurgo (Infill + Supporto)", "Spurgo multicolore già ottimizzato!", "Spurgo st.:", "Risparmio potenziale:", "Diluizione 4 copie:", "🧩 Piano per Pezzo (Piatto Misto — imposta in Per-Object):", "🩺 Dottore Filamento (Sintomo → Fix 1-Clic)", "🩺 Applica Fix", "Angoli Gonfi / Arrotondati (PA & Accel.)", "Sotto-estrusione ad Alta Velocità (MVS)", "Fili / Stringing (PETG / Silk)", "Superficie Superiore Ruvida (Flusso)", "Scarsa Adesione Strati (Temp. & Pareti)", "Piede d'Elefante (1° Strato)", "Correzione applicata al profilo attivo!"], "zh_CN": ["📊 真实切片对比（优化前 → 优化后）：", "🌈 AMS / ACE Pro 换料省料器", "一键启用冲刷省料（填充+支撑）", "多色冲刷已优化！", "预计冲刷：", "预计节省：", "4件同打均摊：", "🧩 混合平台分件策略（在 OrcaSlicer 对象级设置）：", "🩺 耗材医生（按症状一键修复）", "🩺 应用修复", "转角鼓包/圆角（PA与加速度）", "高速欠挤出（最大流量 MVS）", "拉丝/渗料（PETG/丝绸）", "顶面粗糙/过挤出（流量比例）", "层间粘附弱（温度与壁厚）", "首层大象脚", "修复参数已应用到当前配置！"], "zh_TW": ["📊 真實切片對比（最佳化前 → 後）：", "🌈 AMS / ACE Pro 換料省料器", "一鍵啟用沖刷省料（填充+支撐）", "多色沖刷已最佳化！", "預計沖刷：", "預計節省：", "4件同印均攤：", "🧩 混合平台分件策略（於 OrcaSlicer 物件設定）：", "🩺 耗材醫生（依症狀一鍵修復）", "🩺 套用修復", "轉角鼓包/圓角（PA與加速度）", "高速欠擠出（最大流量 MVS）", "拉絲/滲料（PETG/絲綢）", "頂面粗糙/過擠出（流量比例）", "層間黏附弱（溫度與壁厚）", "首層大象腳", "修復參數已套用至目前設定！"], "ja": ["📊 実スライス比較（最適化前 → 後）:", "🌈 AMS / ACE Pro パージ節約", "パージ節約を適用（充填＋サポート）", "マルチカラーパージは最適化済みです！", "推定パージ:", "節約見込み:", "4個同時造形時:", "🧩 混在プレート個別設定プラン（オブジェクト別設定）:", "🩺 フィラメントドクター（症状→1クリック修正）", "🩺 修正適用", "角の膨らみ・丸まり（PA＆加速度）", "高速時の吐出不足（最大流量 MVS）", "糸引き・にじみ（PETG / Silk）", "上面の荒れ・過押出（フロー比）", "層間密着不足（温度＆壁数）", "1層目のエレファントフット", "修正をアクティブプロファイルに適用しました！"], "ko": ["📊 실제 슬라이싱 비교 (전 → 후):", "🌈 AMS / ACE Pro 퍼지 절약", "퍼지 절약 적용 (인필 + 서포트)", "멀티컬러 퍼지가 이미 최적화되었습니다!", "예상 퍼지:", "예상 절약:", "4개 동시 출력 시:", "🧩 혼합 베드 개별 객체 전략 (객체별 설정):", "🩺 필라멘트 닥터 (증상 → 1클릭 수정)", "🩺 수정 적용", "모서리 뭉개짐/돌출 (PA & 가속도)", "고속 압출 부족 (최대 유량 MVS)", "거미줄/스트링잉 (PETG / Silk)", "상단 거칠기/과압출 (유량 비율)", "레이어 접착 약함 (온도 & 외벽)", "첫 레이어 코끼리 발", "활성 프로필에 수정이 적용되었습니다!"], "ru": ["📊 Реальное сравнение слайсинга (До → После):", "🌈 Экономия продувки AMS / ACE Pro", "Применить экономию продувки (заполнение + опоры)", "Продувка уже оптимизирована!", "Оценка продувки:", "Экономия:", "На 4 копии:", "🧩 План по деталям (смешанный стол — Per-Object):", "🩺 Доктор филамента (Симптом → Фикс в 1 клик)", "🩺 Применить", "Вздутые/скруглённые углы (PA и ускорение)", "Недоэкструзия на высокой скорости (MVS)", "Нити / Стрингинг (PETG / Silk)", "Шероховатый верх / Переэкструзия (Поток)", "Слабая адгезия слоёв (Темп. и стенки)", "Слоновья нога на 1-м слое", "Исправление применено к профилю!"], "pl": ["📊 Rzeczywiste porównanie cięcia (Przed → Po):", "🌈 Oszczędzanie czyszczenia AMS / ACE Pro", "Zastosuj oszczędzanie (Wypełnienie + Podpory)", "Czyszczenie wielokolorowe już zoptymalizowane!", "Szac. odpad:", "Oszczędność:", "Dla 4 kopii:", "🧩 Plan dla płyty mieszanej (ustaw Per-Object):", "🩺 Doktor Filamentu (Objaw → Naprawa 1 klik.)", "🩺 Zastosuj", "Wypukłe / Zaokrąglone rogi (PA i przysp.)", "Niedoekstruzja przy dużej prędkości (MVS)", "Nitkowanie / Stringing (PETG / Silk)", "Szorstka góra / Nadekstruzja (Przepływ)", "Słaba adhezja warstw (Temp. i ściany)", "Stopa słonia (1. warstwa)", "Poprawka zastosowana do profilu!"], "cs": ["📊 Reálné porovnání slicování (Před → Po):", "🌈 Úspora proplachu AMS / ACE Pro", "Použít úsporu proplachu (Výplň + Podpory)", "Vícebarevný proplach je již optimalizován!", "Odhad proplachu:", "Úspora:", "Pro 4 kopie:", "🧩 Plán pro smíšenou podložku (Per-Object):", "🩺 Doktor filamentu (Příznak → Oprava 1 klik.)", "🩺 Použít", "Vypouklé / Zaoblené rohy (PA a zrychl.)", "Podextruze při vysoké rychlosti (MVS)", "Nitkování / Stringing (PETG / Silk)", "Hrubý vršek / Přeextruze (Průtok)", "Slabá soudržnost vrstev (Teplota a stěny)", "Sloní noha na 1. vrstvě", "Oprava použita na aktivní profil!"], "nl": ["📊 Echte Slicing-vergelijking (Voor → Na):", "🌈 AMS / ACE Pro Spoelbesparing", "Spoelbesparing toepassen (Infill + Steun)", "Meerkleur-spoelen is al geoptimaliseerd!", "Gesch. spoel:", "Besparing:", "Bij 4 kopieën:", "🧩 Gemengde plaat Per-Object plan:", "🩺 Filament Dokter (Symptoom → 1-Klik Fix)", "🩺 Toepassen", "Bolle / Ronde hoeken (PA & Versn.)", "Onderextrusie op hoge snelheid (MVS)", "Draden / Stringing (PETG / Silk)", "Ruwe bovenkant / Overextrusie (Flow)", "Zwakke laaghechting (Temp. & Wanden)", "Olifantenvoet (1e laag)", "Fix toegepast op actief profiel!"], "tr": ["📊 Gerçek Dilimleme Farkı (Önce → Sonra):", "🌈 AMS / ACE Pro Temizleme Tasarrufu", "Tasarrufu Uygula (Dolgu + Destek)", "Çok renkli temizleme zaten optimize!", "Tahm. atık:", "Tasarruf:", "4 kopya paylaşımı:", "🧩 Karma Tabla Nesne Bazlı Plan (Per-Object):", "🩺 Filament Doktoru (Belirti → 1 Tık Çözüm)", "🩺 Uygula", "Şişkin / Yuvarlak Köşeler (PA ve İvme)", "Yüksek Hızda Eksik Ekstrüzyon (MVS)", "İpliklenme / Stringing (PETG / Silk)", "Pürüzlü Üst Yüzey / Fazla Akış (Flow)", "Zayıf Katman Yapışması (Sıcaklık ve Duvar)", "İlk Katmanda Fil Ayağı", "Düzeltme aktif profile uygulandı!"], "hu": ["📊 Valós szeletelési különbség (Előtte → Utána):", "🌈 AMS / ACE Pro Öblítés-takarékos", "Takarékos öblítés (Kitöltés + Támasz)", "Többszínű öblítés már optimalizálva!", "Becs. hulladék:", "Megtakarítás:", "4 másolatnál:", "🧩 Vegyes tárgyasztal objektum-terv (Per-Object):", "🩺 Filament Doktor (Tünet → 1 katt. javítás)", "🩺 Alkalmaz", "Kidudorodó / Kerek sarkok (PA és gyors.)", "Alulextrudálás nagy sebességnél (MVS)", "Szálazás / Stringing (PETG / Silk)", "Érdes tető / Túlextrudálás (Flow)", "Gyenge rétegtapadás (Hőm. és falak)", "Elefántláb az 1. rétegen", "Javítás alkalmazva az aktív profilra!"], "uk": ["📊 Реальне порівняння слайсингу (До → Після):", "🌈 Економія продувки AMS / ACE Pro", "Застосувати економію (Заповнення + Підтримки)", "Продувка вже оптимізована!", "Оцінка продувки:", "Економія:", "На 4 копії:", "🧩 План по деталях (змішаний стіл — Per-Object):", "🩺 Доктор філаменту (Симптом → Фікс у 1 клік)", "🩺 Застосувати", "Опуклі / Скруглені кути (PA та приск.)", "Недоекструзія на високій швидкості (MVS)", "Нитки / Стрінгінг (PETG / Silk)", "Шорсткий верх / Переекструзія (Потік)", "Слабка адгезія шарів (Темп. і стінки)", "Слоняча нога на 1-му шарі", "Виправлення застосовано до профілю!"], "sv": ["📊 Verklig Slicing-skillnad (Före → Efter):", "🌈 AMS / ACE Pro Rensningssparare", "Tillämpa rensningsspar (Infill + Stöd)", "Flerfärgsrensning redan optimerad!", "Uppsk. spill:", "Besparing:", "Vid 4 kopior:", "🧩 Blandad platta Per-Object-plan:", "🩺 Filamentdoktor (Symptom → 1-klicksfix)", "🩺 Tillämpa", "Svullna / Rundade hörn (PA & Accel.)", "Underextrudering i hög fart (MVS)", "Trådar / Stringing (PETG / Silk)", "Grov ovansida / Överextrudering (Flöde)", "Svag lagervidhäftning (Temp. & Väggar)", "Elefantfot (1:a lagret)", "Fix tillämpad på aktiv profil!"], "ro": ["📊 Diferență Reală Feliere (Înainte → După):", "🌈 Economisire Purjare AMS / ACE Pro", "Aplică Economisire (Umplere + Suport)", "Purjarea multicoloră este deja optimizată!", "Purjare est.:", "Economie:", "La 4 copii:", "🧩 Plan Placă Mixtă (setare Per-Object):", "🩺 Doctor Filament (Simptom → Fix 1-Clic)", "🩺 Aplică", "Colțuri Umflate / Rotunjite (PA & Accel.)", "Sub-extrudare la Viteză Mare (MVS)", "Fire / Stringing (PETG / Silk)", "Suprafață Superioară Aspră (Flux)", "Aderență Slabă între Straturi (Temp. & Pereți)", "Picior de Elefant (Strat 1)", "Corecție aplicată profilului activ!"], "vi": ["📊 So Sánh Cắt Lớp Thực Tế (Trước → Sau):", "🌈 Tiết Kiệm Xả Nhựa AMS / ACE Pro", "Bật Tiết Kiệm Xả Nhựa (Infill + Hỗ Trợ)", "Xả nhựa đa màu đã được tối ưu!", "Xả ước tính:", "Tiết kiệm:", "Khi in 4 bản:", "🧩 Kế Hoạch Từng Vật Thể (Bàn In Hỗn Hợp):", "🩺 Bác Sĩ Nhựa In (Triệu Chứng → Sửa 1 Nhấp)", "🩺 Áp Dụng", "Góc Bị Phồng / Bo Tròn (PA & Gia Tốc)", "Thiếu Nhựa Khi In Nhanh (MVS)", "Kéo Sợi / Stringing (PETG / Silk)", "Mặt Trên Nhám / Thừa Nhựa (Flow)", "Lớp Dính Yếu (Nhiệt Độ & Thành)", "Chân Voi Ở Lớp Đầu", "Đã áp dụng sửa lỗi vào hồ sơ!"], "th": ["📊 เปรียบเทียบสไลซ์จริง (ก่อน → หลัง):", "🌈 ตัวประหยัดการไล่เส้น AMS / ACE Pro", "เปิดใช้ประหยัดไล่เส้น (Infill + ซัพพอร์ต)", "ปรับแต่งการไล่เส้นหลายสีเรียบร้อยแล้ว!", "ประมาณการไล่เส้น:", "ประหยัดได้:", "พิมพ์ 4 ชิ้นเฉลี่ย:", "🧩 แผนตั้งค่ารายชิ้น (เพลตผสม — Per-Object):", "🩺 หมอเส้นพลาสติก (อาการ → แก้ไข 1 คลิก)", "🩺 ใช้การแก้ไข", "มุมป่อง / มุมมน (PA และความเร่ง)", "ฉีดเส้นไม่ทันที่ความเร็วสูง (MVS)", "ใยแมงมุม / Stringing (PETG / Silk)", "ผิวบนหยาบ / ฉีดเส้นเกิน (Flow)", "ชั้นยึดเกาะอ่อน (อุณหภูมิและผนัง)", "ตีนช้างในชั้นแรก", "นำการแก้ไขไปใช้กับโปรไฟล์แล้ว!"], "id": ["📊 Perbandingan Slicing Nyata (Sebelum → Sesudah):", "🌈 Penghemat Purge AMS / ACE Pro", "Terapkan Hemat Purge (Infill + Penopang)", "Purge multiwarna sudah dioptimalkan!", "Est. purge:", "Potensi hemat:", "Dilusi 4 salinan:", "🧩 Rencana Per-Objek (Pelat Campuran):", "🩺 Dokter Filamen (Gejala → Perbaikan 1-Klik)", "🩺 Terapkan", "Sudut Menggembung / Tumpul (PA & Aksel.)", "Under-Extrusion di Kecepatan Tinggi (MVS)", "Benang / Stringing (PETG / Silk)", "Permukaan Atas Kasar / Over-Extrusion (Flow)", "Adhesi Lapisan Lemah (Suhu & Dinding)", "Kaki Gajah di Lapisan Pertama", "Perbaikan diterapkan ke profil aktif!"], "ca": ["📊 Diferència Real de Laminat (Abans → Després):", "🌈 Estalvi de Purga AMS / ACE Pro", "Aplica Estalvi de Purga (Farciment + Suport)", "Purga multicolor ja optimitzada!", "Purga est.:", "Estalvi potencial:", "Dilució 4 còpies:", "🧩 Pla per Peça (Placa Mixta — ajusta a Per-Object):", "🩺 Doctor de Filament (Símptoma → Solució 1-Clic)", "🩺 Aplica", "Cantonades Inflades / Arrodonides (PA i Accel.)", "Subextrusió a Alta Velocitat (MVS)", "Fils / Stringing (PETG / Silk)", "Part Superior Aspra / Sobreextrusió (Flux)", "Adhesió Feble entre Capes (Temp. i Parets)", "Peu d'Elefant a la 1a Capa", "Correcció aplicada al perfil actiu!"]};
+function tV2(idx) { const l = getActiveUiLang(); const a = V2_23[l] || V2_23.en; return a[idx] || V2_23.en[idx] || ''; }
 const CH_23 = {"en": ["+ Channel", "Custom Store"], "pt_BR": ["+ Canal", "Loja Própria"], "es": ["+ Canal", "Tienda Propia"], "fr": ["+ Canal", "Boutique Perso"], "de": ["+ Kanal", "Eigener Shop"], "it": ["+ Canale", "Negozio Custom"], "zh_CN": ["+ 添加渠道", "自定义店铺"], "zh_TW": ["+ 新增通路", "自訂商店"], "ja": ["+ チャネル", "カスタム店舗"], "ko": ["+ 채널 추가", "사용자 스토어"], "ru": ["+ Канал", "Свой магазин"], "pl": ["+ Kanał", "Własny sklep"], "cs": ["+ Kanál", "Vlastní obchod"], "nl": ["+ Kanaal", "Eigen winkel"], "tr": ["+ Kanal", "Özel Mağaza"], "hu": ["+ Csatorna", "Egyéni bolt"], "uk": ["+ Канал", "Власний магазин"], "sv": ["+ Kanal", "Egen butik"], "ro": ["+ Canal", "Magazin propriu"], "vi": ["+ Kênh bán", "Cửa hàng riêng"], "th": ["+ ช่องทาง", "ร้านค้ากำหนดเอง"], "id": ["+ Saluran", "Toko Kustom"], "ca": ["+ Canal", "Botiga pròpia"]};
 const PACK_23_KEYS = {sup_pkg:0, sup_hw:1, new_supply:2, moving_y_bed:3, std_cartesian:4, cat_fin:5, cat_str:6, cat_sup:7, cat_prg:8, cat_kin:9};
 function tDyn2(k) {
@@ -8309,6 +8429,83 @@ function showBox(id, text) {
     else { box.style.display = "none"; box.textContent = ""; }
 }
 
+
+function renderGcodeDiff(diff) {
+    const box = document.getElementById("gcodeDiffBox");
+    if (!box) return;
+    if (!diff || !diff.before_min || !diff.after_min) { box.style.display = "none"; return; }
+    box.style.display = "block";
+    box.textContent = "";
+    const hdr = document.createElement("div");
+    hdr.style.fontWeight = "800"; hdr.style.marginBottom = "3px";
+    hdr.textContent = tV2(0);
+    const body = document.createElement("div");
+    body.style.fontSize = "11px";
+    const sMin = (diff.delta_min <= 0 ? "" : "+") + diff.delta_min + " min (" + (diff.delta_pct <= 0 ? "" : "+") + diff.delta_pct + "%)";
+    const sG = (diff.delta_g <= 0 ? "" : "+") + diff.delta_g + " g";
+    const sFl = (diff.before_flow > 0 && diff.after_flow > 0) ? (" · Flow " + diff.before_flow + " → " + diff.after_flow + " mm³/s") : "";
+    body.textContent = "⏱️ " + diff.before_min + " → " + diff.after_min + " min [" + sMin + "] · 🧵 " + diff.before_g + " → " + diff.after_g + " g [" + sG + "]" + sFl;
+    box.appendChild(hdr); box.appendChild(body);
+}
+
+function renderPurgeOptimizer(pa) {
+    const box = document.getElementById("purgeOptimizerBox");
+    if (!box) return;
+    if (!pa || !pa.active) { box.style.display = "none"; return; }
+    box.style.display = "block";
+    box.textContent = "";
+    const hdr = document.createElement("div");
+    hdr.style.fontWeight = "800"; hdr.style.marginBottom = "3px";
+    hdr.textContent = tV2(1) + " (" + pa.filament_count + " filaments)";
+    const info = document.createElement("div");
+    info.style.fontSize = "10.5px"; info.style.marginBottom = "5px";
+    info.textContent = tV2(4) + " ~" + pa.est_purge_grams + " g · " + tV2(5) + " ~" + pa.est_save_grams + " g · " + tV2(6) + " ~" + pa.dilution_4x_grams + " g/ea";
+    box.appendChild(hdr); box.appendChild(info);
+    if (pa.already_optimized) {
+        const ok = document.createElement("div");
+        ok.style.fontSize = "10.5px"; ok.style.color = "#059669"; ok.style.fontWeight = "700";
+        ok.textContent = "✅ " + tV2(3);
+        box.appendChild(ok);
+    } else if (pa.fix_params && Object.keys(pa.fix_params).length > 0) {
+        const btn = document.createElement("button");
+        btn.className = "quick-action-btn";
+        btn.textContent = "🌈 " + tV2(2);
+        btn.addEventListener("click", () => {
+            btn.disabled = true;
+            notifyPlugin({ type: "execute_quick_action", action_id: "ams_purge_saver_v2", category: "purge", done_label: tV2(3), params: pa.fix_params });
+        });
+        box.appendChild(btn);
+    }
+}
+
+function renderMixedPlatePlan(plan) {
+    const box = document.getElementById("mixedPlateBox");
+    if (!box) return;
+    if (!Array.isArray(plan) || plan.length < 2) { box.style.display = "none"; return; }
+    box.style.display = "block";
+    box.textContent = "";
+    const hdr = document.createElement("div");
+    hdr.style.fontWeight = "800"; hdr.style.marginBottom = "4px";
+    hdr.textContent = tV2(7);
+    box.appendChild(hdr);
+    plan.forEach(item => {
+        const row = document.createElement("div");
+        row.style.fontSize = "10.5px"; row.style.marginBottom = "2px";
+        row.textContent = "• " + item.name + ": " + item.layer_mm + "mm · " + item.walls + "w · " + item.infill + " · " + (item.support ? "Support ON" : "Support OFF");
+        box.appendChild(row);
+    });
+}
+
+function syncFilamentDoctorLang() {
+    const t = document.getElementById("lblFilDocTitle"); if (t) t.textContent = tV2(8);
+    const b = document.getElementById("btnFilDocApply"); if (b) b.textContent = tV2(9);
+    const sel = document.getElementById("filDocSymptom");
+    if (sel) {
+        const vals = ["bulging_corners", "under_extrusion_fast", "petg_stringing", "rough_top", "weak_layers", "elephants_foot"];
+        Array.from(sel.options).forEach((o, i) => { if (vals[i]) o.textContent = tV2(10 + i); });
+    }
+}
+
 function renderTelemetry(data) {
     if (!data) return;
     const model = data.model || "gemini-3.8-flash";
@@ -8344,7 +8541,9 @@ function renderTelemetry(data) {
         conn.textContent = "✔ " + provFull + " " + tDyn("active") + " (" + model + " · " + tDyn("reasoning") + ": " + (data.thinking_level || "high").toUpperCase() + marginTxt + "). " + tDyn("key") + ": " + (data.api_key_masked || tDyn("active")) + ".";
     } else {
         conn.className = "conn-card warn";
-        conn.textContent = "⚠️ " + provFull + " " + tDyn("no_key");
+        const _ap23 = {"en": "AI Provider", "pt_BR": "Provedor de IA", "es": "Proveedor de IA", "fr": "Fournisseur d'IA", "de": "KI-Anbieter", "it": "Provider IA", "zh_CN": "AI 提供商", "zh_TW": "AI 提供商", "ja": "AIプロバイダー", "ko": "AI 제공업체", "ru": "Провайдер ИИ", "pl": "Dostawca AI", "cs": "Poskytovatel AI", "nl": "AI-provider", "tr": "YZ Sağlayıcı", "hu": "AI Szolgáltató", "uk": "Провайдер ШІ", "sv": "AI-leverantör", "ro": "Furnizor AI", "vi": "Nhà cung cấp AI", "th": "ผู้ให้บริการ AI", "id": "Penyedia AI", "ca": "Proveïdor d'IA"};
+        const _apLbl = _ap23[getActiveUiLang()] || _ap23.en;
+        conn.textContent = "⚠️ " + _apLbl + " " + tDyn("no_key");
     }
     restoreFullFlowLabel();
     updateAIButtonLabel(model);
@@ -8444,6 +8643,9 @@ function renderTelemetry(data) {
             } else learnedBox.style.display = "none";
         }
         showBox("conflictBox", (data.conflicts && data.conflicts.length) ? (tDyn2("conflicts_lbl") + data.conflicts.map(locBackend).join(" | ")) : "");
+    renderMixedPlatePlan(data.mixed_plate_plan || []);
+    renderPurgeOptimizer(data.purge_analysis || null);
+    renderGcodeDiff(data.gcode_diff || null);
         let splitText = "";
         (data.split_plan || []).forEach(g => { splitText += "Placa " + g.plate + ": " + g.parts.join(", ") + " (camada " + g.layer_mm + " mm, " + g.profile_hint + "). "; });
         showBox("splitBox", splitText ? (tDyn2("split_sugg") + splitText) : "");
@@ -8687,8 +8889,16 @@ function handleMessage(msg) {
         clearTimeout(syncTimer);
         setSyncState("error", msg.error || tDyn("sync_fail"));
         if (msg.manual) showAlert(msg.error || tDyn2("sync_fail_s"), "error");
+    } else if (msg.type === "filament_doctor_rx") {
+        const allP = Object.assign({}, msg.params || {}, msg.filament_params || {});
+        if (Object.keys(allP).length > 0) {
+            notifyPlugin({ type: "execute_quick_action", action_id: "filament_doctor_" + (msg.symptom || "fix"), category: "calibration", done_label: tV2(16), params: allP });
+        }
+        const rb = document.getElementById("filDocResult");
+        if (rb) { rb.style.display = "block"; rb.textContent = "✅ " + tV2(16) + " (" + Object.entries(allP).map(([k,v]) => locParamLabel(k, k) + "=" + v).join(", ") + ")"; }
     } else if (msg.type === "post_slice_telemetry") {
         const t = msg.telemetry || {};
+        if (msg.gcode_diff) renderGcodeDiff(msg.gcode_diff);
         if (t.sliced_minutes || t.sliced_grams) {
             const facTxt = t.calibrated_factor ? (" · 🎯 " + tDyn2("time_fac") + " ×" + t.calibrated_factor) : "";
             const layTxt = t.sliced_layers ? (" · " + t.sliced_layers + " " + tDyn2("layers")) : "";
@@ -10729,6 +10939,12 @@ document.getElementById("impMemoryFileInput").addEventListener("change", e => {
         if (typeof latestResult !== 'undefined' && latestResult && typeof renderResults === 'function') {
             renderResults(latestResult);
         }
+        if (typeof syncFilamentDoctorLang === "function") syncFilamentDoctorLang();
+        if (typeof slicerState === "object" && slicerState) {
+            if (typeof renderPurgeOptimizer === "function") renderPurgeOptimizer(slicerState.purge_analysis || null);
+            if (typeof renderMixedPlatePlan === "function") renderMixedPlatePlan(slicerState.mixed_plate_plan || []);
+            if (typeof renderGcodeDiff === "function") renderGcodeDiff(slicerState.gcode_diff || null);
+        }
         if (typeof window.recalcPricingLive === 'function') window.recalcPricingLive();
     };
     const langSel = document.getElementById('langQuickSelect');
@@ -10738,6 +10954,11 @@ document.getElementById("impMemoryFileInput").addEventListener("change", e => {
             notifyPlugin({ type: 'save_config', ui_language: langSel.value });
         });
     }
+    const _fdBtn = document.getElementById("btnFilDocApply");
+    if (_fdBtn) _fdBtn.addEventListener("click", () => {
+        const sym = (document.getElementById("filDocSymptom") || {}).value || "elephants_foot";
+        notifyPlugin({ type: "run_filament_doctor", symptom: sym });
+    });
     window.applyUiLanguage(detectInitialLang());
 })();
 </script>
@@ -10750,6 +10971,181 @@ document.getElementById("impMemoryFileInput").addEventListener("change", e => {
 # 13. CONTROLADOR DE UI (v1.1.3 — FIX-01: workers apenas enfileiram; FIX-04: roteamento
 #     de chaves de filamento; FIX-08: aviso de reinício ao trocar para modo 'page')
 # ==============================================================================
+
+# ==============================================================================
+# v2.0.0 ENGINES: Multicolor Purge Saver, Filament Doctor, Mixed-Plate Advisor,
+#                 Real G-code Before/After Diff & Local AI /v1/models Prober
+# ==============================================================================
+class MulticolorPurgeOptimizer:
+    @staticmethod
+    def analyze(active_filaments: List[Dict[str, Any]], proc: Dict[str, Any], geom: Dict[str, Any], estimate: Dict[str, Any]) -> Dict[str, Any]:
+        n_fil = len(active_filaments or [])
+        if n_fil < 2:
+            return {"active": False, "filament_count": n_fil}
+        flush_infill = str(proc.get("flush_into_infill", "0")).strip().lower() in ("1", "true", "yes")
+        flush_supp = str(proc.get("flush_into_support", "0")).strip().lower() in ("1", "true", "yes")
+        flush_mult = safe_float(proc.get("flush_multiplier"), 1.0)
+        objs_n = max(1, len((geom or {}).get("objects") or []))
+        est_grams = safe_float((estimate or {}).get("grams"), 40.0)
+        # Estimate typical purge overhead (~25-45% on multicolor prints, diluted by object copies)
+        est_purge_g = round(max(8.0, est_grams * 0.28 * min(n_fil - 1, 3)) / max(1.0, objs_n ** 0.55), 1)
+        sav_pct = (0.0 if flush_infill else 0.16) + (0.0 if flush_supp else 0.10) + (0.14 if flush_mult > 0.72 else 0.0)
+        est_save_g = round(est_purge_g * sav_pct, 1)
+        recs: List[str] = []
+        fix_params: Dict[str, Any] = {}
+        if not flush_infill:
+            fix_params["flush_into_infill"] = "1"
+            recs.append("flush_infill")
+        if not flush_supp:
+            fix_params["flush_into_support"] = "1"
+            recs.append("flush_support")
+        if flush_mult > 0.72:
+            fix_params["flush_multiplier"] = 0.65
+            recs.append("flush_mult")
+        return {
+            "active": True,
+            "filament_count": n_fil,
+            "objects_count": objs_n,
+            "est_purge_grams": est_purge_g,
+            "est_save_grams": est_save_g,
+            "dilution_4x_grams": round(est_purge_g / 4.0, 1),
+            "already_optimized": len(fix_params) == 0,
+            "recommendations": recs,
+            "fix_params": fix_params,
+        }
+
+
+class FilamentDoctorEngine:
+    @staticmethod
+    def prescribe(symptom: str, fil: Dict[str, Any], proc: Dict[str, Any]) -> Dict[str, Any]:
+        s = str(symptom or "").strip().lower()
+        cur_mvs = safe_float(fil.get("filament_max_volumetric_speed"), 15.0)
+        cur_flow = safe_float(fil.get("filament_flow_ratio"), 0.98)
+        cur_temp = safe_float(fil.get("nozzle_temperature"), 210.0)
+        cur_ow_acc = safe_float(proc.get("outer_wall_acceleration"), 3500.0)
+        cur_iw_spd = safe_float(proc.get("inner_wall_speed"), 180.0)
+        if s == "bulging_corners":
+            return {
+                "symptom": s,
+                "params": {"outer_wall_acceleration": int(max(1200, cur_ow_acc * 0.72)), "outer_wall_speed": min(90, int(safe_float(proc.get("outer_wall_speed"), 120) * 0.75)), "precise_outer_wall": "1"},
+                "filament_params": {},
+            }
+        if s == "under_extrusion_fast":
+            new_mvs = round(max(6.0, cur_mvs * 0.82), 1)
+            return {
+                "symptom": s,
+                "params": {"sparse_infill_speed": int(min(180, safe_float(proc.get("sparse_infill_speed"), 220) * 0.80))},
+                "filament_params": {"filament_max_volumetric_speed": new_mvs},
+            }
+        if s == "petg_stringing":
+            return {
+                "symptom": s,
+                "params": {"wipe_on_loops": "1", "reduce_crossing_wall": "1", "seam_gap": "10%"},
+                "filament_params": {"retraction_length": round(min(2.5, safe_float(fil.get("retraction_length"), 0.8) + 0.35), 2)},
+            }
+        if s == "rough_top":
+            return {
+                "symptom": s,
+                "params": {"top_surface_speed": 45, "top_shell_layers": max(5, int(safe_float(proc.get("top_shell_layers"), 4)))},
+                "filament_params": {"filament_flow_ratio": round(max(0.88, cur_flow - 0.025), 3)},
+            }
+        if s == "weak_layers":
+            return {
+                "symptom": s,
+                "params": {"inner_wall_speed": int(max(60, cur_iw_spd * 0.82)), "wall_loops": max(3, int(safe_float(proc.get("wall_loops"), 2)) + 1)},
+                "filament_params": {"nozzle_temperature": int(min(280, cur_temp + 5))},
+            }
+        # elephants_foot default
+        return {
+            "symptom": "elephants_foot",
+            "params": {"elefant_foot_compensation": 0.18, "initial_layer_speed": 25, "initial_layer_acceleration": 500},
+            "filament_params": {},
+        }
+
+
+class MixedPlateAdvisor:
+    @staticmethod
+    def build_plan(per_object: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        if not isinstance(per_object, list) or len(per_object) < 2:
+            return []
+        archs = {str(p.get("archetype", "")) for p in per_object}
+        sups = {bool(p.get("need_support", False)) for p in per_object}
+        lhs = {round(safe_float(p.get("ideal_layer_height"), 0.2), 2) for p in per_object}
+        if len(archs) < 2 and len(sups) < 2 and (max(lhs) - min(lhs) < 0.04):
+            return []
+        plan: List[Dict[str, Any]] = []
+        seen = set()
+        for p in per_object[:8]:
+            nm = str(p.get("name", "Part"))
+            if nm in seen:
+                continue
+            seen.add(nm)
+            lh = round(safe_float(p.get("ideal_layer_height"), 0.20), 2)
+            need_sup = bool(p.get("need_support", False))
+            arch = str(p.get("archetype", "hybrid_functional"))
+            walls = 4 if arch in ("prismatic_mechanical", "tall_slender") else (2 if arch == "flat_plaque" else 3)
+            infill = "25% Gyroid" if arch == "prismatic_mechanical" else "15% Gyroid"
+            plan.append({
+                "name": nm,
+                "archetype": arch,
+                "layer_mm": lh,
+                "walls": walls,
+                "infill": infill,
+                "support": need_sup,
+            })
+        return plan
+
+
+def compute_real_gcode_diff(before: Optional[Dict[str, Any]], after: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    if not isinstance(before, dict) or not isinstance(after, dict):
+        return None
+    b_min = safe_float(before.get("sliced_minutes"), 0.0)
+    a_min = safe_float(after.get("sliced_minutes"), 0.0)
+    b_g = safe_float(before.get("sliced_grams"), 0.0)
+    a_g = safe_float(after.get("sliced_grams"), 0.0)
+    if b_min <= 0 or a_min <= 0:
+        return None
+    # Skip identical unchanged re-slice
+    b_flow = safe_float((before.get("gcode_audit") or {}).get("peak_volumetric_flow"), 0.0)
+    a_flow = safe_float((after.get("gcode_audit") or {}).get("peak_volumetric_flow"), 0.0)
+    if abs(a_min - b_min) < 0.1 and abs(a_g - b_g) < 0.1 and abs(a_flow - b_flow) < 0.1:
+        return None
+    d_min = round(a_min - b_min, 1)
+    d_pct = round(((a_min - b_min) / b_min) * 100.0, 1)
+    d_g = round(a_g - b_g, 1)
+    return {
+        "before_min": round(b_min, 1), "after_min": round(a_min, 1),
+        "delta_min": d_min, "delta_pct": d_pct,
+        "before_g": round(b_g, 1), "after_g": round(a_g, 1), "delta_g": d_g,
+        "before_flow": round(b_flow, 1), "after_flow": round(a_flow, 1),
+    }
+
+
+def probe_local_ai_models(base_url: str) -> Dict[str, Any]:
+    raw = str(base_url or OLLAMA_API_URL).strip()
+    if not raw:
+        raw = OLLAMA_API_URL
+    # Derive /v1/models endpoint
+    if "/chat/completions" in raw:
+        models_url = raw.replace("/chat/completions", "/models")
+    elif raw.rstrip("/").endswith("/v1"):
+        models_url = raw.rstrip("/") + "/models"
+    else:
+        models_url = raw.rstrip("/") + "/v1/models"
+    try:
+        data = GeminiOptimizerEngine._https_json_request(models_url, headers={"Accept": "application/json"}, payload=None, timeout=4)
+        raw_list = data.get("data") or data.get("models") or []
+        models = []
+        for it in raw_list:
+            if isinstance(it, dict) and (it.get("id") or it.get("name")):
+                models.append(str(it.get("id") or it.get("name")))
+            elif isinstance(it, str):
+                models.append(it)
+        return {"ok": True, "url": models_url, "models": models[:25]}
+    except Exception as exc:
+        return {"ok": False, "url": models_url, "models": [], "error": str(exc)}
+
+
 class OptimizerUIController:
     _dock_panel_handle: Any = None
     _last_process_snapshot: Dict[str, Any] = {}
@@ -10764,6 +11160,8 @@ class OptimizerUIController:
     _last_safety: List[str] = []
     _last_safety_items: List[Dict[str, Any]] = []
     _last_estimate: Dict[str, Any] = {}
+    _pre_opt_sliced_telemetry: Dict[str, Any] = {}
+    _last_gcode_diff: Optional[Dict[str, Any]] = None
     _last_filament_type: str = "PLA"
     _last_proposed_params: Dict[str, str] = {}
     _session_applied_overrides: Dict[str, Any] = {}
@@ -10897,7 +11295,8 @@ class OptimizerUIController:
                 "gcode_audit": gcode_audit,
             }
             cls._last_sliced_telemetry = telemetry
-            cls._enqueue_completed_job({"job_kind": "post_slice_telemetry", "telemetry": telemetry})
+            cls._last_gcode_diff = compute_real_gcode_diff(cls._pre_opt_sliced_telemetry, telemetry)
+            cls._enqueue_completed_job({"job_kind": "post_slice_telemetry", "telemetry": telemetry, "gcode_diff": cls._last_gcode_diff})
             if orca and hasattr(orca, "host") and hasattr(orca.host, "ui") and hasattr(orca.host.ui, "push_notification"):
                 try:
                     lvl = getattr(orca.host.ui.NotificationLevel, "PrintInfoNotificationLevel", None) or getattr(
@@ -10940,6 +11339,7 @@ class OptimizerUIController:
                     "msg_id": job.get("msg_id") or cls._next_msg_id(),
                     "type": "post_slice_telemetry",
                     "telemetry": job.get("telemetry") or {},
+                    "gcode_diff": job.get("gcode_diff"),
                 })
             elif jkind == "diagnosis":
                 UISafePoster.post(post_fn, {
@@ -11204,7 +11604,11 @@ class OptimizerUIController:
             "active_filaments": cls._collect_active_filaments_summary(),
             "aneel_tariffs": ANEEL_UTILITY_TARIFFS_BRL,
             "marketplace_presets": MARKETPLACE_FEE_PRESETS,
+            "local_ai_base_url": str(cfg.get("local_ai_base_url", OLLAMA_API_URL)),
             "last_sliced_telemetry": dict(cls._last_sliced_telemetry or {}),
+            "gcode_diff": cls._last_gcode_diff,
+            "purge_analysis": MulticolorPurgeOptimizer.analyze(cls._collect_active_filaments_summary(), safe_proc, geom, cls._last_estimate),
+            "mixed_plate_plan": MixedPlateAdvisor.build_plan(cls._last_per_object),
             "geometry": cls._geometry_for_ui(geom),
             "process": safe_proc,
             "printer": safe_prn,
@@ -11822,7 +12226,20 @@ class OptimizerUIController:
             new_state = cls.build_state_payload(capability_owner) if ok_m else None
             UISafePoster.post(post_fn, {"msg_id": cls._next_msg_id(), "type": "memory_bundle_imported", "success": ok_m, "message": msg_m, "data": new_state})
             return
+        elif msg_type == "probe_local_ai":
+            res_p = probe_local_ai_models(str(msg.get("base_url") or SharedConfigStore._memory_cache.get("local_ai_base_url") or OLLAMA_API_URL))
+            cls.post_to_panel({"type": "local_ai_probe_result", **res_p})
+            return
+        elif msg_type == "run_filament_doctor":
+            sym = str(msg.get("symptom") or "elephants_foot")
+            rx = FilamentDoctorEngine.prescribe(sym, cls._last_filament_snapshot or {}, cls._last_process_snapshot or {})
+            if cls._last_sliced_telemetry:
+                cls._pre_opt_sliced_telemetry = dict(cls._last_sliced_telemetry)
+            cls.post_to_panel({"type": "filament_doctor_rx", **rx})
+            return
         elif msg_type == "apply_preset":
+            if cls._last_sliced_telemetry:
+                cls._pre_opt_sliced_telemetry = dict(cls._last_sliced_telemetry)
             params = data.get("parameters", {})
             force_patch = bool(data.get("force_patch_active_file", True))
             try:
