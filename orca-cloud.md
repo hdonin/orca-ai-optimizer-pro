@@ -4,6 +4,8 @@
 
 Automatically optimizes your print settings for every 3D model using an **offline 3D geometry physics engine** (NumPy zero-copy) and optional **Multi-AI refinement** (**Google Gemini, OpenAI ChatGPT, Alibaba Qwen, xAI Grok, Anthropic Claude, and Local AI via Ollama / `llama.cpp` / LM Studio**), while strictly respecting your printer's real hardware limits read directly from its machine JSON.
 
+![Optimize Tab — Plate Diagnostics, Risk Radar & 3 Scenarios](https://raw.githubusercontent.com/hdonin/orca-ai-optimizer-pro/main/img/01-optimize.png)
+
 ## ⚡ Quick Activation (3 Steps)
 
 Most "plugin not showing up" issues happen when the plugin is subscribed but not yet enabled in OrcaSlicer:
@@ -25,16 +27,27 @@ Most "plugin not showing up" issues happen when the plugin is subscribed but not
 
 ### 1. Offline 3D Physics Engine + 6 AI Providers
 - **100% Offline Physics Engine:** Reads your real printer JSON limits (XY speeds, accelerations, Max Volumetric Speed) and optimizes 80+ slicing parameters in milliseconds — no account or internet required.
-- **Multi-AI Vault:** Supports **Google Gemini**, **OpenAI ChatGPT**, **Alibaba Qwen**, **Anthropic Claude**, **xAI Grok**, and **Local AI (`Ollama` / `llama.cpp` / `LM Studio`)** with per-provider key storage, optional **Session-Only Keys** (never saved to disk), and automatic fallback on rate limits.
+- **Multi-AI Vault:** Supports **Google Gemini**, **OpenAI ChatGPT**, **Alibaba Qwen**, **Anthropic Claude**, **xAI Grok**, and **Local AI (`Ollama` / `llama.cpp` / LM Studio`)** with per-provider key storage, optional **Session-Only Keys** (never saved to disk), and automatic fallback on rate limits.
+
+![Multi-AI & Local Endpoint Configuration](https://raw.githubusercontent.com/hdonin/orca-ai-optimizer-pro/main/img/04-settings-ai.png)
 
 ### 2. Plate Diagnostics, Risk Radar & Closed-Loop G-code Audit
 - **3D Archetype & Risk Radar:** Detects overhangs, bridges, slenderness, volumetric flow ceilings, VFA speed bands, Silk/TPU/CF fiber hazards, and optimal seam placement (*Seam Advisor*) with 1-click Quick Actions.
 - **Post-Slice G-code Auditor:** Inspects real sliced G-code for layer cooling, peak flow, and retraction spikes, auto-calibrates your printer's real time estimator, and tracks Before → After slicing gains.
 - **3 Instant Scenarios + Live Simulator:** Compare *Fast*, *Balanced*, and *Ultra Quality* presets, slide between *Max Economy ↔ Max Strength*, lock individual parameters (`🔒`), and save custom **1-Click Recipes**.
 
-### 3. Professional Pricing & Lab Tools
+![G-code Auditor Settings](https://raw.githubusercontent.com/hdonin/orca-ai-optimizer-pro/main/img/05-settings-auditor.png)
+
+### 3. Professional Pricing & Marketplaces
 - **Multi-Currency Pricing & Marketplaces:** Auto-detects printer power draw, calculates filament, energy, depreciation, labor, risk, and extra supplies, and exports branded **PDF / CSV** quotes.
-- **Closed-Loop Lab & SHA-256 Backup:** Multimodal photo defect diagnosis (with automatic EXIF/GPS stripping), Filament Doctor, calibration writer, outcome memory, and integrity-verified JSON backup/restore.
+
+![Pricing Tab](https://raw.githubusercontent.com/hdonin/orca-ai-optimizer-pro/main/img/02-pricing.png)
+
+### 4. Closed-Loop Lab, Filament Doctor & SHA-256 Backup
+- **Lab & System:** Multimodal photo defect diagnosis (with automatic EXIF/GPS stripping), **Filament Doctor** 1-click symptom fixes, calibration writer, outcome memory, and integrity-verified JSON backup/restore.
+
+![Lab & System Tab](https://raw.githubusercontent.com/hdonin/orca-ai-optimizer-pro/main/img/03-lab-system.png)
 
 ## 🔒 Security & Privacy
 - Explicit TLS verification, strict endpoint allowlist (cloud AI HTTPS + localhost/LAN for Local AI), cross-host redirect blocking, 8 MB response cap, SHA-256 backup verification, automatic EXIF/GPS stripping on uploaded photos, and optional session-only API keys.
+- **Open source (MIT):** Source code, `LICENSE`, and `SECURITY.md` available at [hdonin/orca-ai-optimizer-pro](https://github.com/hdonin/orca-ai-optimizer-pro).
