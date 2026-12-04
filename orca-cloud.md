@@ -48,6 +48,11 @@ Most "plugin not showing up" issues happen when the plugin is subscribed but not
 
 ![Lab & System Tab](https://raw.githubusercontent.com/hdonin/orca-ai-optimizer-pro/main/img/03-lab-system.png)
 
+## 🧩 More Plugins by `@sevenlabs3d`
+- **Orca Gridfinity Studio:** Photo-to-Shadowboard tool bins (up to 4 tools), Smart Bins (42 mm / 21 mm Half-Grid / Custom, Efficient Bottom, 45° & Cullenect rails, HSW connectors), Multicolor `.3MF` Batch Labels, and Auto-Split Baseplates ([GitHub](https://github.com/hdonin/orca-gridfinity-studio)).
+- **Orca Honeycomb Storage Wall (HSW) Studio:** Modular wall planner for HSW, openGrid (28 mm), Multiboard (25 mm), and IKEA SKÅDIS (40 mm) with Auto-Split, `STL → Wall` converter, and Multicolor `.3MF` Wall Labels ([GitHub](https://github.com/hdonin/orca-hsw-studio)).
+- **Orca Customizer Studio:** 7 offline parametric studios with multicolor PNG/JPG/SVG image importer — Keychains, Signs, Cake Topper 2.0, Cookie Cutters, Paper Embosser, Lightboxes, and 3D QR Plaques ([GitHub](https://github.com/hdonin/orca-customizer-studio)).
+
 ## 🔒 Security & Privacy
 - Explicit TLS verification, strict endpoint allowlist (cloud AI HTTPS + localhost/LAN for Local AI), cross-host redirect blocking, 8 MB response cap, SHA-256 backup verification, automatic EXIF/GPS stripping on uploaded photos, and optional session-only API keys.
 - **Open source (MIT):** Source code, `LICENSE`, and `SECURITY.md` available at [hdonin/orca-ai-optimizer-pro](https://github.com/hdonin/orca-ai-optimizer-pro).
