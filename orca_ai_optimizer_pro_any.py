@@ -5,7 +5,7 @@
 # name = "Orca AI Optimizer Pro"
 # description = "Automatically optimizes your print settings for every 3D model using offline 3D geometry physics and Multi-AI (Gemini, ChatGPT, Qwen, Grok, Claude, Ollama) while strictly respecting your printer hardware limits. Includes post-slice G-code quality audits, 3 instant print scenarios (Fast / Balanced / Max Quality), XY fit tolerance control, photo defect diagnosis, print cost & pricing calculator, and 23 languages."
 # author = "sevenlabs3d"
-# version = "2.0.0"
+# version = "2.1.0"
 # ///
 """
 Orca AI Optimizer Pro — v1.6.0 (23 Languages)
@@ -44,7 +44,27 @@ try:
 except ImportError:
     np = None
 
-PLUGIN_VERSION = "2.0.0"
+PLUGIN_VERSION = "2.1.0"
+
+def _is_pt_lang() -> bool:
+    """Resolve active UI language (plugin ui_language first, then OrcaSlicer app_language)."""
+    try:
+        cfg_lang = str(SharedConfigStore._memory_cache.get("ui_language", "auto") or "auto").strip().lower()
+    except Exception:
+        cfg_lang = "auto"
+    if cfg_lang and cfg_lang != "auto":
+        return cfg_lang.startswith("pt")
+    try:
+        if orca and hasattr(orca, "host") and hasattr(orca.host, "app_language"):
+            return str(orca.host.app_language() or "en").strip().lower().startswith("pt")
+    except Exception:
+        pass
+    return False
+
+
+def _L(pt_text: str, en_text: str) -> str:
+    return pt_text if _is_pt_lang() else en_text
+
 
 SUPPORTED_UI_LANGUAGES: Dict[str, str] = {
     "en": "English",
@@ -814,6 +834,7 @@ class SharedConfigStore:
             "default_goal_modes": DEFAULT_GOAL_MODES_STR,
             "ui_language": "auto",
             "force_patch_active_file": True,
+            "apply_mode": "live_memory",
         "auto_apply_ai_only": False,
             "machine_safety_margin_pct": 100,
             "filament_price_kg_brl": 100.0,
@@ -2645,6 +2666,66 @@ class SlicerDataExtractor:
         return default
 
     @classmethod
+    def extract_per_object_overrides(cls) -> List[Dict[str, Any]]:
+        """Inspeciona ModelObject.config_keys() e flags pintados para alertar sobre overrides locais."""
+        overrides: List[Dict[str, Any]] = []
+        if not orca or not hasattr(orca, "host"):
+            return overrides
+        try:
+            model = orca.host.model()
+            if not model or not hasattr(model, "objects"):
+                return overrides
+            for idx, obj in enumerate(model.objects()):
+                name = str(getattr(obj, "name", "") or f"Object #{idx + 1}")
+                keys: List[str] = []
+                if hasattr(obj, "config_keys"):
+                    try:
+                        keys = [str(k) for k in (obj.config_keys() or []) if str(k) not in ("extruder", "wipe_into_infill", "wipe_into_objects")]
+                    except Exception:
+                        keys = []
+                vol_keys: List[str] = []
+                if hasattr(obj, "volumes"):
+                    try:
+                        for v in obj.volumes():
+                            if hasattr(v, "config_keys"):
+                                for vk in (v.config_keys() or []):
+                                    sk = str(vk)
+                                    if sk not in ("extruder", "source_object_id") and sk not in keys and sk not in vol_keys:
+                                        vol_keys.append(sk)
+                    except Exception:
+                        pass
+                all_keys = keys + vol_keys
+                flags: List[str] = []
+                for fn, lbl in (
+                    ("has_custom_layering", "variable_layer_height"),
+                    ("is_fdm_support_painted", "painted_supports"),
+                    ("is_seam_painted", "painted_seam"),
+                    ("is_fuzzy_skin_painted", "painted_fuzzy_skin"),
+                ):
+                    try:
+                        if hasattr(obj, fn) and getattr(obj, fn)():
+                            flags.append(lbl)
+                    except Exception:
+                        pass
+                mesh_errs = 0
+                try:
+                    if hasattr(obj, "mesh_errors_count"):
+                        mesh_errs = int(obj.mesh_errors_count() or 0)
+                except Exception:
+                    mesh_errs = 0
+                if all_keys or flags or mesh_errs > 0:
+                    overrides.append({
+                        "name": name,
+                        "keys": all_keys[:12],
+                        "total_keys": len(all_keys),
+                        "flags": flags,
+                        "mesh_errors": mesh_errs,
+                    })
+        except Exception:
+            pass
+        return overrides
+
+    @classmethod
     def extract_presets_snapshot(cls) -> Tuple[Dict[str, Any], Dict[str, Any], Dict[str, Any]]:
         default_process = {"preset_name": "0.20mm Standard @BBL A1", "preset_file": "", "bundle_id": "", "layer_height": 0.20, "outer_wall_speed": 120, "inner_wall_speed": 180, "sparse_infill_speed": 200, "travel_speed": 300, "default_acceleration": 500}
         default_printer = {"preset_name": "Bambu Lab A1 0.4 nozzle", "preset_file": "", "nozzle_diameter": 0.4, "machine_max_acceleration_x": 10000, "machine_max_acceleration_y": 6000, "machine_max_acceleration_z": 500, "machine_max_acceleration_e": 5000, "machine_max_acceleration_extruding": 6000, "machine_max_acceleration_travel": 10000, "machine_max_speed_x": 500, "machine_max_speed_y": 500, "machine_max_speed_z": 16, "machine_max_speed_e": 30, "z_hop_types": "Auto Lift"}
@@ -3133,15 +3214,15 @@ class PerObjectAnalyzer:
                 if finest > 0 and coarsest >= finest * 1.5:
                     fine_names = ", ".join(p["name"] for p in per_object if p["layer_demand_mm"] == finest)
                     coarse_names = ", ".join(p["name"] for p in per_object if p["layer_demand_mm"] == coarsest)
-                    conflicts.append(f"Detalhe misto: {fine_names} pedem ~{finest:g} mm; {coarse_names} aceitam ~{coarsest:g} mm.")
+                    conflicts.append(_L(f"Detalhe misto: {fine_names} pedem ~{finest:g} mm; {coarse_names} aceitam ~{coarsest:g} mm.", f"Mixed detail: {fine_names} need ~{finest:g} mm; {coarse_names} can use ~{coarsest:g} mm."))
             sup_names = [p["name"] for p in per_object if p["needs_support"]]
             free_names = [p["name"] for p in per_object if not p["needs_support"]]
             if sup_names and free_names:
-                conflicts.append(f"Suporte exigido por {', '.join(sup_names[:3])}, mas desnecessário em {', '.join(free_names[:3])}.")
+                conflicts.append(_L(f"Suporte exigido por {', '.join(sup_names[:3])}, mas desnecessário em {', '.join(free_names[:3])}.", f"Supports required by {', '.join(sup_names[:3])}, but unnecessary on {', '.join(free_names[:3])}."))
             brim_names = [p["name"] for p in per_object if p["needs_brim"]]
             if brim_names and len(brim_names) < len(per_object):
                 others = [p["name"] for p in per_object if not p["needs_brim"]]
-                conflicts.append(f"Brim necessário apenas para {', '.join(brim_names[:3])} (afetará {', '.join(others[:3])}).")
+                conflicts.append(_L(f"Brim necessário apenas para {', '.join(brim_names[:3])} (afetará {', '.join(others[:3])}).", f"Brim needed only for {', '.join(brim_names[:3])} (will also apply to {', '.join(others[:3])})."))
         return per_object, conflicts
 
 
@@ -3239,14 +3320,12 @@ class OrientationAdvisor:
                 if ov < best_overhang:
                     best_label, best_kind, best_overhang = label, kind, ov
             if best_label and best_overhang <= 0.72 * current_overhang and (current_overhang - best_overhang) > 80.0:
-                txt = (f"{p['name']}: girar {best_label} na mesa (tecla [R]) reduz balanço de {current_overhang:.0f} mm² "
-                       f"para {best_overhang:.0f} mm² mantendo base estável.")
+                txt = _L(f"{p['name']}: girar {best_label} na mesa (tecla [R]) reduz balanço de {current_overhang:.0f} mm² para {best_overhang:.0f} mm² mantendo base estável.", f"{p['name']}: rotating {best_label} on the plate (press [R]) reduces overhangs from {current_overhang:.0f} mm² to {best_overhang:.0f} mm² while keeping a stable base.")
                 notes.append(txt)
                 action_items.append({
                     "id": f"orient_{p['name']}_{best_kind}", "text": txt,
-                    "btn_label": f"⚡ Proteger Balanços no Perfil (p/ girar malha 3D: tecla [R])",
-                    "done_label": (f"Proteção de suporte/balanço aplicada no perfil para {p['name']}! "
-                                   f"(Dica: para girar a peça 3D fisicamente em {best_label} na mesa, clique nela e use a tecla [R])."),
+                    "btn_label": _L("⚡ Proteger Balanços no Perfil (p/ girar malha 3D: tecla [R])", "⚡ Protect Overhangs in Profile (rotate mesh: [R] key)"),
+                    "done_label": _L(f"Proteção de suporte/balanço aplicada no perfil para {p['name']}! (Dica: para girar a peça 3D fisicamente em {best_label} na mesa, clique nela e use a tecla [R]).", f"Overhang/support protection applied for {p['name']}! (Tip: to physically rotate the 3D part {best_label} on the plate, select it and press [R])."),
                     "object_name": str(p["name"]), "rot_kind": best_kind, "rot_label": best_label,
                     "params": {"enable_support": "1", "support_type": "tree(auto)", "support_style": "tree_organic",
                                "support_threshold_angle": 35, "enable_overhang_speed": "1",
@@ -3274,25 +3353,25 @@ class OrientationAdvisor:
                 max_dir, max_share = max(shares.items(), key=lambda kv: kv[1])
                 min_share = min(shares.values())
                 if max_share >= 0.36 and max_dir != "front_neg_y":
-                    rot_hint = "girar 90°/180° em Z para deixar a face lisa para a frente (-Y)"
-                    seam_txt = f"{p['name']}: face vertical plana dominante detectada ({int(max_share * 100)}% da área lateral). Posicionar costura nas costas (back) + Scarf evita marca na face principal."
+                    rot_hint = _L("girar 90°/180° em Z para deixar a face lisa para a frente (-Y)", "rotate 90°/180° around Z to face the clean side forward (-Y)")
+                    seam_txt = _L(f"{p['name']}: face vertical plana dominante detectada ({int(max_share * 100)}% da área lateral). Posicionar costura nas costas (back) + Scarf evita marca na face principal.", f"{p['name']}: dominant flat vertical face detected ({int(max_share * 100)}% of side area). Placing seam on the back + Scarf avoids marks on the main face.")
                     notes.append(seam_txt)
                     action_items.append({
                         "id": f"seam_back_{p['name']}",
                         "text": seam_txt,
-                        "btn_label": "🪡 Esconder Costura nas Costas + Scarf",
-                        "done_label": f"Costura posicionada nas costas (back) + Scarf Contour ativado para {p['name']} ({rot_hint})!",
+                        "btn_label": _L("🪡 Esconder Costura nas Costas + Scarf", "🪡 Hide Back Seam + Scarf"),
+                        "done_label": _L(f"Costura posicionada nas costas (back) + Scarf Contour ativado para {p['name']} ({rot_hint})!", f"Back seam + Scarf Contour enabled for {p['name']} ({rot_hint})!"),
                         "object_name": str(p["name"]),
                         "params": {"seam_position": "back", "scarf_seam_type": "contour", "scarf_angle_threshold": 155, "seam_gap": "8%", "wipe_on_loops": "1"},
                     })
                 elif min_share >= 0.17 and max_share <= 0.31:
-                    seam_txt = f"{p['name']}: perfil cilíndrico/orgânico sem quinas vivas detectado — costura comum ficaria exposta; use Scarf Contour 360° (15 passos)."
+                    seam_txt = f"{p['name']}: cylindrical/organic profile without sharp corners detected — standard seam would be exposed; use 360° Scarf Contour (15 steps)."
                     notes.append(seam_txt)
                     action_items.append({
                         "id": f"seam_cyl_{p['name']}",
                         "text": seam_txt,
-                        "btn_label": "🪡 Ativar Costura Invisível 360° (Scarf 15 passos)",
-                        "done_label": f"Costura chanfrada Scarf 360° (contour_and_hole, 15 passos) ativada para {p['name']}!",
+                        "btn_label": _L("🪡 Ativar Costura Invisível 360° (Scarf 15 passos)", "🪡 Enable 360° Invisible Seam (15-step Scarf)"),
+                        "done_label": _L(f"Costura chanfrada Scarf 360° (contour_and_hole, 15 passos) ativada para {p['name']}!", f"360° Scarf seam (contour_and_hole, 15 steps) enabled for {p['name']}!"),
                         "object_name": str(p["name"]),
                         "params": {"seam_position": "aligned", "scarf_seam_type": "contour_and_hole", "scarf_angle_threshold": 155, "seam_slope_steps": 15, "seam_gap": "8%", "wipe_on_loops": "1"},
                     })
@@ -3548,20 +3627,20 @@ class RiskRadar:
         }
         actions: List[Dict[str, Any]] = []
         if risks["support_scarring"] >= 35 and str(params.get("support_style", "default")) not in ("tree_organic", "tree_hybrid"):
-            actions.append({"id": "radar_fix_support", "btn_label": f"⚡ Suavizar Suporte ({risks['support_scarring']}→17): Tree Organic",
-                            "done_label": "Suporte Árvore Orgânico + interface de 3 camadas ativados!",
+            actions.append({"id": "radar_fix_support", "btn_label": _L(f"⚡ Suavizar Suporte ({risks['support_scarring']}→17): Tree Organic", f"⚡ Smooth Supports ({risks['support_scarring']}→17): Tree Organic"),
+                            "done_label": _L("Suporte Árvore Orgânico + interface de 3 camadas ativados!", "Organic Tree Supports + 3-layer interface enabled!"),
                             "params": {"enable_support": "1", "support_type": "tree(auto)", "support_style": "tree_organic", "support_interface_top_layers": 3, "support_top_z_distance": 0.20}})
         if risks["warping"] >= 35 and str(params.get("brim_type", "auto_brim")) != "outer_only":
-            actions.append({"id": "radar_fix_warping", "btn_label": f"⚡ Anti-Empenamento ({risks['warping']}→15): Brim 6mm",
-                            "done_label": "Brim externo de 6 mm ativado contra empenamento!",
+            actions.append({"id": "radar_fix_warping", "btn_label": _L(f"⚡ Anti-Empenamento ({risks['warping']}→15): Brim 6mm", f"⚡ Anti-Warping ({risks['warping']}→15): 6mm Brim"),
+                            "done_label": _L("Brim externo de 6 mm ativado contra empenamento!", "6 mm outer Brim enabled to prevent warping!"),
                             "params": {"brim_type": "outer_only", "brim_width": 6.0, "brim_object_gap": 0.12}})
         if risks["stringing"] >= 35 and str(params.get("wipe_on_loops", "0")) not in ("1", "True", "true"):
-            actions.append({"id": "radar_fix_stringing", "btn_label": f"⚡ Cortar Stringing ({risks['stringing']}→20): Wipe Ativo",
-                            "done_label": "Wipe nos loops + Evitar cruzar paredes ativados!",
+            actions.append({"id": "radar_fix_stringing", "btn_label": _L(f"⚡ Cortar Stringing ({risks['stringing']}→20): Wipe Ativo", f"⚡ Cut Stringing ({risks['stringing']}→20): Enable Wipe"),
+                            "done_label": _L("Wipe nos loops + Evitar cruzar paredes ativados!", "Wipe on loops + Avoid crossing walls enabled!"),
                             "params": {"wipe_on_loops": "1", "seam_gap": "8%", "reduce_crossing_wall": "1"}})
         if risks["bridging"] >= 35 and safe_float(params.get("bridge_speed"), 50.0) > 32.0:
-            actions.append({"id": "radar_fix_bridging", "btn_label": f"⚡ Calibrar Pontes ({risks['bridging']}→20): 28 mm/s",
-                            "done_label": "Velocidade de pontes ajustada para 28 mm/s!",
+            actions.append({"id": "radar_fix_bridging", "btn_label": _L(f"⚡ Calibrar Pontes ({risks['bridging']}→20): 28 mm/s", f"⚡ Tune Bridging ({risks['bridging']}→20): 28 mm/s"),
+                            "done_label": _L("Velocidade de pontes ajustada para 28 mm/s!", "Bridge speed tuned to 28 mm/s!"),
                             "params": {"bridge_speed": 28.0, "internal_bridge_speed": "100%"}})
         actions = actions[:2]
         per_part: List[Dict[str, str]] = []
@@ -3628,11 +3707,11 @@ class HardwareSafety:
             })
         nozzle_temp = safe_float(filament.get("nozzle_temperature"), 0.0)
         if nozzle_temp > 285.0:
-            warnings.append(f"Temperatura de bico {nozzle_temp:g}°C: requer hotend All-Metal (tubo PTFE degrada acima de 260°C).")
+            warnings.append(_L(f"Temperatura de bico {nozzle_temp:g}°C: requer hotend All-Metal (tubo PTFE degrada acima de 260°C).", f"Nozzle temp {nozzle_temp:g}°C requires an All-Metal hotend (PTFE tube degrades above 260°C)."))
         if "ABS" in name or "ASA" in name:
             bed_temp = safe_float(filament.get("bed_temperature"), 0.0)
             if bed_temp < 90.0:
-                warnings.append(f"Mesa a {bed_temp:g}°C é baixa para ABS/ASA (recomendado 95-110°C + câmara fechada).")
+                warnings.append(_L(f"Mesa a {bed_temp:g}°C é baixa para ABS/ASA (recomendado 95-110°C + câmara fechada).", f"Bed at {bed_temp:g}°C is low for ABS/ASA (recommended 95-110°C + enclosed chamber)."))
         max_flow = safe_float(filament.get("filament_max_volumetric_speed"), 0.0)
         if max_flow > 0:
             lw = safe_float(params.get("inner_wall_line_width"), 0.45)
@@ -3702,7 +3781,7 @@ class SurfaceQualityAuditor:
             w_txt = f"Peça cilíndrica/orgânica sem quinas ({curved_names}): costura padrão deixará cicatriz vertical visível (ative Scarf Seam)."
             warnings.append(w_txt)
             action_items.append({"id": "audit_scarf_seam", "text": w_txt, "btn_label": "⚡ Ativar Scarf Seam (Curvas)",
-                                 "done_label": "Costura chanfrada Scarf Seam (contour) ativada para superfícies curvas!",
+                                 "done_label": _L("Costura chanfrada Scarf Seam (contour) ativada para superfícies curvas!", "Scarf Seam (contour) enabled for curved surfaces!"),
                                  "params": {"scarf_seam_type": "contour", "scarf_angle_threshold": 155, "seam_gap": "8%", "wipe_on_loops": "1"}})
         elif all_sharp_corners and scarf != "none":
             strengths.append("Peça prismática com quinas vivas detectada (costura alinhada nas quinas já oculta a junção com alta precisão dimensional).")
@@ -3727,10 +3806,10 @@ class SurfaceQualityAuditor:
             w_txt = "Sequência 'outer/inner' prejudica balanços inclinados (a parede externa imprime no ar sem ancoragem interna)."
             warnings.append(w_txt)
             action_items.append({"id": "audit_wall_sequence", "text": w_txt, "btn_label": "⚡ Mudar p/ Inner/Outer (Ancorar Balanços)",
-                                 "done_label": "Sequência alterada para 'inner wall/outer wall' para ancorar balanços com precisão!",
+                                 "done_label": _L("Sequência alterada para 'inner wall/outer wall' para ancorar balanços com precisão!", "Wall order set to 'inner wall/outer wall' to anchor overhangs!"),
                                  "params": {"wall_sequence": "inner wall/outer wall", "precise_outer_wall": "1"}})
         else:
-            strengths.append(f"Sequência de paredes ('{wall_seq}') coerente com a geometria dos balanços da peça.")
+            strengths.append(_L(f"Sequência de paredes ('{wall_seq}') coerente com a geometria dos balanços da peça.", f"Wall order ('{wall_seq}') matches the model's overhang geometry."))
 
         # 3. Altura de camada vs Domos curvos / Detalhes finos
         cur_lh = safe_float(process.get("layer_height"), 0.20)
@@ -3741,7 +3820,7 @@ class SurfaceQualityAuditor:
             w_txt = f"Camada atual ({cur_lh:g} mm) deixará efeito escada (stair-stepping) visível nos domos/curvas suaves da peça (ideal ~{min_ideal_lh:g} mm)."
             warnings.append(w_txt)
             action_items.append({"id": "audit_dome_layer_height", "text": w_txt, "btn_label": f"⚡ Refinar Camada p/ {min_ideal_lh:g} mm",
-                                 "done_label": f"Altura de camada ajustada para {min_ideal_lh:g} mm conforme curvatura da malha 3D!",
+                                 "done_label": _L(f"Altura de camada ajustada para {min_ideal_lh:g} mm conforme curvatura da malha 3D!", f"Layer height tuned to {min_ideal_lh:g} mm for 3D mesh curvature!"),
                                  "params": {"layer_height": min_ideal_lh}})
 
         # 4. Ironing coerente com Topo Plano vs Topo Curvo
@@ -3783,7 +3862,7 @@ class SurfaceQualityAuditor:
                                  "done_label": f"Velocidade da parede externa calibrada em {safe_ow_spd:g} mm/s para brilho uniforme!",
                                  "params": {"outer_wall_speed": safe_ow_spd}})
         else:
-            strengths.append(f"Velocidade de parede externa ({ow_speed:g} mm/s) dentro da janela estável da máquina.")
+            strengths.append(_L(f"Velocidade de parede externa ({ow_speed:g} mm/s) dentro da janela estável da máquina.", f"Outer wall speed ({ow_speed:g} mm/s) is within the printer's stable window."))
 
         # 6. Padrão de Infill e Estratégia Non-Crossing (OrcaSlicer 2.5.2/2.5.3 — inclui alerta para padrão Grid da Bambu Lab em 2.5+)
         infill_pat = str(process.get("sparse_infill_pattern", "grid")).lower()
@@ -3794,10 +3873,10 @@ class SurfaceQualityAuditor:
             w_txt = f"Infill '{infill_pat}' (padrão no OrcaSlicer 2.5+) cruza linhas na mesma camada gerando atrito de bico (ative Gyroid ou estratégia non_crossing)."
             warnings.append(w_txt)
             action_items.append({"id": "audit_infill_gyroid", "text": w_txt, "btn_label": "⚡ Mudar p/ Gyroid + Smooth 20%",
-                                 "done_label": "Infill alterado para Gyroid com suavização de curvas 20% (sem colisão de bico)!",
+                                 "done_label": _L("Infill alterado para Gyroid com suavização de curvas 20% (sem colisão de bico)!", "Infill switched to Gyroid (20% smooth) to avoid nozzle collisions!"),
                                  "params": {"sparse_infill_pattern": "gyroid", "sparse_infill_smooth_factor": "20%"}})
         else:
-            strengths.append(f"Infill '{infill_pat}' ({infill_strat}) sem cruzamento destrutivo na mesma camada.")
+            strengths.append(_L(f"Infill '{infill_pat}' ({infill_strat}) sem cruzamento destrutivo na mesma camada.", f"'{infill_pat}' infill ({infill_strat}) avoids nozzle-crossing collisions."))
 
         # 6b. Auditoria de Arc Fitting (mudou para Choice em OrcaSlicer 2.5+: disabled / enabled / sparse_infill)
         arc_val = str(process.get("enable_arc_fitting", "disabled")).strip().lower()
@@ -3809,7 +3888,7 @@ class SurfaceQualityAuditor:
             w_txt = "Arc Fitting está em 'enabled' numa impressora Klipper (a Wiki do OrcaSlicer 2.5 recomenda 'disabled' para evitar facetamento de 1 mm no Klipper)."
             warnings.append(w_txt)
             action_items.append({"id": "audit_klipper_arc", "text": w_txt, "btn_label": "⚡ Desativar Arc Fitting (Klipper)",
-                                 "done_label": "Arc Fitting ajustado para 'disabled' (recomendação oficial Klipper/OrcaSlicer 2.5)!",
+                                 "done_label": _L("Arc Fitting ajustado para 'disabled' (recomendação oficial Klipper/OrcaSlicer 2.5)!", "Arc Fitting set to 'disabled' (official Klipper / OrcaSlicer 2.5 recommendation)!"),
                                  "params": {"enable_arc_fitting": "disabled"}})
 
         # 7. Suportes: ativar quando necessário E desativar quando a peça é autoportante!
@@ -3819,41 +3898,41 @@ class SurfaceQualityAuditor:
         top_z = safe_float(process.get("support_top_z_distance"), 0.20)
         if needs_sup and not sup_enabled:
             score -= 18
-            w_txt = "Geometria possui balanços críticos (>55°/pontes sem apoio), mas os suportes estão desativados."
+            w_txt = _L("Geometria possui balanços críticos (>55°/pontes sem apoio), mas os suportes estão desativados.", "Geometry has critical overhangs (>55°/unsupported bridges), but supports are disabled.")
             warnings.append(w_txt)
             action_items.append({"id": "audit_enable_support", "text": w_txt, "btn_label": "⚡ Ativar Suporte Árvore",
-                                 "done_label": "Suporte Árvore Orgânico ativado para proteger os balanços críticos!",
+                                 "done_label": _L("Suporte Árvore Orgânico ativado para proteger os balanços críticos!", "Organic Tree Supports enabled to protect critical overhangs!"),
                                  "params": {"enable_support": "1", "support_type": "tree(auto)", "support_style": "tree_organic", "support_top_z_distance": 0.20, "support_interface_top_layers": 3}})
         elif not needs_sup and sup_enabled:
             score -= 10
-            w_txt = "Suportes estão ativados sem necessidade: a peça é autoportante (desperdiça filamento/tempo e marca a superfície)."
+            w_txt = _L("Suportes estão ativados sem necessidade: a peça é autoportante (desperdiça filamento/tempo e marca a superfície).", "Supports are enabled unnecessarily: the part is self-supporting (wastes filament/time and scars the surface).")
             warnings.append(w_txt)
             action_items.append({"id": "audit_disable_unneeded_support", "text": w_txt, "btn_label": "⚡ Desativar Suporte Desnecessário",
-                                 "done_label": "Suportes desativados: peça autoportante impressa limpa e sem marcas!",
+                                 "done_label": _L("Suportes desativados: peça autoportante impressa limpa e sem marcas!", "Supports disabled: self-supporting part prints cleanly without scars!"),
                                  "params": {"enable_support": "0"}})
         if sup_enabled and needs_sup and "PETG" in fil_type and top_z < 0.24 and not filament.get("has_incompatible_support_material"):
             score -= 14
             w_txt = f"Folga Z de suporte ({top_z} mm) muito baixa para PETG (risco de soldagem do suporte na peça)."
             warnings.append(w_txt)
             action_items.append({"id": "audit_petg_support_z", "text": w_txt, "btn_label": "⚡ Ajustar Folga Z (0.26 mm)",
-                                 "done_label": "Folga Z de suporte ajustada para 0.26 mm (ideal para PETG)!",
+                                 "done_label": _L("Folga Z de suporte ajustada para 0.26 mm (ideal para PETG)!", "Support top Z distance tuned to 0.26 mm (ideal for PETG)!"),
                                  "params": {"support_top_z_distance": 0.26, "support_bottom_z_distance": 0.26, "support_interface_spacing": 0.25}})
 
         # 8. Estabilidade de base (Brim)
         if geometry.get("needs_brim_detected") and str(process.get("brim_type", "no_brim")) == "no_brim":
             score -= 12
-            w_txt = "Peça alta/esbelta com pouca área de contato na mesa sem Brim pode descolar ou oscilar."
+            w_txt = _L("Peça alta/esbelta com pouca área de contato na mesa sem Brim pode descolar ou oscilar.", "Tall/slender part with small bed contact area without Brim may detach or wobble.")
             warnings.append(w_txt)
             action_items.append({"id": "audit_enable_brim", "text": w_txt, "btn_label": "⚡ Ativar Brim Externo (6 mm)",
-                                 "done_label": "Brim externo de 6 mm ativado para ancorar a peça na mesa!",
+                                 "done_label": _L("Brim externo de 6 mm ativado para ancorar a peça na mesa!", "6 mm outer Brim enabled to anchor the part to the bed!"),
                                  "params": {"brim_type": "outer_only", "brim_width": 6.0, "brim_object_gap": 0.12}})
 
         for idx_c, conflict in enumerate((conflicts or [])[:3]):
             score -= 2
-            w_txt = f"Conflito de placa: {conflict}"
+            w_txt = _L(f"Conflito de placa: {conflict}", f"Plate conflict: {conflict}")
             warnings.append(w_txt)
-            action_items.append({"id": f"audit_conflict_{idx_c}", "text": w_txt, "btn_label": "⚡ Equilibrar Placa (Camada 0.16mm + Suporte)",
-                                 "done_label": "Ajuste de compromisso (camada 0.16 mm + suporte árvore) aplicado!",
+            action_items.append({"id": f"audit_conflict_{idx_c}", "text": w_txt, "btn_label": _L("⚡ Equilibrar Placa (Camada 0.16mm + Suporte)", "⚡ Balance Plate (0.16mm Layer + Tree Supports)"),
+                                 "done_label": _L("Ajuste de compromisso (camada 0.16 mm + suporte árvore) aplicado!", "Balanced plate compromise (0.16 mm layer + tree supports) applied!"),
                                  "params": {"layer_height": 0.16, "enable_support": "1", "support_type": "tree(auto)"}})
 
         done_set = set(executed_ids or set())
@@ -5301,6 +5380,212 @@ class PresetManager:
     LOCAL_BUNDLE_ID = "GeminiOptimizer"
     _bundle_version_counter = 1
     _repair_last_run = 0.0  # FIX-10: throttle do repair de aceleração
+    _last_live_undo_snapshot: Dict[str, Any] = {}
+
+    @staticmethod
+    def _serialize_live_val(val: Any) -> str:
+        if isinstance(val, bool):
+            return "1" if val else "0"
+        if isinstance(val, (list, tuple)):
+            return PresetManager._serialize_live_val(val[0]) if val else ""
+        if isinstance(val, float):
+            if abs(val - round(val)) < 1e-6:
+                return str(int(round(val)))
+            return f"{val:.4f}".rstrip("0").rstrip(".")
+        return str(val).strip()
+
+    @staticmethod
+    def _norm_compare_val(val: Any) -> str:
+        sv = PresetManager._serialize_live_val(val).strip().lower()
+        if sv in ("true", "yes"):
+            return "1"
+        if sv in ("false", "no"):
+            return "0"
+        try:
+            fv = float(sv.rstrip("%"))
+            suffix = "%" if sv.endswith("%") else ""
+            if abs(fv - round(fv)) < 1e-5:
+                return f"{int(round(fv))}{suffix}"
+            return f"{fv:.4f}".rstrip("0").rstrip(".") + suffix
+        except Exception:
+            return sv
+
+    @classmethod
+    def _filter_popup_conflict_keys(cls, sanitized: Dict[str, str], bundle: Any = None) -> Tuple[Dict[str, str], List[str]]:
+        """Evita combinações que disparam janelas modais de confirmação no OrcaSlicer."""
+        out = dict(sanitized)
+        skipped: List[str] = []
+        # Detect spiral/vase mode
+        spiral_on = cls._norm_compare_val(out.get("spiral_mode", "")) == "1"
+        if not spiral_on and bundle is not None and hasattr(bundle, "full_config_value"):
+            try:
+                spiral_on = cls._norm_compare_val(bundle.full_config_value("spiral_mode")) == "1"
+            except Exception:
+                pass
+        if spiral_on:
+            for k in ("enable_support", "sparse_infill_density", "top_shell_layers", "wall_loops", "detect_thin_wall"):
+                if k in out:
+                    out.pop(k, None)
+                    skipped.append(f"{k} (spiral_mode)")
+        # Avoid setting support sub-keys if support is explicitly disabled
+        sup_off = "enable_support" in out and cls._norm_compare_val(out.get("enable_support")) == "0"
+        if sup_off:
+            for k in list(out.keys()):
+                if k.startswith("support_") or k.startswith("tree_support_"):
+                    out.pop(k, None)
+                    skipped.append(f"{k} (support_off)")
+        return out, skipped
+
+    @classmethod
+    def apply_live_memory(
+        cls,
+        sanitized: Dict[str, str],
+        process_snapshot: Optional[Dict[str, Any]] = None,
+    ) -> Tuple[bool, List[str], List[str], str]:
+        """Aplica parâmetros diretamente no perfil de processo ativo em memória via orca.host.preset.process."""
+        if not orca or not hasattr(orca, "host") or not hasattr(orca.host, "preset"):
+            return False, [], [], ""
+        editor = getattr(orca.host.preset, "process", None)
+        if editor is None or not hasattr(editor, "begin_update"):
+            return False, [], [], ""
+        bundle = None
+        try:
+            bundle = orca.host.preset_bundle()
+        except Exception:
+            bundle = None
+        safe_params, popup_skipped = cls._filter_popup_conflict_keys(sanitized, bundle)
+        if not safe_params:
+            return False, [], popup_skipped, ""
+        # Snapshot live values before mutating for surgical Undo
+        before_map: Dict[str, str] = {}
+        proc_preset = None
+        if bundle is not None:
+            try:
+                proc_preset = bundle.current_process_preset()
+            except Exception:
+                proc_preset = None
+        for k in safe_params:
+            cur_v = None
+            if bundle is not None and hasattr(bundle, "full_config_value"):
+                try:
+                    cur_v = bundle.full_config_value(k)
+                except Exception:
+                    cur_v = None
+            if cur_v is None and proc_preset is not None and hasattr(proc_preset, "config_value"):
+                try:
+                    cur_v = proc_preset.config_value(k)
+                except Exception:
+                    cur_v = None
+            if cur_v is not None:
+                before_map[k] = cls._serialize_live_val(cur_v)
+
+        applied_keys: List[str] = []
+        skipped_keys: List[str] = list(popup_skipped)
+        target_name = str((process_snapshot or {}).get("preset_name", "") or "")
+        # Try atomic batch transaction first
+        batch_ok = False
+        try:
+            tx = editor.begin_update()
+            for k, v in safe_params.items():
+                tx.set(str(k), cls._serialize_live_val(v))
+            res = tx.commit()
+            target_name = str(getattr(res, "target_name", "") or target_name)
+            applied_keys = list(safe_params.keys())
+            batch_ok = True
+        except Exception:
+            batch_ok = False
+        # Resilient key-by-key fallback: skip only keys refused by this printer/version
+        if not batch_ok and hasattr(editor, "update"):
+            for k, v in safe_params.items():
+                try:
+                    editor.update(str(k), cls._serialize_live_val(v))
+                    applied_keys.append(str(k))
+                except Exception:
+                    skipped_keys.append(str(k))
+            if proc_preset is not None:
+                target_name = str(getattr(proc_preset, "name", "") or target_name)
+        if not applied_keys:
+            return False, [], skipped_keys, target_name
+        applied_map = {k: cls._serialize_live_val(safe_params[k]) for k in applied_keys}
+        cls._last_live_undo_snapshot = {
+            "preset_name": target_name,
+            "before": {k: before_map[k] for k in applied_keys if k in before_map},
+            "applied": applied_map,
+        }
+        return True, applied_keys, skipped_keys, target_name
+
+    @classmethod
+    def restore_live_memory_surgical(cls) -> Tuple[bool, str]:
+        """Undo cirúrgico: reverte apenas chaves não editadas manualmente pelo usuário depois da aplicação."""
+        snap = cls._last_live_undo_snapshot
+        if not snap or not snap.get("applied"):
+            return False, ""
+        if not orca or not hasattr(orca, "host") or not hasattr(orca.host, "preset"):
+            return False, ""
+        editor = getattr(orca.host.preset, "process", None)
+        if editor is None or not hasattr(editor, "begin_update"):
+            return False, ""
+        bundle = None
+        try:
+            bundle = orca.host.preset_bundle()
+        except Exception:
+            bundle = None
+        before_map = dict(snap.get("before") or {})
+        applied_map = dict(snap.get("applied") or {})
+        to_restore: Dict[str, str] = {}
+        preserved_manual: List[str] = []
+        for k, applied_v in applied_map.items():
+            if k not in before_map:
+                continue
+            cur_v = None
+            if bundle is not None and hasattr(bundle, "full_config_value"):
+                try:
+                    cur_v = bundle.full_config_value(k)
+                except Exception:
+                    cur_v = None
+            if cur_v is not None and cls._norm_compare_val(cur_v) != cls._norm_compare_val(applied_v):
+                preserved_manual.append(k)
+            else:
+                to_restore[k] = before_map[k]
+        _is_pt = _is_pt_lang()
+        if not to_restore:
+            cls._last_live_undo_snapshot = {}
+            msg = (
+                f"[OK] Nenhuma chave revertida — suas {len(preserved_manual)} edições manuais foram preservadas."
+                if _is_pt else
+                f"[OK] Nothing reverted — your {len(preserved_manual)} manual edits were preserved."
+            )
+            return True, msg
+        restored_count = 0
+        try:
+            tx = editor.begin_update()
+            for k, v in to_restore.items():
+                tx.set(str(k), str(v))
+            tx.commit()
+            restored_count = len(to_restore)
+        except Exception:
+            if hasattr(editor, "update"):
+                for k, v in to_restore.items():
+                    try:
+                        editor.update(str(k), str(v))
+                        restored_count += 1
+                    except Exception:
+                        pass
+        cls._last_live_undo_snapshot = {}
+        if preserved_manual:
+            msg = (
+                f"[OK] {restored_count} parâmetros desfeitos ao vivo ({len(preserved_manual)} edições manuais preservadas)."
+                if _is_pt else
+                f"[OK] Undone {restored_count} parameters live ({len(preserved_manual)} manual edits preserved)."
+            )
+        else:
+            msg = (
+                f"[OK] {restored_count} parâmetros desfeitos ao vivo no perfil ativo."
+                if _is_pt else
+                f"[OK] Undone {restored_count} parameters live on the active preset."
+            )
+        return restored_count > 0, msg
+
 
     FORBIDDEN_USER_PROCESS_KEYS = ("type", "instantiation", "setting_id") + FILAMENT_ONLY_KEYS
 
@@ -6078,6 +6363,11 @@ class PresetManager:
 
     @classmethod
     def restore_backup(cls, process_snapshot: Optional[Dict[str, Any]] = None) -> Tuple[bool, str]:  # IMP-05
+        # v2.1.0: Surgical live-memory Undo first (preserves manual edits made afterwards)
+        if cls._last_live_undo_snapshot:
+            ok_live, msg_live = cls.restore_live_memory_surgical()
+            if ok_live:
+                return True, msg_live
         if orca and hasattr(orca, "host"):
             try:
                 live_proc, _, _ = SlicerDataExtractor.extract_presets_snapshot()
@@ -6126,6 +6416,7 @@ class PresetManager:
         printer_info: Optional[Dict[str, Any]] = None,
         force_patch_active_file: bool = True,
         filament_info: Optional[Dict[str, Any]] = None,  # FIX-04
+        save_as_new_profile: Optional[bool] = None,
     ) -> Tuple[bool, str, str, List[str], Dict[str, Any]]:
         if orca and hasattr(orca, "host"):
             try:
@@ -6149,7 +6440,45 @@ class PresetManager:
         filtered_input = {k: v for k, v in clamped_input.items() if k not in FILAMENT_ONLY_KEYS}
         sanitized, issues = sanitize_orca_parameters(filtered_input)
         if not sanitized:
-            return False, "Nenhum parâmetro de processo válido para aplicar.", "", issues, {}
+            return False, _L("Nenhum parâmetro de processo válido para aplicar.", "No valid process parameters to apply."), "", issues, {}
+        # v2.1.0: Live in-memory application via orca.host.preset.process (no new profile / no dropdown switch)
+        if save_as_new_profile is None:
+            save_as_new_profile = (str(SharedConfigStore._memory_cache.get("apply_mode", "live_memory") or "live_memory") == "new_profile")
+        if not save_as_new_profile:
+            live_ok, applied_keys, skipped_keys, live_target = cls.apply_live_memory(sanitized, process_snapshot)
+            if live_ok:
+                _is_pt_l = _is_pt_lang()
+                skip_note_pt = f" ({len(skipped_keys)} ignorados por compatibilidade)" if skipped_keys else ""
+                skip_note_en = f" ({len(skipped_keys)} skipped for compatibility)" if skipped_keys else ""
+                tname = live_target or str(process_snapshot.get("preset_name", "Process"))
+                msg_l = (
+                    f"[OK] {len(applied_keys)} parametros aplicados ao vivo em '{tname}'{skip_note_pt}. Clique no icone do disquete se quiser salvar."
+                    if _is_pt_l else
+                    f"[OK] {len(applied_keys)} parameters applied live to '{tname}'{skip_note_en}. Click the disk icon if you want to save."
+                )
+                if orca and hasattr(orca, "host") and hasattr(orca.host, "ui") and hasattr(orca.host.ui, "push_notification"):
+                    try:
+                        lvl = getattr(orca.host.ui.NotificationLevel, "PrintInfoNotificationLevel", None) or getattr(
+                            orca.host.ui.NotificationLevel, "RegularNotificationLevel", None
+                        )
+                        if lvl is not None:
+                            orca.host.ui.push_notification(lvl, msg_l[:220])
+                    except Exception:
+                        pass
+                applied_dict = {k: sanitized[k] for k in applied_keys if k in sanitized}
+                if skipped_keys:
+                    issues = list(issues) + [f"Skipped unsupported/conflicting keys: {', '.join(skipped_keys[:8])}"]
+                return True, msg_l, "", issues, {
+                    "strategy": "live_memory",
+                    "active": True,
+                    "verified": True,
+                    "in_dropdown": True,
+                    "reloaded_bundles": 0,
+                    "reload_diagnostics": [],
+                    "name": tname,
+                    "applied_params": applied_dict,
+                    "skipped_keys": skipped_keys,
+                }
         raw_base_name = str(process_snapshot.get("preset_name", "0.20mm Standard")).strip()
         preset_file = str(process_snapshot.get("preset_file", "")).strip()
         bundle_id = str(process_snapshot.get("bundle_id", "") or "")
@@ -6279,43 +6608,46 @@ class PresetManager:
         verified = cls._verify_applied(sanitized, process_snapshot)
         curr_name = cls._current_process_name()
         active_now = (verified is True) or (curr_name == clean_name)
+        _is_pt = _is_pt_lang()
         if verified is True:
             msg = (
-                f"✅ {len(sanitized)} parâmetros aplicados e já ativos na memória do OrcaSlicer "
-                f"(perfil '{curr_name or raw_base_name}')! Os valores já estão valendo na esquerda — é só clicar em Fatiar."
+                f"[OK] {len(sanitized)} parâmetros aplicados e ativos no OrcaSlicer (perfil '{curr_name or raw_base_name}'). É só clicar em Fatiar."
+                if _is_pt else
+                f"[OK] {len(sanitized)} parameters applied and active in OrcaSlicer (preset '{curr_name or raw_base_name}'). Ready to Slice!"
             )
         elif in_dropdown_now:
             msg = (
-                f"✅ Perfil '{clean_name}' carregado ao vivo na lista 'Processo' com {len(sanitized)} parâmetros calibrados! "
-                f"👉 Clique na caixa 'Processo' (no painel esquerdo) e selecione '{clean_name}' para atualizar os campos na tela."
+                f"[OK] Perfil '{clean_name}' carregado na lista 'Processo' com {len(sanitized)} parâmetros calibrados! "
+                f"Clique no menu 'Processo' (painel esquerdo) e selecione '{clean_name}'."
+                if _is_pt else
+                f"[OK] Preset '{clean_name}' loaded in the 'Process' dropdown with {len(sanitized)} calibrated parameters! "
+                f"Click the 'Process' dropdown (left panel) and select '{clean_name}' to activate."
             )
         elif is_user_active or curr_name == clean_name:
             msg = (
-                f"✅ {len(sanitized)} parâmetros gravados diretamente no seu perfil '{raw_base_name}' "
-                f"(backup salvo em {os.path.basename(primary_file_path)}{cls.BACKUP_SUFFIX}). "
-                f"👉 Para o OrcaSlicer recarregar o arquivo do disco sem reiniciar, use 'Arquivo → Importar → Importar Configurações... (Ctrl+I)' "
-                f"(use o botão 'Copiar Caminho do Arquivo' abaixo) ou reinicie o OrcaSlicer."
+                f"[OK] {len(sanitized)} parâmetros gravados no perfil '{raw_base_name}' "
+                f"(backup: {os.path.basename(primary_file_path)}{cls.BACKUP_SUFFIX}). "
+                f"Use 'Arquivo -> Importar -> Importar Configurações (Ctrl+I)' ou reinicie o OrcaSlicer."
+                if _is_pt else
+                f"[OK] {len(sanitized)} parameters saved to preset '{raw_base_name}' "
+                f"(backup: {os.path.basename(primary_file_path)}{cls.BACKUP_SUFFIX}). "
+                f"Use 'File -> Import -> Import Configs (Ctrl+I)' or restart OrcaSlicer."
             )
         elif is_default_proc:
-            inh_note = f" (herdando de '{system_inherits}' e liberado para '{printer_name}')" if system_inherits else ""
             msg = (
-                f"✅ Perfil '{clean_name}' gravado no disco com {len(sanitized)} parâmetros{inh_note}! "
-                f"⚠️ Como sua impressora/variante está em 'Default Setting' (perfil virtual sem arquivo próprio) e o OrcaSlicer só lê "
-                f"novos perfis da pasta do usuário ao iniciar, faça 1 destes 2 passos para ativá-lo na esquerda: "
-                f"(1) Sem reiniciar: no menu superior do OrcaSlicer clique em 'Arquivo → Importar → Importar Configurações... (Ctrl+I)' e cole o "
-                f"caminho do botão '📂 Copiar Caminho do Arquivo (.json)' abaixo (ou clique no ícone 💾 ao lado de 'Default Setting', salve um perfil "
-                f"e clique em Aplicar novamente); OU (2) Feche e reabra o OrcaSlicer para que '{clean_name}' apareça na lista 'Processo'."
+                f"[OK] Perfil '{clean_name}' gravado no disco com {len(sanitized)} parametros! "
+                f"Importe via 'Arquivo -> Importar -> Importar Configuracoes (Ctrl+I)' ou reinicie o OrcaSlicer."
+                if _is_pt else
+                f"[OK] Preset '{clean_name}' saved to disk with {len(sanitized)} parameters! "
+                f"Use 'File -> Import -> Import Configs (Ctrl+I)' or restart OrcaSlicer to select it in Process."
             )
         else:
-            patch_note = (
-                f" Também atualizamos o arquivo base '{os.path.basename(target_patch_file)}' (com backup .gemini_bak)."
-                if patched_in_place and target_patch_file
-                else ""
-            )
             msg = (
-                f"✅ Perfil '{clean_name}' gravado no disco com {len(sanitized)} parâmetros calibrados pela máquina!{patch_note} "
-                f"📌 Para carregar os novos valores na tela esquerda agora: use 'Arquivo → Importar → Importar Configurações... (Ctrl+I)' "
-                f"colando o caminho do botão '📂 Copiar Caminho do Arquivo (.json)' abaixo, ou reinicie o OrcaSlicer e selecione '{clean_name}' em 'Processo'."
+                f"[OK] Perfil '{clean_name}' gravado no disco com {len(sanitized)} parametros calibrados! "
+                f"Importe via 'Arquivo -> Importar -> Importar Configuracoes (Ctrl+I)' ou reinicie o OrcaSlicer e selecione '{clean_name}'."
+                if _is_pt else
+                f"[OK] Preset '{clean_name}' saved to disk with {len(sanitized)} calibrated parameters! "
+                f"Use 'File -> Import -> Import Configs (Ctrl+I)' or restart OrcaSlicer and select '{clean_name}' in Process."
             )
         if orca and hasattr(orca, "host") and hasattr(orca.host, "ui") and hasattr(orca.host.ui, "push_notification"):
             try:
@@ -6780,6 +7112,11 @@ button.save-btn { width: 100%; background: linear-gradient(135deg, #1d4ed8 0%, #
         <option value="90">90% — Conservador (menor vibração e desgaste)</option>
         <option value="80">80% — Modo Silencioso / Máxima Estabilidade Mecânica</option>
     </select>
+    <label id="cfgLblApplyMode" style="margin-top:6px;">⚡ Apply Mode (how settings are applied to OrcaSlicer):</label>
+    <select id="cfgApplyMode">
+        <option value="live_memory">⚡ Edit Active Profile Live in Memory (Recommended — 1-click Undo, save via disk icon)</option>
+        <option value="new_profile">📁 Create Separate '_Gemini_Ativo' Profile on Disk (Classic v2.0 mode)</option>
+    </select>
     <label class="chk-label" style="margin-top:4px;">
         <input type="checkbox" id="cfgForcePatch" checked>
         <span id="cfgLblForce">Gravar alterações também direto no arquivo do perfil ativo (com backup automático .gemini_bak)</span>
@@ -6933,6 +7270,7 @@ function buildConfigPayload() {
         ui_access_mode: normalizeMode(document.getElementById("cfgUiAccessMode").value),
         default_goal_modes: document.getElementById("cfgDefaultGoals").value,
         machine_safety_margin_pct: parseInt(document.getElementById("cfgSafetyMargin").value || "100", 10),
+        apply_mode: (document.getElementById("cfgApplyMode") ? document.getElementById("cfgApplyMode").value : "live_memory"),
         force_patch_active_file: Boolean(document.getElementById("cfgForcePatch").checked),
         auto_apply_ai_only: Boolean(document.getElementById("cfgAutoApplyAi").checked),
         updated_at: Date.now()
@@ -6998,6 +7336,7 @@ function initConfigUI() {
             const sVal = String(cfg.machine_safety_margin_pct);
             if (Array.from(sSel.options).some(o => o.value === sVal)) sSel.value = sVal;
         }
+        if (cfg.apply_mode && document.getElementById("cfgApplyMode")) document.getElementById("cfgApplyMode").value = String(cfg.apply_mode);
         if (cfg.force_patch_active_file !== undefined) document.getElementById("cfgForcePatch").checked = Boolean(cfg.force_patch_active_file);
         if (cfg.auto_apply_ai_only !== undefined) document.getElementById("cfgAutoApplyAi").checked = Boolean(cfg.auto_apply_ai_only);
         if (cfg.ui_language && document.getElementById("cfgUiLanguage")) document.getElementById("cfgUiLanguage").value = cfg.ui_language;
@@ -7059,7 +7398,7 @@ if (_btnTestLocal) _btnTestLocal.addEventListener("click", async () => {
 });
 
 document.getElementById("cfgProvider").addEventListener("change", () => { onProviderSwitch(); syncLocalUrlVisibility(); applyCfgLang((document.getElementById("cfgUiLanguage") || {}).value || "auto"); persistConfigNow(true); });
-["cfgModel", "cfgThinking", "cfgAutoFallback", "cfgUiAccessMode", "cfgDefaultGoals", "cfgSafetyMargin", "cfgForcePatch", "cfgAutoApplyAi"].forEach(id => {
+["cfgModel", "cfgThinking", "cfgAutoFallback", "cfgUiAccessMode", "cfgDefaultGoals", "cfgSafetyMargin", "cfgApplyMode", "cfgForcePatch", "cfgAutoApplyAi"].forEach(id => {
     const el = document.getElementById(id);
     if (el) el.addEventListener("change", () => persistConfigNow(true));
 });
@@ -7391,6 +7730,15 @@ button.quick-action-btn:disabled { opacity: 0.6; cursor: not-allowed; }
 </div>
 <div id="statusAlert" class="status-msg"></div>
 <div id="tab-optimize" class="tab-pane active">
+<details style="margin:0 0 8px 0; padding:6px 9px; border:1px solid var(--border); border-radius:7px; background:var(--card, #1e293b); font-size:11px; color:var(--fg);">
+  <summary style="cursor:pointer; font-weight:700;">❓ Quick Start — How to Apply Settings (3 Steps)</summary>
+  <ol style="margin:6px 0 2px 16px; padding:0; line-height:1.5;">
+    <li>Drop a 3D model (<code>.stl</code> / <code>.3mf</code>) onto the build plate.</li>
+    <li>Click <b>Run Optimization</b> below (works 100% offline — no paid AI account required).</li>
+    <li>Click <b>Apply to Orca</b> — your open Process profile updates <b>live in memory</b> (click the disk icon only if you want to save it, or <b>Undo</b> to revert).</li>
+  </ol>
+</details>
+
 <div class="step">
     <div class="step-title">
         <span>1. Diagnóstico da mesa & Limites Reais da Impressora</span>
@@ -7413,6 +7761,7 @@ button.quick-action-btn:disabled { opacity: 0.6; cursor: not-allowed; }
     <div id="learnedMemoryBox" class="conn-card ok" style="display:none;"></div>
     <div id="focusSummaryBox" class="conn-card ok" style="display:none;"></div>
     <div id="conflictBox" class="conn-card warn" style="display:none;"></div>
+    <div id="perObjectOverrideBox" class="conn-card warn" style="display:none; font-size:11px; line-height:1.4;"></div>
     <div id="mixedPlateBox" class="conn-card" style="display:none;"></div>
     <div id="splitBox" class="conn-card ok" style="display:none;"></div>
     <div id="orientationBox" class="conn-card ok" style="display:none;"></div>
@@ -7436,6 +7785,17 @@ button.quick-action-btn:disabled { opacity: 0.6; cursor: not-allowed; }
 </div>
 <div class="step">
     <div class="step-title"><span>2. Modo de Engenharia (Dedução por Geometria vs. Foco Específico)</span><button class="secondary-btn" id="btnSelectCombo">🎯 Modo Sem Viés (Auto)</button></div>
+    <div id="quickIntentsWrap" style="margin-bottom:8px;">
+        <div style="font-size:10px; font-weight:700; color:var(--muted); margin-bottom:4px;">⚡ Quick Intents (1-Click — combines intent + live 3D mesh analysis):</div>
+        <div class="modes-flex" id="quickIntentsBar" style="gap:5px;">
+            <button type="button" class="secondary-btn quick-intent-btn" data-intent="miniature" style="font-size:10.5px; padding:4px 8px;">🔍 Miniature / Fine</button>
+            <button type="button" class="secondary-btn quick-intent-btn" data-intent="figure" style="font-size:10.5px; padding:4px 8px;">🗿 Everyday Figure</button>
+            <button type="button" class="secondary-btn quick-intent-btn" data-intent="mechanical" style="font-size:10.5px; padding:4px 8px;">⚙️ Mechanical Part</button>
+            <button type="button" class="secondary-btn quick-intent-btn" data-intent="heavyduty" style="font-size:10.5px; padding:4px 8px;">🛡️ Heavy Duty</button>
+            <button type="button" class="secondary-btn quick-intent-btn" data-intent="keychain" style="font-size:10.5px; padding:4px 8px;">🏷️ Keychain / Sign</button>
+            <button type="button" class="secondary-btn quick-intent-btn" data-intent="fast" style="font-size:10.5px; padding:4px 8px;">⚡ Fast Draft</button>
+        </div>
+    </div>
     <div class="modes-flex">
         <span class="mode-pill active" data-mode="Auto-Adaptativo por Geometria (Sem Viés)">🎯 Auto-Adaptativo por Geometria (Sem Viés)</span>
         <span class="mode-pill" data-mode="Acabamento Impecável">💎 Acabamento Impecável</span>
@@ -7501,7 +7861,7 @@ button.quick-action-btn:disabled { opacity: 0.6; cursor: not-allowed; }
     <div style="background:#f8fafc; border:1px solid #cbd5e1; border-radius:6px; padding:8px 10px; margin-bottom:8px;">
         <div style="display:flex; justify-content:space-between; align-items:center; font-size:10.5px; font-weight:700; color:#0f172a; margin-bottom:4px;">
             <span>🎚️ Simulador em Tempo Real: Economia ↔ Resistência</span>
-            <span id="sliderModeLabel" style="color:#047857;">⚖️ Equilíbrio Calculado (50%)</span>
+            <span id="sliderModeLabel" style="color:#10b981;">⚖️ Balanced Default (50%)</span>
         </div>
         <input type="range" id="ecoStrengthSlider" min="0" max="100" step="5" value="50" style="width:100%; cursor:pointer;">
         <div style="display:flex; justify-content:space-between; font-size:9.5px; color:#475569;">
@@ -7525,18 +7885,18 @@ button.quick-action-btn:disabled { opacity: 0.6; cursor: not-allowed; }
     </table>
     <ul id="perObjectNotes" class="tips-box" style="display:none;"></ul>
     <ul id="expertTipsList" class="tips-box" style="display:none;"></ul>
-    <div style="margin-top:8px; padding:7px 9px; background:#f8fafc; border:1px solid #cbd5e1; border-radius:6px; display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
+    <div style="margin-top:8px; padding:7px 9px; background:var(--card, #1e293b); border:1px solid var(--border); border-radius:6px; display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
         <input type="text" id="newRecipeName" placeholder="Salvar este perfil como Receita (ex: Miniaturas PLA Matte)" style="flex:2; min-width:160px; margin:0;">
         <button type="button" class="secondary-btn" id="btnSaveAsRecipe" style="white-space:nowrap;">💾 Salvar na Biblioteca</button>
     </div>
-    <div style="margin-top:8px; padding:6px 8px; background:#f8fafc; border:1px solid var(--border); border-radius:6px; font-size:11px;">
+    <div style="margin-top:8px; padding:6px 8px; background:var(--card, #1e293b); border:1px solid var(--border); border-radius:6px; font-size:11px;">
         <label style="display:flex; align-items:center; gap:6px; cursor:pointer; color:var(--fg);">
-            <input type="checkbox" id="chkForceActiveFile" checked style="width:auto; margin:0;">
-            <span>Gravar também direto no arquivo do perfil ativo (com backup <code>.gemini_bak</code> automático)</span>
+            <input type="checkbox" id="chkForceActiveFile" style="width:auto; margin:0;">
+            <span id="lblForceActiveFile">Save as separate <code>_Gemini_Ativo</code> disk profile (unchecked = edit open profile live in memory)</span>
         </label>
     </div>
     <div style="margin-top:8px; display:flex; gap:6px; flex-wrap:wrap;">
-        <button class="hero-btn" id="btnApplyPreset" style="flex:2; padding:9px; font-size:12px;">⚡ Aplicar direto nas configurações</button>
+        <button class="hero-btn" id="btnApplyPreset" style="flex:2; padding:9px; font-size:12px;">⚡ Apply to OrcaSlicer</button>
         <button class="secondary-btn" id="btnCopyJson" style="flex:1;">📋 JSON</button>
         <button class="secondary-btn" id="btnUndo" style="flex:1;">↩️ Desfazer</button>
     </div>
@@ -8478,6 +8838,70 @@ function renderPurgeOptimizer(pa) {
     }
 }
 
+
+function renderPerObjectOverrides(ovList) {
+    const box = document.getElementById("perObjectOverrideBox");
+    if (!box) return;
+    if (!Array.isArray(ovList) || ovList.length === 0) { box.style.display = "none"; return; }
+    box.style.display = "block";
+    box.textContent = "";
+    const isPt = (String(window._activeLang || "").toLowerCase().startsWith("pt"));
+    const hdr = document.createElement("div");
+    hdr.style.fontWeight = "700";
+    hdr.style.marginBottom = "2px";
+    hdr.textContent = isPt
+        ? "⚠️ Overrides por objeto detectados (" + ovList.length + " peça(s) podem sobrescrever o perfil global):"
+        : "⚠️ Per-object overrides detected (" + ovList.length + " part(s) may override the global profile):";
+    box.appendChild(hdr);
+    ovList.slice(0, 4).forEach(item => {
+        const row = document.createElement("div");
+        const parts = [];
+        if (item.keys && item.keys.length) parts.push(item.keys.slice(0, 5).join(", ") + (item.total_keys > 5 ? " +" + (item.total_keys - 5) : ""));
+        if (item.flags && item.flags.length) parts.push(item.flags.join(", "));
+        if (item.mesh_errors > 0) parts.push("mesh_errors=" + item.mesh_errors);
+        row.textContent = "• " + item.name + ": " + parts.join(" · ");
+        box.appendChild(row);
+    });
+}
+
+function updateContextualAmsVisibility(filaments) {
+    const isMulti = Array.isArray(filaments) && filaments.length > 1;
+    const amsPill = document.querySelector('.mode-pill[data-mode="Purga AMS"]');
+    if (amsPill) amsPill.style.display = isMulti ? "" : "none";
+}
+
+(function wireQuickIntentsV21() {
+    const INTENT_MAP = {
+        miniature:  { mode: "Acabamento Impecável", tol: "none", prompt: "Tabletop miniature / super detailed figure: fine layer height (0.08-0.12mm), tree supports, slow outer wall, scarf seam." },
+        figure:     { mode: "Acabamento Impecável", tol: "none", prompt: "Everyday organic figure: 0.16mm balanced detail, easy-to-remove tree supports, smooth top surface." },
+        mechanical: { mode: "Ultra Resistência",    tol: "standard", prompt: "Functional mechanical part: accurate XY holes/fits, strong walls, gyroid infill, reliable strength." },
+        heavyduty:  { mode: "Ultra Resistência",    tol: "tight", prompt: "Heavy duty structural bracket/tool: maximum strength, extra wall loops, 35-45% gyroid infill." },
+        keychain:   { mode: "Acabamento Impecável", tol: "none", prompt: "Flat keychain or sign: crisp top surface, ironing or smooth monotonic top, sharp perimeter detail." },
+        fast:       { mode: "Balanço Rápido",       tol: "none", prompt: "Fast draft / fit test prototype: thicker layer height within nozzle limits, fast speeds within max volumetric flow." }
+    };
+    document.querySelectorAll(".quick-intent-btn").forEach(btn => {
+        btn.addEventListener("click", () => {
+            const key = btn.getAttribute("data-intent");
+            const cfg = INTENT_MAP[key];
+            if (!cfg) return;
+            document.querySelectorAll(".quick-intent-btn").forEach(b => b.style.outline = "");
+            btn.style.outline = "2px solid #10b981";
+            document.querySelectorAll(".mode-pill[data-mode]").forEach(p => {
+                if (p.getAttribute("data-mode") === cfg.mode) p.classList.add("active");
+                else p.classList.remove("active");
+            });
+            document.querySelectorAll(".tol-pill[data-tol]").forEach(p => {
+                if (p.getAttribute("data-tol") === cfg.tol) p.classList.add("active");
+                else p.classList.remove("active");
+            });
+            const cp = document.getElementById("customPrompt");
+            if (cp) cp.value = cfg.prompt;
+            const localBtn = document.getElementById("btnOptimizeLocal");
+            if (localBtn) localBtn.click();
+        });
+    });
+})();
+
 function renderMixedPlatePlan(plan) {
     const box = document.getElementById("mixedPlateBox");
     if (!box) return;
@@ -8514,6 +8938,8 @@ function renderTelemetry(data) {
     document.getElementById("modelBadge").textContent = provShort + " · " + model;
     if (data.focus_mode !== undefined && !initialGoalsApplied) focusModeActive = Boolean(data.focus_mode);
     if (Array.isArray(data.recipes)) renderRecipeDropdown(data.recipes);
+    renderPerObjectOverrides(data.per_object_overrides || []);
+    updateContextualAmsVisibility(data.active_filaments || []);
     const dockBtn = document.getElementById("btnOpenDock");
     if (dockBtn) dockBtn.style.display = "none";
     if (!initialGoalsApplied) {
@@ -8530,7 +8956,7 @@ function renderTelemetry(data) {
             if (!matchedAny && pills.length > 0) pills[0].classList.add("active");
         }
         const forceChk = document.getElementById("chkForceActiveFile");
-        if (forceChk && data.force_patch_active_file !== undefined) forceChk.checked = Boolean(data.force_patch_active_file);
+        if (forceChk) forceChk.checked = (String(data.apply_mode || "live_memory") === "new_profile");
     }
     if (typeof renderScenariosAndPricing === "function") renderScenariosAndPricing(data);
     const conn = document.getElementById("connectionStatus");
@@ -9733,7 +10159,7 @@ document.getElementById("btnApplyPreset").addEventListener("click", () => {
     if (applyBtn) { applyBtn.disabled = true; applyBtn.textContent = "⏳ Gravando e recarregando preset..."; }
     const forceChk = document.getElementById("chkForceActiveFile");
     showApplyStatusBox(tDyn2("writing_disk"), false);
-    notifyPlugin({ type: "apply_preset", parameters: selectedParams, mode: getSelectedModesString(), force_patch_active_file: forceChk ? Boolean(forceChk.checked) : true });
+    notifyPlugin({ type: "apply_preset", parameters: selectedParams, mode: getSelectedModesString(), force_patch_active_file: true, save_as_new_profile: forceChk ? Boolean(forceChk.checked) : false });
 });
 document.getElementById("btnCopyPresetPath").addEventListener("click", () => { if (lastSavedPresetPath) copyTextToClipboard(lastSavedPresetPath); });
 document.getElementById("btnCopyJson").addEventListener("click", () => { if (!latestResult) return; copyTextToClipboard(JSON.stringify(latestResult.parameters, null, 2)); });
@@ -11590,6 +12016,7 @@ class OptimizerUIController:
             "host_app_language": (str(orca.host.app_language() or "").strip() if (orca and hasattr(orca, "host") and hasattr(orca.host, "app_language")) else ""),
             "default_goal_modes": str(cfg.get("default_goal_modes", DEFAULT_GOAL_MODES_STR)),
             "force_patch_active_file": bool(cfg.get("force_patch_active_file", True)),
+            "apply_mode": str(cfg.get("apply_mode", "live_memory") or "live_memory"),
             "auto_apply_ai_only": bool(cfg.get("auto_apply_ai_only", False)),
             "process_is_dirty": bool((proc or {}).get("is_dirty", False)),
             "machine_safety_margin_pct": int(cfg.get("machine_safety_margin_pct", 100)),
@@ -11609,6 +12036,7 @@ class OptimizerUIController:
             "gcode_diff": cls._last_gcode_diff,
             "purge_analysis": MulticolorPurgeOptimizer.analyze(cls._collect_active_filaments_summary(), safe_proc, geom, cls._last_estimate),
             "mixed_plate_plan": MixedPlateAdvisor.build_plan(cls._last_per_object),
+            "per_object_overrides": SlicerDataExtractor.extract_per_object_overrides(),
             "geometry": cls._geometry_for_ui(geom),
             "process": safe_proc,
             "printer": safe_prn,
@@ -11911,7 +12339,7 @@ class OptimizerUIController:
         if msg_type == "execute_quick_action":
             action_id = str(data.get("action_id", "")).strip()
             category = str(data.get("category", "audit")).strip()
-            done_label = str(data.get("done_label", "Ajuste aplicado!")).strip()
+            done_label = str(data.get("done_label", _L("Ajuste aplicado!", "Setting applied!"))).strip()
             raw_params = data.get("params") if isinstance(data.get("params"), dict) else {}
             obj_name = str(data.get("object_name", "")).strip()
             rot_kind = str(data.get("rot_kind", "")).strip()
@@ -12083,6 +12511,7 @@ class OptimizerUIController:
             max_minutes = safe_float(data.get("max_minutes"), 0.0)
             max_grams = safe_float(data.get("max_grams"), 0.0)
             force_patch = bool(data.get("force_patch_active_file", True))
+            save_as_new = bool(data.get("save_as_new_profile", False))
             is_full_flow = (msg_type == "request_full_flow") and FEATURE_FLAGS.get("full_flow", True)
             if not use_local_only and not is_full_flow and not api_key:
                 UISafePoster.post(post_fn, {
@@ -12211,7 +12640,7 @@ class OptimizerUIController:
                 "type": "recipe_applied",
                 "success": ok_r,
                 "recipe_name": chosen.get("name", "Receita"),
-                "message": f"✅ Receita '{chosen.get('name')}' aplicada em 1 clique! {msg_r}",
+                "message": _L(f"[OK] Receita '{chosen.get('name')}' aplicada em 1 clique! {msg_r}", f"[OK] Recipe '{chosen.get('name')}' applied in 1 click! {msg_r}"),
                 "file_path": fpath_r,
                 "applied_params": meta_r.get("applied_params", r_params),
                 "data": new_state,
@@ -12253,7 +12682,7 @@ class OptimizerUIController:
                 except Exception:
                     pass
             params = cls._split_and_route_filament_keys(params)
-            success, msg, file_path, issues, meta = PresetManager.apply_direct(proc, params, prn, force_patch_active_file=force_patch)
+            success, msg, file_path, issues, meta = PresetManager.apply_direct(proc, params, prn, force_patch_active_file=force_patch, save_as_new_profile=save_as_new)
             UISafePoster.post(post_fn, {
                 "msg_id": cls._next_msg_id(),
                 "type": "preset_applied",
@@ -12289,7 +12718,7 @@ class OptimizerUIController:
                 if uk not in FILAMENT_ONLY_KEYS and uk in ORCA_PARAMETER_CATALOG:
                     params[uk] = uv
                     prev_exp = str(explanations.get(uk, "")).strip()
-                    tag = "📌 Mantido da sua ação no Diagnóstico da Mesa."
+                    tag = _L("📌 Mantido da sua ação no Diagnóstico da Mesa.", "📌 Preserved from your Plate Diagnostics quick action.")
                     if tag not in prev_exp:
                         explanations[uk] = f"{tag} {prev_exp}".strip()
             result["explanations"] = explanations
