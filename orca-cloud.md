@@ -1,4 +1,4 @@
-# ✨ Orca AI Optimizer Pro — v2.0.0
+# ✨ Orca AI Optimizer Pro — v2.1.3
 
 > **Zero Account Required · 100% Offline Physics Engine + Local AI (`Ollama`, `llama.cpp`, `LM Studio`) · 23 Languages · Dark & Light Mode**
 
