@@ -5,7 +5,7 @@
 # name = "Orca AI Optimizer Pro"
 # description = "Automatically optimizes your print settings for every 3D model using offline 3D geometry physics and Multi-AI (Gemini, ChatGPT, Qwen, Grok, Claude, Ollama) while strictly respecting your printer hardware limits. Includes post-slice G-code quality audits, 3 instant print scenarios (Fast / Balanced / Max Quality), XY fit tolerance control, photo defect diagnosis, print cost & pricing calculator, and 23 languages."
 # author = "sevenlabs3d"
-# version = "2.1.3"
+# version = "2.1.5"
 # ///
 """
 Orca AI Optimizer Pro — v1.6.0 (23 Languages)
@@ -44,7 +44,7 @@ try:
 except ImportError:
   np = None
 
-PLUGIN_VERSION = "2.1.3"
+PLUGIN_VERSION = "2.1.5"
 
 def _is_pt_lang() -> bool:
   """Resolve active UI language (plugin ui_language first, then OrcaSlicer app_language)."""
@@ -617,24 +617,55 @@ def read_machine_limits(printer_info: Dict[str, Any]) -> Dict[str, Any]:
 
   margin_pct = safe_float(SharedConfigStore._memory_cache.get("machine_safety_margin_pct", 100), 100.0)
   margin_factor = clamp(margin_pct / 100.0, 0.50, 1.0)
+  custom_max_speed = safe_float(SharedConfigStore._memory_cache.get("custom_max_xy_speed", 0), 0.0)
+  custom_max_accel = safe_float(SharedConfigStore._memory_cache.get("custom_max_xy_accel", 0), 0.0)
+  manual_override = False
 
   xy_speed_limit = round(min(xy_speeds) * margin_factor, 2) if xy_speeds else 0.0
   z_speed_limit = min(z_speeds) if z_speeds else 0.0
   e_speed_limit = min(e_speeds) if e_speeds else 0.0
 
   prn_name_l = str((printer_info or {}).get("preset_name", "")).strip().lower()
-  if explicit_extruding_vals and prn_name_l not in ("", "printer", "default printer", "default setting"):
-    combined_ext = list(explicit_extruding_vals) + list(xy_axis_accels)
-    extruding_accel_limit = round(min(combined_ext) * margin_factor, 0)
+  is_named_printer = prn_name_l not in ("", "printer", "default printer", "default setting")
+  if is_named_printer and (explicit_extruding_vals or xy_axis_accels):
+    if explicit_extruding_vals and xy_axis_accels:
+      min_ext = min(explicit_extruding_vals)
+      min_xy = min(xy_axis_accels)
+      # OrcaSlicer leaves machine_max_acceleration_extruding at 1500 by default on custom/high-speed printers
+      if min_ext <= 1500.0 and min_xy >= 3000.0:
+        extruding_accel_limit = round(min_xy * margin_factor, 0)
+      else:
+        extruding_accel_limit = round(min(min_ext, min_xy) * margin_factor, 0)
+    elif xy_axis_accels:
+      extruding_accel_limit = round(min(xy_axis_accels) * margin_factor, 0)
+    else:
+      extruding_accel_limit = round(min(explicit_extruding_vals) * margin_factor, 0)
   else:
     extruding_accel_limit = 500.0
 
   raw_travel_lim = round(min(travel_axis_accels) * margin_factor, 0) if travel_axis_accels else extruding_accel_limit
-  travel_accel_limit = min(raw_travel_lim, extruding_accel_limit) if extruding_accel_limit > 0 else raw_travel_lim
+  if xy_axis_accels:
+    travel_accel_limit = min(raw_travel_lim, round(min(xy_axis_accels) * margin_factor, 0))
+  else:
+    travel_accel_limit = raw_travel_lim
   y_accel_limit = round(min(y_accels) * margin_factor, 0) if y_accels else extruding_accel_limit
   z_accel_limit = min(z_accels) if z_accels else 0.0
   e_accel_limit = min(e_accels) if e_accels else 0.0
   xy_jerk_limit = min(xy_jerks) if xy_jerks else 0.0
+
+  if custom_max_speed > 0:
+    xy_speed_limit = round(clamp(custom_max_speed, 20.0, 2000.0) * margin_factor, 2)
+    manual_override = True
+  if custom_max_accel > 0:
+    ov_acc = round(clamp(custom_max_accel, 100.0, 50000.0) * margin_factor, 0)
+    extruding_accel_limit = ov_acc
+    travel_accel_limit = ov_acc
+    y_accel_limit = ov_acc
+    manual_override = True
+
+  resolved_files = list(resolved.get("_resolved_json_files", []))
+  if manual_override:
+    resolved_files = ["Manual Override"] + resolved_files
 
   return {
     "xy_speed_limit": xy_speed_limit,
@@ -646,7 +677,8 @@ def read_machine_limits(printer_info: Dict[str, Any]) -> Dict[str, Any]:
     "z_accel_limit": z_accel_limit,
     "e_accel_limit": e_accel_limit,
     "xy_jerk_limit": xy_jerk_limit,
-    "resolved_json_files": resolved.get("_resolved_json_files", []),
+    "manual_override": manual_override,
+    "resolved_json_files": resolved_files,
     "raw_machine_speed_x": unwrap_scalar(resolved.get("machine_max_speed_x"), 0.0),
     "raw_machine_speed_y": unwrap_scalar(resolved.get("machine_max_speed_y"), 0.0),
     "raw_machine_accel_x": unwrap_scalar(resolved.get("machine_max_acceleration_x"), 0.0),
@@ -666,13 +698,20 @@ def clamp_params_to_machine(
   if extruding_accel_limit <= 0:
     extruding_accel_limit = 1000.0
   travel_accel_limit = safe_float(limits.get("travel_accel_limit"), extruding_accel_limit)
-  if travel_accel_limit <= 0 or travel_accel_limit > extruding_accel_limit:
+  if travel_accel_limit <= 0:
     travel_accel_limit = extruding_accel_limit
   xy_speed_limit = safe_float(limits.get("xy_speed_limit"), 0.0)
   prn_name_l = str((printer_info or {}).get("preset_name", "")).strip().lower()
   has_explicit_hw_accel = (
-    safe_float(limits.get("raw_machine_accel_extruding"), 0.0) > 0
-    and prn_name_l not in ("", "printer", "default printer", "default setting")
+    bool(limits.get("manual_override"))
+    or (
+      (
+        safe_float(limits.get("raw_machine_accel_extruding"), 0.0) > 0
+        or safe_float(limits.get("raw_machine_accel_x"), 0.0) > 0
+        or safe_float(limits.get("raw_machine_accel_y"), 0.0) > 0
+      )
+      and prn_name_l not in ("", "printer", "default printer", "default setting")
+    )
   )
   if not has_explicit_hw_accel:
     extruding_accel_limit = min(extruding_accel_limit, 500.0)
@@ -775,6 +814,8 @@ class SharedConfigStore:
     "force_patch_active_file": True,
     "auto_apply_ai_only": False,
     "machine_safety_margin_pct": 100,
+    "custom_max_xy_speed": 0,
+    "custom_max_xy_accel": 0,
     "filament_price_kg_brl": 100.0,
     "energy_kwh_brl": 0.95,
     "printer_power_watts": 150.0,
@@ -800,6 +841,8 @@ class SharedConfigStore:
       "apply_mode": "live_memory",
     "auto_apply_ai_only": False,
       "machine_safety_margin_pct": 100,
+      "custom_max_xy_speed": 0,
+      "custom_max_xy_accel": 0,
       "filament_price_kg_brl": 100.0,
       "energy_kwh_brl": 0.95,
       "printer_power_watts": 150.0,
@@ -943,6 +986,12 @@ class SharedConfigStore:
       cls._memory_cache["auto_apply_ai_only"] = bool(val) if isinstance(val, bool) else (str(val).strip().lower() not in ("0", "false", "no", "off"))
     if "machine_safety_margin_pct" in data and data["machine_safety_margin_pct"] is not None:
       cls._memory_cache["machine_safety_margin_pct"] = int(clamp(safe_float(data["machine_safety_margin_pct"], 100.0), 50.0, 100.0))
+    if "custom_max_xy_speed" in data and data["custom_max_xy_speed"] is not None:
+      sv = safe_float(data["custom_max_xy_speed"], 0.0)
+      cls._memory_cache["custom_max_xy_speed"] = int(clamp(sv, 0.0, 2000.0)) if sv > 0 else 0
+    if "custom_max_xy_accel" in data and data["custom_max_xy_accel"] is not None:
+      av = safe_float(data["custom_max_xy_accel"], 0.0)
+      cls._memory_cache["custom_max_xy_accel"] = int(clamp(av, 0.0, 50000.0)) if av > 0 else 0
     if "filament_price_kg_brl" in data and safe_float(data["filament_price_kg_brl"], 0.0) > 0:
       cls._memory_cache["filament_price_kg_brl"] = round(safe_float(data["filament_price_kg_brl"], 100.0), 2)
     if "energy_kwh_brl" in data and safe_float(data["energy_kwh_brl"], 0.0) >= 0:
@@ -6920,6 +6969,16 @@ button.save-btn { width: 100%; background: linear-gradient(135deg, #1d4ed8 0%, #
         <option value="90">90% — Conservador (menor vibração e desgaste)</option>
         <option value="80">80% — Modo Silencioso / Máxima Estabilidade Mecânica</option>
     </select>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:6px;">
+      <div>
+        <label id="cfgLblCustomSpd" style="margin-top:0;">Custom Max XY Speed (mm/s, 0 = Auto JSON):</label>
+        <input type="number" id="cfgCustomMaxSpeed" min="0" max="2000" step="10" value="0" placeholder="0 = Auto">
+      </div>
+      <div>
+        <label id="cfgLblCustomAcc" style="margin-top:0;">Custom Max XY Accel (mm/s², 0 = Auto JSON):</label>
+        <input type="number" id="cfgCustomMaxAccel" min="0" max="50000" step="250" value="0" placeholder="0 = Auto">
+      </div>
+    </div>
     <label id="cfgLblApplyMode" style="margin-top:6px;">⚡ Apply Mode (how settings are applied to OrcaSlicer):</label>
     <select id="cfgApplyMode">
         <option value="live_memory">⚡ Edit Active Profile Live in Memory (Recommended — 1-click Undo, save via disk icon)</option>
@@ -7078,6 +7137,8 @@ function buildConfigPayload() {
         ui_access_mode: normalizeMode(document.getElementById("cfgUiAccessMode").value),
         default_goal_modes: document.getElementById("cfgDefaultGoals").value,
         machine_safety_margin_pct: parseInt(document.getElementById("cfgSafetyMargin").value || "100", 10),
+        custom_max_xy_speed: parseInt((document.getElementById("cfgCustomMaxSpeed") && document.getElementById("cfgCustomMaxSpeed").value) || "0", 10) || 0,
+        custom_max_xy_accel: parseInt((document.getElementById("cfgCustomMaxAccel") && document.getElementById("cfgCustomMaxAccel").value) || "0", 10) || 0,
         apply_mode: (document.getElementById("cfgApplyMode") ? document.getElementById("cfgApplyMode").value : "live_memory"),
         force_patch_active_file: Boolean(document.getElementById("cfgForcePatch").checked),
         auto_apply_ai_only: Boolean(document.getElementById("cfgAutoApplyAi").checked),
@@ -7144,6 +7205,8 @@ function initConfigUI() {
             const sVal = String(cfg.machine_safety_margin_pct);
             if (Array.from(sSel.options).some(o => o.value === sVal)) sSel.value = sVal;
         }
+        if (document.getElementById("cfgCustomMaxSpeed")) document.getElementById("cfgCustomMaxSpeed").value = String(cfg.custom_max_xy_speed || 0);
+        if (document.getElementById("cfgCustomMaxAccel")) document.getElementById("cfgCustomMaxAccel").value = String(cfg.custom_max_xy_accel || 0);
         if (cfg.apply_mode && document.getElementById("cfgApplyMode")) document.getElementById("cfgApplyMode").value = String(cfg.apply_mode);
         if (cfg.force_patch_active_file !== undefined) document.getElementById("cfgForcePatch").checked = Boolean(cfg.force_patch_active_file);
         if (cfg.auto_apply_ai_only !== undefined) document.getElementById("cfgAutoApplyAi").checked = Boolean(cfg.auto_apply_ai_only);
@@ -7206,7 +7269,7 @@ if (_btnTestLocal) _btnTestLocal.addEventListener("click", async () => {
 });
 
 document.getElementById("cfgProvider").addEventListener("change", () => { onProviderSwitch(); syncLocalUrlVisibility(); applyCfgLang((document.getElementById("cfgUiLanguage") || {}).value || "auto"); persistConfigNow(true); });
-["cfgModel", "cfgThinking", "cfgAutoFallback", "cfgUiAccessMode", "cfgDefaultGoals", "cfgSafetyMargin", "cfgApplyMode", "cfgForcePatch", "cfgAutoApplyAi"].forEach(id => {
+["cfgModel", "cfgThinking", "cfgAutoFallback", "cfgUiAccessMode", "cfgDefaultGoals", "cfgSafetyMargin", "cfgCustomMaxSpeed", "cfgCustomMaxAccel", "cfgApplyMode", "cfgForcePatch", "cfgAutoApplyAi"].forEach(id => {
     const el = document.getElementById(id);
     if (el) el.addEventListener("change", () => persistConfigNow(true));
 });
