@@ -5,7 +5,7 @@
 # name = "Orca AI Optimizer Pro"
 # description = "Automatically optimizes your print settings for every 3D model using offline 3D geometry physics and Multi-AI (Gemini, ChatGPT, Qwen, Grok, Claude, Ollama) while strictly respecting your printer hardware limits. Includes post-slice G-code quality audits, 3 instant print scenarios (Fast / Balanced / Max Quality), XY fit tolerance control, photo defect diagnosis, print cost & pricing calculator, and 23 languages."
 # author = "sevenlabs3d"
-# version = "2.1.5"
+# version = "2.1.6"
 # ///
 """
 Orca AI Optimizer Pro — v1.6.0 (23 Languages)
@@ -44,7 +44,7 @@ try:
 except ImportError:
   np = None
 
-PLUGIN_VERSION = "2.1.5"
+PLUGIN_VERSION = "2.1.6"
 
 def _is_pt_lang() -> bool:
   """Resolve active UI language (plugin ui_language first, then OrcaSlicer app_language)."""
@@ -641,7 +641,8 @@ def read_machine_limits(printer_info: Dict[str, Any]) -> Dict[str, Any]:
     else:
       extruding_accel_limit = round(min(explicit_extruding_vals) * margin_factor, 0)
   else:
-    extruding_accel_limit = 500.0
+    # 0.0 means JSON omitted default accel keys (common on custom OrcaSlicer printers); never force 500 mm/s²
+    extruding_accel_limit = 0.0
 
   raw_travel_lim = round(min(travel_axis_accels) * margin_factor, 0) if travel_axis_accels else extruding_accel_limit
   if xy_axis_accels:
@@ -694,12 +695,8 @@ def clamp_params_to_machine(
   enforce_all_accel_keys: bool = False,
 ) -> Dict[str, Any]:
   limits = read_machine_limits(printer_info)
-  extruding_accel_limit = safe_float(limits.get("extruding_accel_limit"), 1000.0)
-  if extruding_accel_limit <= 0:
-    extruding_accel_limit = 1000.0
-  travel_accel_limit = safe_float(limits.get("travel_accel_limit"), extruding_accel_limit)
-  if travel_accel_limit <= 0:
-    travel_accel_limit = extruding_accel_limit
+  extruding_accel_limit = safe_float(limits.get("extruding_accel_limit"), 0.0)
+  travel_accel_limit = safe_float(limits.get("travel_accel_limit"), 0.0)
   xy_speed_limit = safe_float(limits.get("xy_speed_limit"), 0.0)
   prn_name_l = str((printer_info or {}).get("preset_name", "")).strip().lower()
   has_explicit_hw_accel = (
@@ -714,8 +711,14 @@ def clamp_params_to_machine(
     )
   )
   if not has_explicit_hw_accel:
-    extruding_accel_limit = min(extruding_accel_limit, 500.0)
-    travel_accel_limit = min(travel_accel_limit, 500.0)
+    proc_def = safe_float((process_info or {}).get("default_acceleration"), 0.0)
+    proc_trv = safe_float((process_info or {}).get("travel_acceleration"), 0.0)
+    is_named = prn_name_l not in ("", "printer", "default printer", "default setting")
+    fallback_acc = max(proc_def, 9000.0 if is_named else 500.0)
+    extruding_accel_limit = fallback_acc
+    travel_accel_limit = max(proc_trv, fallback_acc)
+  elif travel_accel_limit <= 0:
+    travel_accel_limit = extruding_accel_limit
 
   out = dict(params)
   print_accel_keys = (
@@ -1750,7 +1753,9 @@ class PrinterKinematicsAnalyzer:
     if xy_speed_limit <= 0:
       xy_speed_limit = (500.0 if (is_corexy or is_delta) else 250.0) if has_json else 200.0
     if extruding_accel_limit <= 0:
-      extruding_accel_limit = (5000.0 if (is_corexy or is_delta) else 2500.0) if has_json else 1000.0
+      base_fb = (9000.0 if (is_corexy or is_delta) else 5000.0) if has_json else 2500.0
+      _pa = safe_float((current_process or {}).get("default_acceleration"), 0.0)
+      extruding_accel_limit = max(base_fb, _pa) if _pa > 0 else base_fb
     if travel_accel_limit <= 0:
       travel_accel_limit = extruding_accel_limit
     if y_accel_limit <= 0:
@@ -5784,14 +5789,6 @@ class PresetManager:
       merged.pop(sk, None)
     if "layer_height" not in merged:
       merged["layer_height"] = "0.2"
-    for ak in (
-      "default_acceleration", "outer_wall_acceleration", "inner_wall_acceleration",
-      "initial_layer_acceleration", "initial_layer_travel_acceleration",
-      "top_surface_acceleration", "travel_acceleration",
-    ):
-      if ak in merged and not str(merged[ak]).strip().endswith("%"):
-        if safe_float(merged[ak], 0.0) > 500.0:
-          merged[ak] = "500"
     cls._base_process_cache.set(ckey, copy.deepcopy(merged))
     return merged
 
@@ -6149,10 +6146,10 @@ class PresetManager:
     repaired_count = 0
     try:
       limits = read_machine_limits(printer_info or {})
-      raw_ext = safe_float(limits.get("raw_machine_accel_extruding"), 0.0)
-      ext_limit = safe_float(limits.get("extruding_accel_limit"), 500.0)
-      if raw_ext <= 0 or ext_limit <= 0:
-        ext_limit = 500.0
+      ext_limit = safe_float(limits.get("extruding_accel_limit"), 0.0)
+      # Never clamp presets when no explicit hardware limit was read from JSON or manual override
+      if ext_limit <= 0:
+        return 0
       max_acc_int = int(round(ext_limit))
       user_roots = cls.resolve_active_user_roots(process_snapshot)
       scan_dirs: List[str] = []
@@ -6174,7 +6171,8 @@ class PresetManager:
       for sdir in scan_dirs:
         try:
           for fn in os.listdir(sdir):
-            if not (fn.endswith(".json") or fn.endswith(".json" + cls.BACKUP_SUFFIX)):
+            # ONLY touch plugin-owned Gemini_Ativo presets; NEVER overwrite user presets or .gemini_bak backups!
+            if not (fn.endswith(".json") and cls.STABLE_SUFFIX.lower() in fn.lower()):
               continue
             fpath = os.path.join(sdir, fn)
             if not os.path.isfile(fpath) or not os.access(fpath, os.W_OK):
