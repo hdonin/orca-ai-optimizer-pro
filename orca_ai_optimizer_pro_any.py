@@ -1,14 +1,14 @@
 # /// script
 # requires-python = ">=3.12"
-# dependencies = ["numpy"]
+# dependencies = ["numpy", "orjson"]
 # [tool.orcaslicer.plugin]
 # name = "Orca AI Optimizer Pro"
 # description = "Automatically optimizes your print settings for every 3D model using offline 3D geometry physics and Multi-AI (Gemini, ChatGPT, Qwen, Grok, Claude, Ollama) while strictly respecting your printer hardware limits. Includes post-slice G-code quality audits, 3 instant print scenarios (Fast / Balanced / Max Quality), XY fit tolerance control, photo defect diagnosis, print cost & pricing calculator, and 23 languages."
 # author = "sevenlabs3d"
-# version = "2.1.6"
+# version = "2.2.0"
 # ///
 """
-Orca AI Optimizer Pro — v1.6.0 (23 Languages)
+Orca AI Optimizer Pro — v2.2.0 (23 Languages)
 
 Multi-AI (Gemini, ChatGPT, Qwen, Grok, Claude, Ollama) + Offline 3D Physics Optimizer
 for OrcaSlicer 2.5+ (Script / Page / Slicing Pipeline).
@@ -19,6 +19,22 @@ import glob
 import struct
 import zlib
 import json
+try:
+  import orjson as _oj
+except ImportError:
+  _oj = None
+
+def _jloads(s):
+  return _oj.loads(s) if _oj else json.loads(s)
+
+def _jdumps(obj, **kw):
+  if _oj and not kw.get("sort_keys"):
+    try:
+      opt = _oj.OPT_INDENT_2 if kw.get("indent") else 0
+      return _oj.dumps(obj, default=kw.get("default"), option=opt).decode("utf-8")
+    except Exception:
+      pass
+  return json.dumps(obj, **kw)
 import math
 import os
 import random
@@ -44,7 +60,7 @@ try:
 except ImportError:
   np = None
 
-PLUGIN_VERSION = "2.1.6"
+PLUGIN_VERSION = "2.2.0"
 
 def _is_pt_lang() -> bool:
   """Resolve active UI language (plugin ui_language first, then OrcaSlicer app_language)."""
@@ -632,7 +648,7 @@ def read_machine_limits(printer_info: Dict[str, Any]) -> Dict[str, Any]:
       min_ext = min(explicit_extruding_vals)
       min_xy = min(xy_axis_accels)
       # OrcaSlicer leaves machine_max_acceleration_extruding at 1500 by default on custom/high-speed printers
-      if min_ext <= 1500.0 and min_xy >= 3000.0:
+      if min_ext <= 2500.0 and min_xy >= 4000.0:
         extruding_accel_limit = round(min_xy * margin_factor, 0)
       else:
         extruding_accel_limit = round(min(min_ext, min_xy) * margin_factor, 0)
@@ -728,23 +744,17 @@ def clamp_params_to_machine(
   )
   travel_accel_keys = ("travel_acceleration", "initial_layer_travel_acceleration")
 
-  if enforce_all_accel_keys:
-    base_def = int(round(min(
-      safe_float(out.get("default_acceleration") or (process_info or {}).get("default_acceleration"), extruding_accel_limit),
-      extruding_accel_limit,
-    )))
-    if base_def <= 0:
-      base_def = int(round(extruding_accel_limit))
-    out.setdefault("default_acceleration", base_def)
-    out.setdefault("travel_acceleration", int(round(min(base_def, travel_accel_limit))))
-    out.setdefault("initial_layer_acceleration", int(round(min(base_def * 0.5, 1000.0, extruding_accel_limit))))
-    out.setdefault("initial_layer_travel_acceleration", int(round(min(base_def, 1000.0, travel_accel_limit))))
-    out.setdefault("outer_wall_acceleration", int(round(min(base_def * 0.5, 1500.0, extruding_accel_limit))))
-    out.setdefault("inner_wall_acceleration", int(round(min(base_def * 0.8, extruding_accel_limit))))
-    out.setdefault("top_surface_acceleration", int(round(min(base_def * 0.5, 1000.0, extruding_accel_limit))))
-    out.setdefault("sparse_infill_acceleration", "100%")
-    out.setdefault("internal_solid_infill_acceleration", "100%")
-    out.setdefault("bridge_acceleration", "50%")
+  if enforce_all_accel_keys and process_info:
+    for ak in print_accel_keys:
+      if ak not in out and ak in process_info and not str(process_info[ak]).strip().endswith("%"):
+        pv = safe_float(process_info[ak], 0.0)
+        if pv > extruding_accel_limit > 0:
+          out[ak] = int(round(extruding_accel_limit))
+    for tk in travel_accel_keys:
+      if tk not in out and tk in process_info and not str(process_info[tk]).strip().endswith("%"):
+        pv = safe_float(process_info[tk], 0.0)
+        if pv > travel_accel_limit > 0:
+          out[tk] = int(round(travel_accel_limit))
 
   for k in print_accel_keys:
     if k in out and not str(out[k]).strip().endswith("%"):
@@ -1014,7 +1024,7 @@ class SharedConfigStore:
       if bool(disk_payload.get("memory_only_keys", False)):
         disk_payload["api_key"] = ""
         disk_payload["api_keys_by_provider"] = {}
-      payload_str = json.dumps(disk_payload, ensure_ascii=False)
+      payload_str = _jdumps(disk_payload, ensure_ascii=False)
       with open(storage_file, "w", encoding="utf-8") as f:
         f.write(payload_str)
       try:
@@ -1045,7 +1055,7 @@ class SharedConfigStore:
       if hasattr(cap, "get_config"):
         try:
           raw = cap.get_config()
-          cfg = json.loads(raw) if isinstance(raw, str) and raw else (raw if isinstance(raw, dict) else {})
+          cfg = _jloads(raw) if isinstance(raw, str) and raw else (raw if isinstance(raw, dict) else {})
           if isinstance(cfg, dict) and cfg:
             ak = str(cfg.get("api_key", "")).strip()
             if ak and ak != "__KEEP__":
@@ -1077,7 +1087,7 @@ class SharedConfigStore:
     merged_update["updated_at"] = int(time.time() * 1000)
     cls._merge_config_dict(merged_update)
     cls._memory_cache["config_version"] = PLUGIN_VERSION
-    payload_str = json.dumps(cls._memory_cache, ensure_ascii=False)
+    payload_str = _jdumps(cls._memory_cache, ensure_ascii=False)
     for cap in list(cls._registered_capabilities):
       if hasattr(cap, "save_config"):
         try:
@@ -1636,7 +1646,61 @@ FILAMENT_ONLY_KEYS = (
   "filament_flow_ratio",
   "filament_retraction_length",
   "filament_max_volumetric_speed",
+  "enable_pressure_advance",
+  "pressure_advance",
 )
+
+class CalibrationInterpreter:
+  @staticmethod
+  def apply_raw(filament_info: Dict[str, Any], values: Dict[str, Any]) -> Tuple[bool, str]:
+    clean = {k: v for k, v in (values or {}).items() if k in FILAMENT_ONLY_KEYS and v is not None}
+    if not clean:
+      return False, _L("Nenhum valor de calibração válido.", "No valid calibration values.")
+    if "pressure_advance" in clean:
+      pa_v = safe_float(clean["pressure_advance"], -1.0)
+      if pa_v >= 0:
+        clean["pressure_advance"] = f"{clamp(pa_v, 0.0, 1.5):.4f}".rstrip("0").rstrip(".") or "0"
+        clean.setdefault("enable_pressure_advance", "1")
+    applied = []
+    if orca and hasattr(orca, "host"):
+      try:
+        bundle = orca.host.preset_bundle()
+        fcol = getattr(bundle, "filaments", None)
+        cur = fcol.selected_preset() if (fcol and hasattr(fcol, "selected_preset")) else None
+        if cur is not None and hasattr(cur, "set_config_value"):
+          for k, v in clean.items():
+            try:
+              cur.set_config_value(k, [str(v)] if k in ("nozzle_temperature", "bed_temperature", "filament_flow_ratio", "pressure_advance", "enable_pressure_advance", "filament_retraction_length") else str(v))
+              applied.append(f"{k}={v}")
+            except Exception:
+              try:
+                cur.set_config_value(k, str(v))
+                applied.append(f"{k}={v}")
+              except Exception:
+                pass
+      except Exception:
+        pass
+    fpath = str((filament_info or {}).get("preset_file", "") or "").strip()
+    if fpath and os.path.isfile(fpath) and is_orca_user_path(fpath) and os.access(fpath, os.W_OK):
+      try:
+        with open(fpath, "r", encoding="utf-8") as f:
+          pdata = json.load(f)
+        if isinstance(pdata, dict):
+          for k, v in clean.items():
+            pdata[k] = [str(v)] if isinstance(pdata.get(k), list) else str(v)
+          with open(fpath, "w", encoding="utf-8") as f:
+            json.dump(pdata, f, indent=4, ensure_ascii=False)
+          if not applied:
+            applied = [f"{k}={v}" for k, v in clean.items()]
+      except Exception:
+        pass
+    if applied:
+      return True, _L(f"Calibração aplicada ao filamento: {', '.join(applied)}.", f"Calibration applied to filament: {', '.join(applied)}.")
+    return False, _L("Salve o preset de filamento como usuário no OrcaSlicer para aplicar diretamente.", "Save filament preset as a User preset in OrcaSlicer to apply directly.")
+
+  @classmethod
+  def apply(cls, filament_info: Dict[str, Any], values: Dict[str, Any]) -> Tuple[bool, str]:
+    return cls.apply_raw(filament_info, values)
 
 def sanitize_orca_parameters(raw_params: Dict[str, Any]) -> Tuple[Dict[str, str], List[str]]:
   sanitized: Dict[str, str] = {}
@@ -1721,13 +1785,18 @@ class PrinterKinematicsAnalyzer:
         "bbl a1", "a1 mini", "vyper", "artillery", "genius", "sidewinder",
       ])
     )
+    _p_ow_spd = safe_float((current_process or {}).get("outer_wall_speed"), 0.0)
+    _p_def_acc = safe_float((current_process or {}).get("default_acceleration"), 0.0)
     is_corexy = (not is_bed_slinger and not is_delta) and (
       is_modern_anycubic
+      or _p_ow_spd >= 140.0
+      or _p_def_acc >= 5000.0
       or any(k in p_lower for k in [
-        "x1", "p1s", "p1p", "x1c", "x1e", "p2s", "k1", "k2", "voron",
-        "trident", "2.4", "ratrig", "v-core", "corexy", "core one",
-        "prusa xl", "qidi", "x-plus", "x-max", "plus4", "bambu",
-        "adventurer 5m", "sv08", "infinity", "centauri",
+        "x1", "p1s", "p1p", "x1c", "x1e", "p2s", "h2d", "h2c", "x2d", "h3c",
+        "k1", "k2", "creality hi", "voron", "trident", "2.4", "ratrig", "v-core",
+        "corexy", "core one", "prusa xl", "qidi", "x-plus", "x-max", "plus4", "bambu",
+        "adventurer 5m", "ad5m", "ad5x", "creator 5", "c5 pro", "flashforge",
+        "sv08", "infinity", "centauri", "snapmaker", "u1",
       ])
     )
     is_direct_drive = True
@@ -4570,7 +4639,7 @@ class GeminiOptimizerEngine:
     cleaned = re.sub(r"^```(?:json)?\s*", "", cleaned, flags=re.IGNORECASE)
     cleaned = re.sub(r"\s*```$", "", cleaned).strip()
     try:
-      parsed = json.loads(cleaned)
+      parsed = _jloads(cleaned)
     except Exception:
       start = cleaned.find("{")
       end = cleaned.rfind("}") + 1
@@ -4578,7 +4647,7 @@ class GeminiOptimizerEngine:
         raise RuntimeError("Could not locate JSON in AI response.")
       candidate = cleaned[start:end]
       candidate = re.sub(r",\s*([}\]])", r"\1", candidate)
-      parsed = json.loads(candidate)
+      parsed = _jloads(candidate)
     if not isinstance(parsed, dict):
       raise RuntimeError("AI response is not a valid JSON object.")
     return parsed
@@ -4609,7 +4678,7 @@ class GeminiOptimizerEngine:
     origin_host = cls._validate_ai_url(url)
     req_headers = dict(headers or {})
     req_headers.setdefault("User-Agent", f"OrcaAIOptimizerPro/{PLUGIN_VERSION}")
-    body = json.dumps(payload, ensure_ascii=False).encode("utf-8") if payload is not None else None
+    body = _jdumps(payload, ensure_ascii=False).encode("utf-8") if payload is not None else None
     method = "POST" if body is not None else "GET"
     req = urllib.request.Request(url, data=body, headers=req_headers, method=method)
 
@@ -4626,7 +4695,7 @@ class GeminiOptimizerEngine:
       raw = resp.read(MAX_RESPONSE_BYTES + 1)
       if len(raw) > MAX_RESPONSE_BYTES:
         raise ValueError("AI endpoint response exceeded 8 MB safety limit")
-      data = json.loads(raw.decode("utf-8"))
+      data = _jloads(raw.decode("utf-8"))
     if not isinstance(data, dict):
       raise ValueError("Expected JSON object response from AI endpoint")
     return data
@@ -4898,7 +4967,7 @@ class GeminiOptimizerEngine:
     cleaned = re.sub(r"^```(?:json)?\s*", "", raw_text, flags=re.IGNORECASE)
     cleaned = re.sub(r"\s*```$", "", cleaned).strip()
     try:
-      parsed = json.loads(cleaned)
+      parsed = _jloads(cleaned)
     except Exception:
       start = cleaned.find("{")
       end = cleaned.rfind("}") + 1
@@ -4906,7 +4975,7 @@ class GeminiOptimizerEngine:
         raise RuntimeError("Could not locate JSON in AI response.")
       candidate = cleaned[start:end]
       candidate = re.sub(r",\s*([}\]])", r"\1", candidate)
-      parsed = json.loads(candidate)
+      parsed = _jloads(candidate)
     if not isinstance(parsed, dict):
       raise RuntimeError("AI response is not a valid JSON object.")
     return parsed, "\n".join(thought_chunks).strip()
@@ -5032,7 +5101,7 @@ class GeminiOptimizerEngine:
     prompt = (
       f"Analyze the photo of the 3D printed part and respond in {_lang_dir}.\n"
       "Se a peça estiver bem impressa e sem defeitos críticos, elogie o acabamento em `summary`, retorne `defects: []` e `adjustments: {}`.\n"
-      "Se houver defeitos visíveis, identifique-os com precisão e sugira ajustes nas chaves válidas do OrcaSlicer.\n"
+      "Se houver defeitos visíveis (incluindo cantos arredondados/inchados ou padrão de Pressure Advance), identifique-os e sugira ajustes nas chaves válidas do OrcaSlicer (incluindo pressure_advance / Adaptive PA se aplicável).\n"
       "Contexto do perfil usado:\n" + context_text + "\n"
       'Expected JSON fields: {"summary": string, "defects": [{"type": string, "severity": "low|medium|high", "note": string}], '
       '"adjustments": {chave_orcaslicer: valor}, "next_steps": [string]}'
@@ -5150,30 +5219,30 @@ class GeminiOptimizerEngine:
       if extra_context.get("user_locked_actions"):
         locked_str = (
           "--- User-selected diagnostic overrides ---\n"
-          f"{json.dumps(extra_context.get('user_locked_actions', {}), ensure_ascii=False, default=str)}\n\n"
+          f"{_jdumps(extra_context.get('user_locked_actions', {}), ensure_ascii=False, default=str)}\n\n"
         )
       extra_blob = (
         locked_str
-        + f"--- Plate risk summary ---\n{json.dumps(extra_context.get('risks', {}), ensure_ascii=False, default=str)}\n\n"
-        + f"--- Plate split suggestions ---\n{json.dumps(extra_context.get('split_plan', []), ensure_ascii=False, default=str)}\n\n"
-        + f"--- Hardware compatibility notes ---\n{json.dumps(extra_context.get('safety', []), ensure_ascii=False)}\n\n"
-        + f"--- Orientation suggestions ---\n{json.dumps(extra_context.get('orientation', []), ensure_ascii=False)}\n\n"
+        + f"--- Plate risk summary ---\n{_jdumps(extra_context.get('risks', {}), ensure_ascii=False, default=str)}\n\n"
+        + f"--- Plate split suggestions ---\n{_jdumps(extra_context.get('split_plan', []), ensure_ascii=False, default=str)}\n\n"
+        + f"--- Hardware compatibility notes ---\n{_jdumps(extra_context.get('safety', []), ensure_ascii=False)}\n\n"
+        + f"--- Orientation suggestions ---\n{_jdumps(extra_context.get('orientation', []), ensure_ascii=False)}\n\n"
         + (
-          f"--- Latest sliced G-code metrics ---\n{json.dumps(extra_context.get('gcode_audit', {}), ensure_ascii=False, default=str)}\n\n"
+          f"--- Latest sliced G-code metrics ---\n{_jdumps(extra_context.get('gcode_audit', {}), ensure_ascii=False, default=str)}\n\n"
           if extra_context.get("gcode_audit") else ""
         )
       )
     user_prompt = (
       f"Requested optimization mode: {goal_modes}\n"
       f"User notes: {custom or 'Derive slicing parameters from 3D mesh geometry and hardware limits.'}\n\n"
-      f"Printer hardware limits:\n{json.dumps(machine_limits, indent=2, ensure_ascii=False, default=str)}\n\n"
-      f"Printer kinematics:\n{json.dumps(kinematics, indent=2, ensure_ascii=False, default=str)}\n\n"
-      f"Active filament:\n{json.dumps(filament_info, indent=2, ensure_ascii=False, default=str)}\n\n"
-      f"Plate geometry summary:\n{json.dumps(truncate_geometry_for_ai(geometry_info), indent=2, ensure_ascii=False, default=str)}\n\n"
-      f"Per-object 3D morphology metrics:\n{json.dumps(per_object[:8], indent=2, ensure_ascii=False, default=str)}\n\n"
-      f"Multi-object conflicts:\n{json.dumps(conflicts, indent=2, ensure_ascii=False)}\n\n"
+      f"Printer hardware limits:\n{_jdumps(machine_limits, indent=2, ensure_ascii=False, default=str)}\n\n"
+      f"Printer kinematics:\n{_jdumps(kinematics, indent=2, ensure_ascii=False, default=str)}\n\n"
+      f"Active filament:\n{_jdumps(filament_info, indent=2, ensure_ascii=False, default=str)}\n\n"
+      f"Plate geometry summary:\n{_jdumps(truncate_geometry_for_ai(geometry_info), indent=2, ensure_ascii=False, default=str)}\n\n"
+      f"Per-object 3D morphology metrics:\n{_jdumps(per_object[:8], indent=2, ensure_ascii=False, default=str)}\n\n"
+      f"Multi-object conflicts:\n{_jdumps(conflicts, indent=2, ensure_ascii=False)}\n\n"
       + extra_blob
-      + f"Current slicer process profile:\n{json.dumps(redacted_process, indent=2, ensure_ascii=False, default=str)}\n\n"
+      + f"Current slicer process profile:\n{_jdumps(redacted_process, indent=2, ensure_ascii=False, default=str)}\n\n"
       "Provide `geometry_diagnosis` and `parameters` as JSON for this plate."
     )
     gen_config: Dict[str, Any] = {"responseMimeType": "application/json", "responseSchema": self._response_schema()}
@@ -5872,6 +5941,7 @@ class PresetManager:
     list_valued_keys: Optional[List[str]] = None,
     compatible_printers: Optional[List[str]] = None,
     include_compatible_printers: bool = False,
+    base_snapshot: Optional[Dict[str, Any]] = None,
   ) -> None:
     os.makedirs(os.path.dirname(file_path), exist_ok=True)
     existing: Dict[str, Any] = {}
@@ -5902,6 +5972,10 @@ class PresetManager:
     }
     if (include_compatible_printers or not valid_inherits) and compatible_printers:
       payload["compatible_printers"] = list(compatible_printers)
+    if (not valid_inherits or include_compatible_printers) and isinstance(base_snapshot, dict):
+      seed_raw = {k: str(v) for k, v in base_snapshot.items() if k in ORCA_PARAMETER_CATALOG and k not in FILAMENT_ONLY_KEYS and v is not None and str(v).strip() != ""}
+      if seed_raw:
+        payload.update(cls._format_params_for_target(seed_raw, existing_payload=existing, list_valued_keys=list_valued_keys))
     formatted = cls._format_params_for_target(sanitized, existing_payload=existing, list_valued_keys=list_valued_keys)
     payload.update(formatted)
     payload["name"] = clean_name
@@ -5945,6 +6019,7 @@ class PresetManager:
     compatible_printers: Optional[List[str]] = None,
     base_process_file: str = "",
     sanitized: Optional[Dict[str, str]] = None,
+    base_snapshot: Optional[Dict[str, Any]] = None,
   ) -> Tuple[int, bool, List[str]]:
     reloaded = 0
     diag_errors: List[str] = []
@@ -6042,6 +6117,10 @@ class PresetManager:
               os.remove(os.path.join(pdir, f"{clean_name}.json"))
           except Exception:
             pass
+    if isinstance(base_snapshot, dict):
+      for _sk, _sv in base_snapshot.items():
+        if _sk in ORCA_PARAMETER_CATALOG and _sk not in FILAMENT_ONLY_KEYS and _sv is not None and str(_sv).strip() != "":
+          base_dict[_sk] = str(_sv)
     common_name = "fdm_process_gemini_common"
     common_payload: Dict[str, Any] = {"type": "process", "name": common_name, "from": "system", "instantiation": "false"}
     common_payload.update(base_dict)
@@ -6428,7 +6507,7 @@ class PresetManager:
             file_path=u_file_path, clean_name=tname, system_inherits=system_inherits,
             base_id=base_id, orca_version=orca_version, sanitized=sanitized,
             list_valued_keys=list_valued_keys, compatible_printers=compat_printers,
-            include_compatible_printers=need_explicit_compat,
+            include_compatible_printers=need_explicit_compat, base_snapshot=process_snapshot,
           )
           written_user_files.append(u_file_path)
         except Exception:
@@ -6491,7 +6570,7 @@ class PresetManager:
       bundle_id=bundle_id, user_roots=user_roots, clean_name=clean_name,
       system_inherits=system_inherits, base_id=base_id, orca_version=orca_version,
       printer_name=printer_name, compatible_printers=compat_printers,
-      base_process_file=base_process_file, sanitized=sanitized,
+      base_process_file=base_process_file, sanitized=sanitized, base_snapshot=process_snapshot,
     )
     verified = cls._verify_applied(sanitized, process_snapshot)
     curr_name = cls._current_process_name()
@@ -6690,7 +6769,7 @@ class MemoryBundleManager:
   @classmethod
   def import_bundle(cls, raw_text: str) -> Tuple[bool, str]:
     try:
-      parsed = json.loads(str(raw_text or "").strip())
+      parsed = _jloads(str(raw_text or "").strip())
     except Exception as exc:
       return False, _L(f"JSON inválido para importação: {exc}", f"Invalid memory bundle JSON: {exc}")
     if not isinstance(parsed, dict):
@@ -6846,6 +6925,8 @@ button.save-btn { width: 100%; background: linear-gradient(135deg, #1d4ed8 0%, #
     .status.ok { background: #064e3b; color: #d1fae5; border-color: #10b981; }
     .status.warn { background: #451a03; color: #fef3c7; border-color: #d97706; }
     .hint { color: #94a3b8; }
+    .local-ai-box { background: #1a1e26 !important; border-color: #475569 !important; color: #e5e7eb; }
+    .toggle-btn { background: #2d3340; border-color: #475569; color: #e5e7eb; }
 }
 </style>
 </head>
@@ -6881,7 +6962,7 @@ button.save-btn { width: 100%; background: linear-gradient(135deg, #1d4ed8 0%, #
         <button type="button" class="toggle-btn" id="btnToggleKey" title="Mostrar ou ocultar chave">👁️</button>
     </div>
     <div class="hint" id="vaultHint">Cofre Multi-IA ativo: você pode salvar uma chave para cada provedor (Gemini, ChatGPT e Qwen) sem perder as anteriores ao alternar.</div>
-    <div id="localAiUrlBox" style="display:none; margin-top:6px; padding:8px; border:1px dashed #94a3b8; border-radius:6px; background:#f8fafc;">
+    <div id="localAiUrlBox" class="local-ai-box" style="display:none; margin-top:6px; padding:8px; border:1px dashed #94a3b8; border-radius:6px; background:#f8fafc;">
         <label id="cfgLblLocalUrl" style="margin-bottom:3px;">🔌 Local OpenAI-Compatible Endpoint (Ollama / llama.cpp / LM Studio):</label>
         <input type="text" id="cfgLocalUrl" value="http://127.0.0.1:11434/v1/chat/completions" placeholder="http://127.0.0.1:8080/v1/chat/completions" style="margin-bottom:5px;">
         <div style="display:flex; gap:5px; flex-wrap:wrap; margin-bottom:4px;">
@@ -7262,7 +7343,7 @@ if (_btnTestLocal) _btnTestLocal.addEventListener("click", async () => {
             if (msg) { msg.style.color = "#d97706"; msg.textContent = "✅ Connected, 0 models listed. Type model name in Custom model."; }
         }
     } catch (e) {
-        if (msg) { msg.style.color = "#dc2626"; msg.textContent = "⚠️ Could not reach " + mUrl + " (" + (e.message || e) + ")"; }
+        if (msg) { msg.style.color = "#f59e0b"; msg.textContent = "⚠️ WebView CORS blocked probe (" + (e.message || e) + "). Normal in OrcaSlicer — Python connects directly! Type your model in Custom model & Save, or set OLLAMA_ORIGINS=* to list models here."; }
     }
 });
 
@@ -7771,7 +7852,17 @@ PANEL_HTML_TEMPLATE = r"""<!DOCTYPE html>
 <div><label style="font-size:10px; color:var(--muted);">Temp. torre (°C)</label><input type="number" id="calTemp" min="0" value="0"></div>
 <div><label style="font-size:10px; color:var(--muted);">Flow ratio</label><input type="number" id="calFlow" step="0.001" min="0" value="0"></div>
 </div>
-<div style="margin-top:6px;"><label style="font-size:10px; color:var(--muted);">Retração (mm)</label><input type="number" id="calRetraction" step="0.05" min="0" value="0"></div>
+<div class="grid-2" style="margin-top:6px;">
+<div><label style="font-size:10px; color:var(--muted);">Retração (mm)</label><input type="number" id="calRetraction" step="0.05" min="0" value="0"></div>
+<div><label style="font-size:10px; color:var(--muted);">Pressure Advance (PA)</label><input type="number" id="calPA" step="0.002" min="0" max="1.2" value="0" placeholder="0.032"></div>
+</div>
+<div id="paAdvisorBox" style="border:1px dashed var(--border); border-radius:6px; padding:6px 8px; margin-top:6px; background:var(--card); font-size:10.5px;">
+<div style="display:flex; justify-content:space-between; align-items:center; gap:6px;">
+<strong style="color:var(--primary);">⚡ Pressure Advance &amp; Adaptive PA Advisor</strong>
+<button type="button" class="secondary-btn" id="btnCalcPA" style="padding:2px 7px; font-size:10px;">Estimate PA</button>
+</div>
+<div id="paAdvisorOut" style="color:var(--muted); margin-top:4px; line-height:1.45;">Click Estimate PA to compute baseline &amp; Adaptive PA (Quality / Balanced / Fast) for your active printer, nozzle &amp; filament.</div>
+</div>
 <button class="secondary-btn" id="btnApplyCalibration" style="margin-top:6px; width:100%;">🧪 Aplicar calibração ao preset de filamento</button>
 <div id="calibrationStatusBox" class="conn-card ok" style="display:none; margin-top:6px; line-height:1.45;"></div>
 <div class="grid-2" style="margin-top:10px;">
@@ -8302,7 +8393,7 @@ if (slicerState && slicerState.process) Object.assign(slicerState.process, appli
 const activeBadge = document.getElementById("resultsAppliedBadge");
 if (activeBadge) {
 activeBadge.style.display = "inline-flex";
-activeBadge.textContent = "✅ " + Object.keys(appliedParams).length + " parâmetros ativos no perfil";
+activeBadge.textContent = "✅ " + Object.keys(appliedParams).length + tDyn2("active_params");
 }
 document.querySelectorAll("#diffBody tr").forEach(tr => {
 const chk = tr.querySelector(".param-chk");
@@ -8311,7 +8402,7 @@ if (chk && newTd && chk.dataset.key && (chk.dataset.key in appliedParams)) {
 if (!newTd.querySelector(".applied-pill")) {
 const pill = document.createElement("span");
 pill.className = "applied-pill";
-pill.textContent = "✓ Ativo";
+pill.textContent = (String(window._activeLang||"").toLowerCase().startsWith("pt") ? "✓ Ativo" : "✓ Active");
 newTd.appendChild(pill);
 }
 }
@@ -9746,14 +9837,39 @@ startPolling();
 notifyPlugin({ type: "diagnose_photo", image: photoBase64, mime: photoMime, model: getConfiguredModel() });
 });
 document.getElementById("btnMergeDiagnosis").addEventListener("click", mergeDiagnosis);
+
+const _btnCalcPA = document.getElementById("btnCalcPA");
+if (_btnCalcPA) _btnCalcPA.addEventListener("click", () => {
+const kin = (slicerState && slicerState.kinematics) || {};
+const fil = (slicerState && slicerState.filament) || {};
+const proc = (slicerState && slicerState.process) || {};
+const dd = kin.is_direct_drive !== false;
+const noz = parseFloat(kin.nozzle_diameter || 0.4) || 0.4;
+const ftype = String(fil.filament_type || "PLA").toUpperCase();
+let base = dd ? 0.032 : 0.35;
+if (ftype.includes("PETG")) base = dd ? 0.045 : 0.45;
+else if (ftype.includes("ABS") || ftype.includes("ASA")) base = dd ? 0.036 : 0.38;
+else if (ftype.includes("TPU")) base = dd ? 0.080 : 0.65;
+else if (ftype.includes("PA") || ftype.includes("NYLON") || ftype.includes("CF")) base = dd ? 0.028 : 0.32;
+base = +(base * Math.pow(0.4 / noz, 1.35)).toFixed(3);
+const paQ = +(base * 0.90).toFixed(3), paB = base, paF = +(base * 1.12).toFixed(3);
+const acc = Math.round(parseFloat(proc.default_acceleration || kin.hardware_max_accel_limit || 5000) || 5000);
+const spd = Math.round(parseFloat(proc.outer_wall_speed || 150) || 150);
+const inp = document.getElementById("calPA");
+if (inp && !(parseFloat(inp.value || "0") > 0)) inp.value = String(paB);
+const out = document.getElementById("paAdvisorOut");
+if (out) out.innerHTML = "<b>" + ftype + " · " + noz + "mm · " + (dd ? "Direct Drive" : "Bowden") + "</b><br>Base PA: <b>" + paB + "</b> · Adaptive PA table → Quality (" + Math.max(40, Math.round(spd * 0.5)) + "mm/s): <b>" + paQ + "</b> | Balanced (" + spd + "mm/s): <b>" + paB + "</b> | Fast (" + Math.round(spd * 1.4) + "mm/s @ " + acc + "mm/s²): <b>" + paF + "</b>";
+});
 document.getElementById("btnApplyCalibration").addEventListener("click", () => {
 const values = {};
 const t = parseFloat(document.getElementById("calTemp").value || "0");
 const f = parseFloat(document.getElementById("calFlow").value || "0");
 const r = parseFloat(document.getElementById("calRetraction").value || "0");
+const pa = parseFloat((document.getElementById("calPA") && document.getElementById("calPA").value) || "0");
 if (t > 0) values.nozzle_temperature = t;
 if (f > 0) values.filament_flow_ratio = f;
 if (r > 0) values.filament_retraction_length = r;
+if (pa > 0) { values.pressure_advance = pa; values.enable_pressure_advance = "1"; }
 const calBox = document.getElementById("calibrationStatusBox");
 if (!Object.keys(values).length) {
 if (calBox) { calBox.className = "conn-card warn"; calBox.style.display = "block"; calBox.textContent = tDyn2("cal_need"); }
@@ -11676,7 +11792,7 @@ class OptimizerUIController:
       cfg = SharedConfigStore.load(capability_owner)
       if capability_owner is not None and hasattr(capability_owner, "save_config"):
         try:
-          capability_owner.save_config(json.dumps(cfg, ensure_ascii=False))
+          capability_owner.save_config(_jdumps(cfg, ensure_ascii=False))
         except Exception:
           pass
       cfg_json = escape_json_for_html(cfg)
@@ -11850,7 +11966,7 @@ class OptimizerUIController:
   def handle_web_message(cls, capability_owner: Any, raw_data: Any, post_fn: Callable[[Dict[str, Any]], None]) -> None:
     if isinstance(raw_data, str):
       try:
-        data = json.loads(raw_data)
+        data = _jloads(raw_data)
       except Exception:
         return
     elif isinstance(raw_data, dict):
@@ -12021,7 +12137,7 @@ class OptimizerUIController:
       mime = str(data.get("mime", "image/jpeg"))
       if not cls._last_process_snapshot:
         cls.capture_snapshots()
-      context = json.dumps(
+      context = _jdumps(
         {
           "processo_atual": {k: v for k, v in cls._last_process_snapshot.items() if k in ORCA_PARAMETER_CATALOG},
           "pecas": cls._last_per_object,
@@ -12622,7 +12738,7 @@ class GeminiSlicingPipelineCapability(_SlicingBase):
       if hasattr(self, "get_config"):
         try:
           raw_cfg = self.get_config()
-          parsed = json.loads(raw_cfg) if isinstance(raw_cfg, str) and raw_cfg.strip() else (raw_cfg if isinstance(raw_cfg, dict) else {})
+          parsed = _jloads(raw_cfg) if isinstance(raw_cfg, str) and raw_cfg.strip() else (raw_cfg if isinstance(raw_cfg, dict) else {})
           if isinstance(parsed, dict):
             cfg.update(parsed)
         except Exception:
@@ -12792,7 +12908,7 @@ def main():
   rec_out = OutcomeMemory.record("PLA", "Bambu Lab A1 0.4 nozzle", 5, "", validated_params={"wall_loops": "3"}, real_minutes=75.0, estimated_minutes=70.0)
   assert rec_out.get("last_ratings") and BenchMemory.get_time_factor("Bambu Lab A1 0.4 nozzle") >= 1.01, "Fator de tempo aprendido (N4) e Sparkline (N2) devem funcionar!"
   bundle_exp = MemoryBundleManager.export_bundle()
-  ok_imp, _ = MemoryBundleManager.import_bundle(json.dumps(bundle_exp))
+  ok_imp, _ = MemoryBundleManager.import_bundle(_jdumps(bundle_exp))
   assert ok_imp, "Exportação/Importação unificada com SHA-256 (N3) deve validar integridade!"
   print("5. Recursos v1.1.3 (Sessão por Placa, Seam Advisor, Fator de Tempo, Sparkline e Backup SHA-256) validados.")
 
