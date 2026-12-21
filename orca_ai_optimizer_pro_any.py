@@ -5,16 +5,18 @@
 # name = "Orca AI Optimizer Pro"
 # description = "Automatically optimizes your print settings for every 3D model using offline 3D geometry physics and Multi-AI (Gemini, ChatGPT, Qwen, Grok, Claude, Ollama) while strictly respecting your printer hardware limits. Includes post-slice G-code quality audits, 3 instant print scenarios (Fast / Balanced / Max Quality), XY fit tolerance control, photo defect diagnosis, print cost & pricing calculator, and 23 languages."
 # author = "sevenlabs3d"
-# version = "2.2.0"
+# version = "2.3.0"
 # ///
 """
-Orca AI Optimizer Pro — v2.2.0 (23 Languages)
+Orca AI Optimizer Pro — v2.3.0 (23 Languages)
 
 Multi-AI (Gemini, ChatGPT, Qwen, Grok, Claude, Ollama) + Offline 3D Physics Optimizer
 for OrcaSlicer 2.5+ (Script / Page / Slicing Pipeline).
 """
 import base64
 import copy
+import encodings.cp437 as _cp437  # noqa: F401
+import xml.etree.ElementTree as _ET  # noqa: F401
 import glob
 import struct
 import zlib
@@ -60,7 +62,7 @@ try:
 except ImportError:
   np = None
 
-PLUGIN_VERSION = "2.2.0"
+PLUGIN_VERSION = "2.3.0"
 
 def _is_pt_lang() -> bool:
   """Resolve active UI language (plugin ui_language first, then OrcaSlicer app_language)."""
@@ -145,6 +147,8 @@ PRINTER_POWER_CATALOG_W: List[Tuple[str, float, str]] = [
   ("h2d", 220.0, "Bambu Lab H2D (~220W avg PLA)"),
   ("h2c", 230.0, "Bambu Lab H2C (~230W avg PLA)"),
   ("x2d", 230.0, "Bambu Lab X2D (~230W avg PLA)"),
+  ("kobra 4 max", 240.0, "Anycubic Kobra 4 Max (~240W avg PLA)"),
+  ("kobra 4", 135.0, "Anycubic Kobra 4 (~135W avg PLA)"),
   ("kobra 3 max", 240.0, "Anycubic Kobra 3 Max (~240W avg PLA)"),
   ("kobra x", 130.0, "Anycubic Kobra X (~130W avg PLA)"),
   ("kobra 3", 135.0, "Anycubic Kobra 3 (~135W avg PLA)"),
@@ -170,7 +174,7 @@ PRINTER_POWER_CATALOG_W: List[Tuple[str, float, str]] = [
 ]
 
 ANEEL_UTILITY_TARIFFS_BRL: List[Dict[str, Any]] = [
-  {"id": "custom", "name": "✏️ Manual (Valor da sua conta de luz)", "kwh_brl": 0.95},
+  {"id": "custom", "name": "Manual (Valor da sua conta de luz)", "kwh_brl": 0.95},
   {"id": "enel_rj", "name": "Enel RJ (B1 + tributos est.)", "kwh_brl": 1.28},
   {"id": "light_rj", "name": "Light RJ (B1 + tributos est.)", "kwh_brl": 1.18},
   {"id": "enel_sp", "name": "Enel SP (B1 + tributos est.)", "kwh_brl": 0.89},
@@ -1774,7 +1778,7 @@ class PrinterKinematicsAnalyzer:
     printer_name = str((printer_info or {}).get("preset_name", "Generic Printer"))
     nozzle_diam = safe_float((printer_info or {}).get("nozzle_diameter"), 0.4)
     p_lower = printer_name.lower()
-    is_modern_anycubic = any(k in p_lower for k in ["kobra 3", "kobra x", "kobra s1"])
+    is_modern_anycubic = any(k in p_lower for k in ["kobra 4", "kobra 3", "kobra x", "kobra s1"])
     is_delta = any(k in p_lower for k in ["flsun", "v400", "superracer", "delta", "kossel", "t1", "s1"])
     is_corexz = "corexz" in p_lower or "ender-3 v3" in p_lower or "ender 3 v3" in p_lower
     is_bed_slinger = (not is_modern_anycubic) and (
@@ -6939,12 +6943,12 @@ button.save-btn { width: 100%; background: linear-gradient(135deg, #1d4ed8 0%, #
         <div>
             <label id="cfgLblProv">Provedor de IA Ativo:</label>
             <select id="cfgProvider">
-                <option value="gemini">✨ Google Gemini (Gratuito / Pago)</option>
-                <option value="openai">🧠 OpenAI — ChatGPT (GPT-4o / o3-mini)</option>
-                <option value="qwen">🚀 Alibaba Qwen IA (Qwen-Plus / Qwen-Max / VL)</option>
-                <option value="claude">🟣 Anthropic Claude (Sonnet 4.5 / 3.7 / Haiku)</option>
-                <option value="ollama">🦙 Local AI: Ollama / llama.cpp / LM Studio (Offline)</option>
-                <option value="grok">⚡ xAI Grok (Grok 3 / Grok 4 / Vision)</option>
+                <option value="gemini">Google Gemini (Gratuito / Pago)</option>
+                <option value="openai">OpenAI — ChatGPT (GPT-4o / o3-mini)</option>
+                <option value="qwen">Alibaba Qwen IA (Qwen-Plus / Qwen-Max / VL)</option>
+                <option value="claude">Anthropic Claude (Sonnet 4.5 / 3.7 / Haiku)</option>
+                <option value="ollama">Local AI: Ollama / llama.cpp / LM Studio (Offline)</option>
+                <option value="grok">xAI Grok (Grok 3 / Grok 4 / Vision)</option>
             </select>
         </div>
         <div>
@@ -6998,7 +7002,7 @@ button.save-btn { width: 100%; background: linear-gradient(135deg, #1d4ed8 0%, #
     <label id="cfgLblActiveMode">Choose how Optimizer stays active:</label>
     <label id="cfgLblLang">🌐 Idioma / Language:</label>
     <select id="cfgUiLanguage">
-        <option value="auto">🌐 Auto (Detect from OS / Browser)</option>
+        <option value="auto">Auto (Detect from OS / Browser)</option>
         <option value="en">🇺🇸 English</option>
         <option value="pt_BR">🇧🇷 Português (Brasil)</option>
         <option value="es">🇪🇸 Español</option>
@@ -7025,8 +7029,8 @@ button.save-btn { width: 100%; background: linear-gradient(135deg, #1d4ed8 0%, #
     </select>
     <label id="cfgLblMode">Modo de Abertura no OrcaSlicer:</label>
     <select id="cfgUiAccessMode">
-        <option value="dock">📌 Barra Lateral (abre automaticamente na aba Preparar/Visualizar)</option>
-        <option value="page">🗂️ Botão Superior (aba "✨ Orca AI Optimizer Pro" na barra superior)</option>
+        <option value="dock">Barra Lateral (abre automaticamente na aba Preparar/Visualizar)</option>
+        <option value="page">Botão Superior (aba "Orca AI Optimizer Pro" na barra superior)</option>
     </select>
     <div class="hint">Ao escolher Barra Lateral, ela é aberta automaticamente junto com a aba Preparar e o botão da barra superior é ocultado. Trocar para Botão Superior exige reiniciar o OrcaSlicer (o plugin avisará).</div>
 </div>
@@ -7034,13 +7038,13 @@ button.save-btn { width: 100%; background: linear-gradient(135deg, #1d4ed8 0%, #
     <div class="section-title" id="cfgSec3">3. 🛠️ Padrões de Engenharia, Gravação e Segurança da Máquina</div>
     <label id="cfgLblGoals">Objetivos de Engenharia pré-selecionados por padrão ao abrir:</label>
     <select id="cfgDefaultGoals">
-        <option value="Auto-Adaptativo por Geometria (Sem Viés)">🎯 Auto-Adaptativo por Geometria 3D (Sem Viés — Recomendado)</option>
-        <option value="Acabamento Impecável + Ultra Resistência + Suportes Cirúrgicos">💎 Acabamento + 🛡️ Resistência + 🌲 Suportes</option>
-        <option value="Acabamento Impecável + Ultra Resistência">💎 Acabamento + 🛡️ Resistência</option>
-        <option value="Acabamento Impecável + Ultra Resistência + Suportes Cirúrgicos + Purga AMS">✨ Combo Completo (+ Purga AMS)</option>
-        <option value="Acabamento Impecável">💎 Somente Acabamento Impecável</option>
-        <option value="Ultra Resistência">🛡️ Somente Ultra Resistência</option>
-        <option value="Balanço Rápido">⚖️ Balanço Rápido (Produtividade)</option>
+        <option value="Auto-Adaptativo por Geometria (Sem Viés)">Auto-Adaptativo por Geometria 3D (Sem Viés — Recomendado)</option>
+        <option value="Acabamento Impecável + Ultra Resistência + Suportes Cirúrgicos">Acabamento + Resistência + Suportes</option>
+        <option value="Acabamento Impecável + Ultra Resistência">Acabamento + Resistência</option>
+        <option value="Acabamento Impecável + Ultra Resistência + Suportes Cirúrgicos + Purga AMS">Combo Completo (+ Purga AMS)</option>
+        <option value="Acabamento Impecável">Somente Acabamento Impecável</option>
+        <option value="Ultra Resistência">Somente Ultra Resistência</option>
+        <option value="Balanço Rápido">Balanço Rápido (Produtividade)</option>
     </select>
     <label id="cfgLblMargin">Margem de Segurança sobre os Limites de Velocidade/Aceleração do JSON da Impressora:</label>
     <select id="cfgSafetyMargin">
@@ -7060,8 +7064,8 @@ button.save-btn { width: 100%; background: linear-gradient(135deg, #1d4ed8 0%, #
     </div>
     <label id="cfgLblApplyMode" style="margin-top:6px;">⚡ Apply Mode (how settings are applied to OrcaSlicer):</label>
     <select id="cfgApplyMode">
-        <option value="live_memory">⚡ Edit Active Profile Live in Memory (Recommended — 1-click Undo, save via disk icon)</option>
-        <option value="new_profile">📁 Create Separate '_Gemini_Ativo' Profile on Disk (Classic v2.0 mode)</option>
+        <option value="live_memory">Edit Active Profile Live in Memory (Recommended — 1-click Undo, save via disk icon)</option>
+        <option value="new_profile">Create Separate '_Gemini_Ativo' Profile on Disk (Classic v2.0 mode)</option>
     </select>
     <label class="chk-label" style="margin-top:4px;">
         <input type="checkbox" id="cfgForcePatch" checked>
@@ -7436,7 +7440,7 @@ PANEL_HTML_TEMPLATE = r"""<!DOCTYPE html>
 <head>
 <meta charset="UTF-8">
 <title>Orca AI Optimizer Pro v__PLUGIN_VERSION__</title>
-<style>:root{--bg:var(--orca-bg,#f8fafc);--fg:var(--orca-fg,#0f172a);--text:var(--orca-fg,#0f172a);--muted:#475569;--border:#cbd5e1;--card-bg:#ffffff;--card:#ffffff;--primary:#059669;--primary-hover:#047857;--success:#059669;--warn:#d97706;--danger:#dc2626;}*{box-sizing:border-box;margin:0;padding:0;font-family:var(--orca-font,system-ui,sans-serif);}body{background:var(--bg);color:var(--fg);padding:14px;font-size:12.5px;line-height:1.45;max-width:1120px;margin:0 auto;}.header{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:12px;padding-bottom:8px;border-bottom:1px solid var(--border);flex-wrap:wrap;}.header h2{font-size:15px;font-weight:700;color:var(--fg);}.header-right{display:flex;align-items:center;gap:6px;}.badge{font-size:10px;background:linear-gradient(135deg,#1d4ed8,#047857);color:#ffffff;padding:3px 9px;border-radius:12px;font-weight:700;}.step{background:var(--card-bg);color:#0f172a;border:1px solid var(--border);border-radius:8px;padding:10px 12px;margin-bottom:10px;box-shadow:0 1px 2px rgba(15,23,42,0.04);}.step-title{font-size:10.5px;text-transform:uppercase;letter-spacing:0.5px;color:#334155;margin-bottom:8px;font-weight:800;display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;}.sync-row{display:flex;gap:8px;align-items:center;margin-bottom:8px;flex-wrap:wrap;}button.secondary-btn{background:#f1f5f9;border:1px solid #94a3b8;color:#0f172a;font-weight:600;padding:6px 10px;border-radius:6px;font-size:11px;cursor:pointer;}button.secondary-btn:hover{background:#e2e8f0;}button.secondary-btn:disabled{opacity:0.6;cursor:not-allowed;}.sync-status{font-size:11.5px;color:#334155;font-weight:600;}.sync-status.loading{color:#b45309;font-weight:700;}.sync-status.done{color:#047857;font-weight:700;}.sync-status.error{color:#b91c1c;font-weight:700;}.score-banner{display:flex;align-items:center;gap:10px;margin-bottom:8px;padding:8px 10px;background:#f1f5f9;color:#0f172a;border-radius:6px;border:1px solid #cbd5e1;}.score-circle{width:42px;height:42px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-weight:800;background:#ffffff;border:2.5px solid #059669;color:#065f46;flex-shrink:0;}.score-list{font-size:11.5px;color:#0f172a;font-weight:500;list-style:none;width:100%;}.conn-card{padding:8px 10px;border-radius:6px;font-size:11.5px;margin-bottom:8px;border:1.5px solid var(--border);font-weight:500;}.conn-card.ok{background:#ecfdf5;border-color:#059669;color:#064e3b;}.conn-card.warn{background:#fffbeb;border-color:#d97706;color:#78350f;}.diff-table{width:100%;border-collapse:collapse;margin-top:6px;font-size:11px;color:#0f172a;}.diff-table th,.diff-table td{padding:5px 4px;text-align:left;border-bottom:1px solid #cbd5e1;vertical-align:top;color:#0f172a;}.diff-table th{color:#334155;font-size:10.5px;font-weight:700;}.val-old{color:#64748b;text-decoration:line-through;}.val-new{color:#047857;font-weight:700;}.telemetry-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(165px,1fr));gap:6px;font-size:11.5px;}.tele-card{background:#f8fafc;border:1px solid #cbd5e1;border-radius:5px;padding:6px 8px;color:#0f172a;}.tele-label{font-size:9.5px;color:#475569;font-weight:600;display:block;}.tele-val{font-weight:700;font-size:11px;color:#0f172a;}.modes-flex{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px;}.mode-pill{background:#f1f5f9;border:1px solid #94a3b8;color:#0f172a;font-size:11px;font-weight:500;padding:5px 10px;border-radius:14px;cursor:pointer;user-select:none;}.mode-pill.active{background:linear-gradient(135deg,#1d4ed8,#047857);color:#ffffff;border-color:#047857;font-weight:700;}textarea,input[type="number"],input[type="password"],input[type="text"],input[type="file"],select{width:100%;background:#ffffff;border:1px solid #94a3b8;color:#0f172a;font-weight:500;padding:7px 8px;border-radius:5px;font-size:11.5px;}.actions-vertical{display:flex;flex-direction:column;gap:8px;}button.hero-btn,button.local-btn{width:100%;border:none;border-radius:8px;padding:11px 14px;font-weight:700;cursor:pointer;display:flex;flex-direction:column;gap:2px;align-items:center;justify-content:center;}button.hero-btn{background:linear-gradient(135deg,#1d4ed8 0%,#047857 100%);color:#ffffff;}button.hero-btn:disabled,button.local-btn:disabled{opacity:0.6;cursor:not-allowed;}button.local-btn{background:#f1f5f9;color:#0f172a;border:1px solid #94a3b8;}button.local-btn:hover{background:#e2e8f0;}.hero-sub{font-size:10px;font-weight:400;opacity:0.92;}.status-msg{margin-bottom:10px;padding:8px 10px;border-radius:5px;font-size:11.5px;font-weight:600;display:none;}.status-msg.success{background:#d1fae5;border:1.5px solid #059669;color:#064e3b;}.status-msg.error{background:#fee2e2;border:1.5px solid #dc2626;color:#7f1d1d;}.highlight-card{background:#ecfdf5;border-left:4px solid #059669;color:#064e3b;font-weight:500;padding:8px 10px;border-radius:0 4px 4px 0;font-size:11.5px;margin-bottom:8px;}.cat-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:5px;margin-bottom:8px;font-size:11px;}.cat-item{background:#f8fafc;color:#0f172a;padding:6px 8px;border-radius:4px;border:1px solid #cbd5e1;}.tips-box{margin-top:8px;padding:8px 10px;background:#fffbeb;border:1.5px solid #d97706;color:#78350f;border-radius:5px;font-size:11px;list-style-position:inside;}.grid-2{display:grid;grid-template-columns:1fr 1fr;gap:6px;}.action-row{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:5px 0;border-bottom:1px dashed #cbd5e1;flex-wrap:wrap;}.action-row:last-child{border-bottom:none;}.action-text{flex:1;min-width:170px;font-size:11.5px;line-height:1.38;color:inherit;font-weight:600;}button.quick-action-btn{background:linear-gradient(135deg,#1d4ed8,#047857);color:#ffffff;border:1px solid #065f46;border-radius:5px;padding:5px 10px;font-size:10.5px;font-weight:700;cursor:pointer;white-space:nowrap;flex-shrink:0;transition:opacity 0.15s;}button.quick-action-btn:hover{opacity:0.92;}button.quick-action-btn:disabled{opacity:0.6;cursor:not-allowed;}.action-done-badge{display:inline-flex;align-items:center;gap:5px;background:#d1fae5;border:1.5px solid #059669;color:#064e3b;padding:4px 9px;border-radius:5px;font-size:11px;font-weight:700;}.dirty-badge{display:none;align-items:center;gap:4px;background:#fef3c7;border:1px solid #d97706;color:#92400e;padding:2px 8px;border-radius:10px;font-size:10px;font-weight:700;}.spark-wrap{display:flex;align-items:flex-end;gap:4px;height:34px;padding:4px 6px;background:#ffffff;border:1px solid #cbd5e1;border-radius:5px;margin-top:5px;}.spark-bar{flex:1;max-width:22px;border-radius:3px 3px 0 0;min-height:5px;position:relative;transition:height 0.2s;}@keyframes aiPulseGlow{0%{box-shadow:0 0 0 0 rgba(79,70,229,0.45);}70%{box-shadow:0 0 0 8px rgba(79,70,229,0);}100%{box-shadow:0 0 0 0 rgba(79,70,229,0);}}@keyframes aiProgressSlide{0%{background-position:0% 50%;}100%{background-position:200% 50%;}}.ai-cert-card{border-radius:8px;padding:10px 12px;margin-bottom:10px;border:2px solid #4f46e5;background:linear-gradient(135deg,#eef2ff 0%,#ecfdf5 100%);color:#0f172a;animation:aiPulseGlow 1.8s ease-out 2;}.ai-cert-card.physics-only{border-color:#0284c7;background:linear-gradient(135deg,#f0f9ff 0%,#f8fafc 100%);}.ai-cert-header{display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:8px;padding-bottom:6px;border-bottom:1px solid rgba(79,70,229,0.2);}.ai-cert-badge{display:inline-flex;align-items:center;gap:5px;background:linear-gradient(135deg,#4f46e5,#059669);color:#ffffff;font-size:10.5px;font-weight:800;padding:4px 10px;border-radius:14px;letter-spacing:0.3px;}.ai-cert-badge.physics{background:linear-gradient(135deg,#0284c7,#0f766e);}.ai-cert-meta{font-size:10.5px;font-weight:700;color:#312e81;}.ai-stage2-wait-bar{display:none;margin-bottom:8px;padding:8px 10px;border-radius:6px;background:#eff6ff;border:1.5px solid #3b82f6;color:#1e3a8a;font-size:11px;font-weight:700;}.ai-progress-track{height:5px;width:100%;border-radius:3px;margin-top:5px;background:linear-gradient(90deg,#3b82f6,#10b981,#6366f1,#3b82f6);background-size:200% 100%;animation:aiProgressSlide 1.6s linear infinite;}.kpi-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(125px,1fr));gap:6px;margin-bottom:8px;}.kpi-box{background:#ffffff;border:1px solid #cbd5e1;border-radius:6px;padding:6px 8px;text-align:center;}.kpi-lbl{font-size:9.5px;color:#475569;font-weight:700;text-transform:uppercase;display:block;}.kpi-val{font-size:13px;font-weight:800;color:#0f172a;margin-top:2px;display:block;}.kpi-val.up{color:#047857;}.kpi-val.ai{color:#4338ca;}.deltas-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(185px,1fr));gap:6px;margin-top:6px;}.delta-chip{background:#ffffff;border:1px solid #cbd5e1;border-left:3.5px solid #059669;border-radius:5px;padding:5px 8px;font-size:10.5px;display:flex;flex-direction:column;gap:2px;}.delta-chip.ai-origin{border-left-color:#4f46e5;background:#fafaf9;}.delta-chip-top{display:flex;justify-content:space-between;align-items:center;gap:4px;font-weight:700;color:#0f172a;}.delta-chip-vals{font-size:11px;display:flex;align-items:center;gap:5px;flex-wrap:wrap;}.origin-badge{display:inline-block;padding:1px 6px;border-radius:9px;font-size:9px;font-weight:800;letter-spacing:0.2px;vertical-align:middle;}.origin-badge.ai{background:#e0e7ff;color:#3730a3;border:1px solid #818cf8;}.origin-badge.physics{background:#e0f2fe;color:#075985;border:1px solid #7dd3fc;}.origin-badge.locked{background:#fef3c7;color:#92400e;border:1px solid #fcd34d;}.applied-pill{display:inline-block;background:#d1fae5;color:#065f46;border:1px solid #10b981;font-size:9px;font-weight:800;padding:1px 5px;border-radius:8px;margin-left:4px;}.row-changed{background:#f0fdf4;}.row-ai-refined{background:#eef2ff;}[data-theme="dark"]{--bg:#181b20;--card:#22262f;--border:#323846;--text:#e5e7eb;--muted:#9ca3af;--primary:#10b981;--primary-hover:#059669;--surface-soft:#1d2129;}[data-theme="dark"] body{background:var(--bg);color:var(--text);}[data-theme="dark"] .step,[data-theme="dark"] .tele-card,[data-theme="dark"] .cat-card,[data-theme="dark"] .kpi-box,[data-theme="dark"] .delta-chip,[data-theme="dark"] .scenario-card{background:var(--card) !important;border-color:var(--border) !important;color:var(--text) !important;}[data-theme="dark"] .step-title{color:#34d399;border-bottom-color:var(--border);}[data-theme="dark"] input,[data-theme="dark"] select,[data-theme="dark"] textarea{background:#14171c !important;color:#f3f4f6 !important;border-color:#3a4152 !important;}[data-theme="dark"] .secondary-btn{background:#2a303c;color:#e5e7eb;border-color:#3f4759;}[data-theme="dark"] .secondary-btn:hover{background:#343b4a;}[data-theme="dark"] .mode-pill{background:#262b36;color:#d1d5db;border-color:#3c4456;}[data-theme="dark"] .mode-pill.active{background:#065f46;color:#ecfdf5;border-color:#10b981;}[data-theme="dark"] .conn-card.ok{background:#064e3b;border-color:#10b981;color:#d1fae5;}[data-theme="dark"] .conn-card.warn{background:#451a03;border-color:#d97706;color:#fef3c7;}[data-theme="dark"] .highlight-card{background:#1c2430;border-color:#334155;color:#e2e8f0;}[data-theme="dark"] .ai-cert-card{background:linear-gradient(135deg,#0b2922 0%,#172033 100%);border-color:#10b981;color:#e5e7eb;}[data-theme="dark"] .diff-table th{background:#1b1f27;color:#9ca3af;border-color:var(--border);}[data-theme="dark"] .diff-table td{border-color:var(--border);color:#e5e7eb;}[data-theme="dark"] .sticky-tabs{background:rgba(24,27,32,0.96);border-color:var(--border);}[data-theme="dark"] .sticky-footer{background:rgba(24,27,32,0.97);border-top-color:#10b981;color:#e5e7eb;}[data-theme="dark"] .mp-table th{background:#1b1f27;color:#9ca3af;}[data-theme="dark"] .mp-table td{border-color:var(--border);}.sticky-tabs{position:sticky;top:0;z-index:40;display:flex;gap:4px;background:rgba(248,250,252,0.96);backdrop-filter:blur(6px);padding:5px 4px;margin:4px 0 8px 0;border-bottom:1.5px solid var(--border);}.nav-tab-btn{flex:1;border:1px solid var(--border,#cbd5e1);background:var(--card,#ffffff);color:var(--fg,#0f172a);border-radius:7px;padding:6px 6px;font-size:11px;font-weight:700;cursor:pointer;transition:all 0.15s ease;text-align:center;}.nav-tab-btn:hover{border-color:#059669;color:#047857;}[data-theme="dark"] .nav-tab-btn{background:#22262f;color:#d1d5db;border-color:#323846;}[data-theme="dark"] .nav-tab-btn:hover{border-color:#10b981;color:#34d399;}[data-theme="dark"] .tele-val{color:#f1f5f9 !important;}[data-theme="dark"] .tele-label{color:#94a3b8 !important;}[data-theme="dark"] .score-banner{background:#1e2430 !important;color:#f1f5f9 !important;border:1px solid #334155 !important;}[data-theme="dark"] .score-circle{background:#0f172a !important;color:#f1f5f9 !important;}[data-theme="dark"] .score-list{color:#e2e8f0 !important;}[data-theme="dark"] .cat-item{background:#1e2430 !important;color:#f1f5f9 !important;border-color:#334155 !important;}[data-theme="dark"] .kpi-lbl{color:#94a3b8 !important;}[data-theme="dark"] .kpi-val{color:#f1f5f9 !important;}[data-theme="dark"] .kpi-val.up{color:#34d399 !important;}[data-theme="dark"] .kpi-val.ai{color:#a5b4fc !important;}[data-theme="dark"] .delta-chip-top{color:#f1f5f9 !important;}[data-theme="dark"] .val-old{color:#94a3b8 !important;}[data-theme="dark"] .val-new{color:#34d399 !important;}[data-theme="dark"] .ai-cert-meta{color:#cbd5e1 !important;}[data-theme="dark"] .sync-status{color:#cbd5e1 !important;}[data-theme="dark"] .sync-status.done{color:#34d399 !important;}[data-theme="dark"] .sync-status.loading{color:#fbbf24 !important;}[data-theme="dark"] .sync-status.error{color:#f87171 !important;}[data-theme="dark"] .row-changed{background:rgba(16,185,129,0.12) !important;}[data-theme="dark"] .row-ai-refined{background:rgba(99,102,241,0.15) !important;}[data-theme="dark"] .spark-wrap{background:#1e2430 !important;border-color:#334155 !important;}[data-theme="dark"] button.local-btn{background:#262b36 !important;color:#f1f5f9 !important;border-color:#3f4759 !important;}[data-theme="dark"] button.local-btn:hover{background:#323947 !important;}[data-theme="dark"] .tips-box{background:#451a03 !important;border-color:#d97706 !important;color:#fef3c7 !important;}[data-theme="dark"] .status-msg.success{background:#064e3b !important;color:#d1fae5 !important;border-color:#10b981 !important;}[data-theme="dark"] .status-msg.error{background:#450a0a !important;color:#fecaca !important;border-color:#ef4444 !important;}[data-theme="dark"] .conn-card{background:#1e2430;color:#e2e8f0;border-color:#334155;}.nav-tab-btn.active{background:#059669 !important;color:#ffffff !important;border-color:#047857 !important;box-shadow:0 2px 6px rgba(5,150,105,0.32);}.tab-pane{display:none;}.tab-pane.active{display:block;}.scenario-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-bottom:8px;}.scenario-card{border:1.5px solid var(--border);border-radius:7px;padding:7px 6px;background:var(--card);cursor:pointer;transition:border-color 0.15s,transform 0.1s;text-align:center;}.scenario-card:hover{border-color:var(--primary);transform:translateY(-1px);}.scenario-card.recommended{border-color:var(--primary);box-shadow:0 0 0 1px rgba(16,185,129,0.25);}.scenario-title{font-size:11px;font-weight:800;color:var(--primary);margin-bottom:2px;}.scenario-meta{font-size:10px;font-weight:700;line-height:1.35;}.scenario-sub{font-size:9px;color:var(--muted);margin-top:2px;}.tol-row{display:flex;gap:5px;flex-wrap:wrap;align-items:center;margin-top:7px;padding-top:7px;border-top:1px dashed var(--border);}.tol-pill{font-size:10px;font-weight:700;padding:3px 8px;border-radius:999px;border:1px solid var(--border);background:var(--card);color:var(--muted);cursor:pointer;}.tol-pill.active{background:#0f766e;color:#fff;border-color:#0f766e;}.mp-table{width:100%;border-collapse:collapse;font-size:10.5px;margin-top:6px;}.mp-table th,.mp-table td{border:1px solid var(--border);padding:4px 5px;text-align:left;}.mp-table th{background:#f1f5f9;font-weight:700;font-size:9.5px;}.supply-item-row{display:flex;gap:4px;align-items:center;margin-bottom:4px;}.sticky-footer{position:sticky;bottom:0;z-index:45;display:none;align-items:center;justify-content:space-between;gap:6px;background:rgba(255,255,255,0.97);backdrop-filter:blur(6px);border-top:2px solid var(--primary);padding:7px 8px;margin-top:8px;box-shadow:0 -4px 12px rgba(0,0,0,0.08);border-radius:8px 8px 0 0;}</style>
+<style>:root{--bg:var(--orca-bg,#f8fafc);--fg:var(--orca-fg,#0f172a);--text:var(--orca-fg,#0f172a);--muted:#475569;--border:#cbd5e1;--card-bg:#ffffff;--card:#ffffff;--primary:#059669;--primary-hover:#047857;--success:#059669;--warn:#d97706;--danger:#dc2626;}*{box-sizing:border-box;margin:0;padding:0;font-family:var(--orca-font,system-ui,sans-serif);}body{background:var(--bg);color:var(--fg);padding:14px;font-size:12.5px;line-height:1.45;max-width:1120px;margin:0 auto;}.header{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:12px;padding-bottom:8px;border-bottom:1px solid var(--border);flex-wrap:wrap;}.header h2{font-size:15px;font-weight:700;color:var(--fg);}.header-right{display:flex;align-items:center;gap:6px;}.badge{font-size:10px;background:linear-gradient(135deg,#1d4ed8,#047857);color:#ffffff;padding:3px 9px;border-radius:12px;font-weight:700;}.step{background:var(--card-bg);color:#0f172a;border:1px solid var(--border);border-radius:8px;padding:10px 12px;margin-bottom:10px;box-shadow:0 1px 2px rgba(15,23,42,0.04);}.step-title{font-size:10.5px;text-transform:uppercase;letter-spacing:0.5px;color:#334155;margin-bottom:8px;font-weight:800;display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;}.sync-row{display:flex;gap:8px;align-items:center;margin-bottom:8px;flex-wrap:wrap;}button.secondary-btn{background:#f1f5f9;border:1px solid #94a3b8;color:#0f172a;font-weight:600;padding:6px 10px;border-radius:6px;font-size:11px;cursor:pointer;}button.secondary-btn:hover{background:#e2e8f0;}button.secondary-btn:disabled{opacity:0.6;cursor:not-allowed;}.sync-status{font-size:11.5px;color:#334155;font-weight:600;}.sync-status.loading{color:#b45309;font-weight:700;}.sync-status.done{color:#047857;font-weight:700;}.sync-status.error{color:#b91c1c;font-weight:700;}.score-banner{display:flex;align-items:center;gap:10px;margin-bottom:8px;padding:8px 10px;background:#f1f5f9;color:#0f172a;border-radius:6px;border:1px solid #cbd5e1;}.score-circle{width:42px;height:42px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-weight:800;background:#ffffff;border:2.5px solid #059669;color:#065f46;flex-shrink:0;}.score-list{font-size:11.5px;color:#0f172a;font-weight:500;list-style:none;width:100%;}.conn-card{padding:8px 10px;border-radius:6px;font-size:11.5px;margin-bottom:8px;border:1.5px solid var(--border);font-weight:500;}.conn-card.ok{background:#ecfdf5;border-color:#059669;color:#064e3b;}.conn-card.warn{background:#fffbeb;border-color:#d97706;color:#78350f;}.diff-table{width:100%;border-collapse:collapse;margin-top:6px;font-size:11px;color:#0f172a;}.diff-table th,.diff-table td{padding:5px 4px;text-align:left;border-bottom:1px solid #cbd5e1;vertical-align:top;color:#0f172a;}.diff-table th{color:#334155;font-size:10.5px;font-weight:700;}.val-old{color:#64748b;text-decoration:line-through;}.val-new{color:#047857;font-weight:700;}.telemetry-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(165px,1fr));gap:6px;font-size:11.5px;}.tele-card{background:#f8fafc;border:1px solid #cbd5e1;border-radius:5px;padding:6px 8px;color:#0f172a;}.tele-label{font-size:9.5px;color:#475569;font-weight:600;display:block;}.tele-val{font-weight:700;font-size:11px;color:#0f172a;}.modes-flex{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px;}.mode-pill{background:#f1f5f9;border:1px solid #94a3b8;color:#0f172a;font-size:11px;font-weight:500;padding:5px 10px;border-radius:14px;cursor:pointer;user-select:none;}.mode-pill.active{background:linear-gradient(135deg,#1d4ed8,#047857);color:#ffffff;border-color:#047857;font-weight:700;}textarea,input[type="number"],input[type="password"],input[type="text"],input[type="file"],select{width:100%;background:#ffffff;border:1px solid #94a3b8;color:#0f172a;font-weight:500;padding:7px 8px;border-radius:5px;font-size:11.5px;}.actions-vertical{display:flex;flex-direction:column;gap:8px;}button.hero-btn,button.local-btn{width:100%;border:none;border-radius:8px;padding:11px 14px;font-weight:700;cursor:pointer;display:flex;flex-direction:column;gap:2px;align-items:center;justify-content:center;}button.hero-btn{background:linear-gradient(135deg,#1d4ed8 0%,#047857 100%);color:#ffffff;}button.hero-btn:disabled,button.local-btn:disabled{opacity:0.6;cursor:not-allowed;}button.local-btn{background:#f1f5f9;color:#0f172a;border:1px solid #94a3b8;}button.local-btn:hover{background:#e2e8f0;}.hero-sub{font-size:10px;font-weight:400;opacity:0.92;}.status-msg{margin-bottom:10px;padding:8px 10px;border-radius:5px;font-size:11.5px;font-weight:600;display:none;}.status-msg.success{background:#d1fae5;border:1.5px solid #059669;color:#064e3b;}.status-msg.error{background:#fee2e2;border:1.5px solid #dc2626;color:#7f1d1d;}.highlight-card{background:#ecfdf5;border-left:4px solid #059669;color:#064e3b;font-weight:500;padding:8px 10px;border-radius:0 4px 4px 0;font-size:11.5px;margin-bottom:8px;}.cat-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:5px;margin-bottom:8px;font-size:11px;}.cat-item{background:#f8fafc;color:#0f172a;padding:6px 8px;border-radius:4px;border:1px solid #cbd5e1;}.tips-box{margin-top:8px;padding:8px 10px;background:#fffbeb;border:1.5px solid #d97706;color:#78350f;border-radius:5px;font-size:11px;list-style-position:inside;}.grid-2{display:grid;grid-template-columns:1fr 1fr;gap:6px;}.action-row{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:5px 0;border-bottom:1px dashed #cbd5e1;flex-wrap:wrap;}.action-row:last-child{border-bottom:none;}.action-text{flex:1;min-width:170px;font-size:11.5px;line-height:1.38;color:inherit;font-weight:600;}button.quick-action-btn{background:linear-gradient(135deg,#1d4ed8,#047857);color:#ffffff;border:1px solid #065f46;border-radius:5px;padding:5px 10px;font-size:10.5px;font-weight:700;cursor:pointer;white-space:nowrap;flex-shrink:0;transition:opacity 0.15s;}button.quick-action-btn:hover{opacity:0.92;}button.quick-action-btn:disabled{opacity:0.6;cursor:not-allowed;}.action-done-badge{display:inline-flex;align-items:center;gap:5px;background:#d1fae5;border:1.5px solid #059669;color:#064e3b;padding:4px 9px;border-radius:5px;font-size:11px;font-weight:700;}.dirty-badge{display:none;align-items:center;gap:4px;background:#fef3c7;border:1px solid #d97706;color:#92400e;padding:2px 8px;border-radius:10px;font-size:10px;font-weight:700;}.spark-wrap{display:flex;align-items:flex-end;gap:4px;height:34px;padding:4px 6px;background:#ffffff;border:1px solid #cbd5e1;border-radius:5px;margin-top:5px;}.spark-bar{flex:1;max-width:22px;border-radius:3px 3px 0 0;min-height:5px;position:relative;transition:height 0.2s;}@keyframes aiPulseGlow{0%{box-shadow:0 0 0 0 rgba(79,70,229,0.45);}70%{box-shadow:0 0 0 8px rgba(79,70,229,0);}100%{box-shadow:0 0 0 0 rgba(79,70,229,0);}}@keyframes aiProgressSlide{0%{background-position:0% 50%;}100%{background-position:200% 50%;}}.ai-cert-card{border-radius:8px;padding:10px 12px;margin-bottom:10px;border:2px solid #4f46e5;background:linear-gradient(135deg,#eef2ff 0%,#ecfdf5 100%);color:#0f172a;animation:aiPulseGlow 1.8s ease-out 2;}.ai-cert-card.physics-only{border-color:#0284c7;background:linear-gradient(135deg,#f0f9ff 0%,#f8fafc 100%);}.ai-cert-header{display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:8px;padding-bottom:6px;border-bottom:1px solid rgba(79,70,229,0.2);}.ai-cert-badge{display:inline-flex;align-items:center;gap:5px;background:linear-gradient(135deg,#4f46e5,#059669);color:#ffffff;font-size:10.5px;font-weight:800;padding:4px 10px;border-radius:14px;letter-spacing:0.3px;}.ai-cert-badge.physics{background:linear-gradient(135deg,#0284c7,#0f766e);}.ai-cert-meta{font-size:10.5px;font-weight:700;color:#312e81;}.ai-stage2-wait-bar{display:none;margin-bottom:8px;padding:8px 10px;border-radius:6px;background:#eff6ff;border:1.5px solid #3b82f6;color:#1e3a8a;font-size:11px;font-weight:700;}.ai-progress-track{height:5px;width:100%;border-radius:3px;margin-top:5px;background:linear-gradient(90deg,#3b82f6,#10b981,#6366f1,#3b82f6);background-size:200% 100%;animation:aiProgressSlide 1.6s linear infinite;}.kpi-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(125px,1fr));gap:6px;margin-bottom:8px;}.kpi-box{background:#ffffff;border:1px solid #cbd5e1;border-radius:6px;padding:6px 8px;text-align:center;}.kpi-lbl{font-size:9.5px;color:#475569;font-weight:700;text-transform:uppercase;display:block;}.kpi-val{font-size:13px;font-weight:800;color:#0f172a;margin-top:2px;display:block;}.kpi-val.up{color:#047857;}.kpi-val.ai{color:#4338ca;}.deltas-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(185px,1fr));gap:6px;margin-top:6px;}.delta-chip{background:#ffffff;border:1px solid #cbd5e1;border-left:3.5px solid #059669;border-radius:5px;padding:5px 8px;font-size:10.5px;display:flex;flex-direction:column;gap:2px;}.delta-chip.ai-origin{border-left-color:#4f46e5;background:#fafaf9;}.delta-chip-top{display:flex;justify-content:space-between;align-items:center;gap:4px;font-weight:700;color:#0f172a;}.delta-chip-vals{font-size:11px;display:flex;align-items:center;gap:5px;flex-wrap:wrap;}.origin-badge{display:inline-block;padding:1px 6px;border-radius:9px;font-size:9px;font-weight:800;letter-spacing:0.2px;vertical-align:middle;}.origin-badge.ai{background:#e0e7ff;color:#3730a3;border:1px solid #818cf8;}.origin-badge.physics{background:#e0f2fe;color:#075985;border:1px solid #7dd3fc;}.origin-badge.locked{background:#fef3c7;color:#92400e;border:1px solid #fcd34d;}.applied-pill{display:inline-block;background:#d1fae5;color:#065f46;border:1px solid #10b981;font-size:9px;font-weight:800;padding:1px 5px;border-radius:8px;margin-left:4px;}.row-changed{background:#f0fdf4;}.row-ai-refined{background:#eef2ff;}[data-theme="dark"]{--bg:#181b20;--fg:#e5e7eb;--card:#22262f;--card-bg:#22262f;--border:#323846;--text:#e5e7eb;--muted:#9ca3af;--primary:#10b981;--primary-hover:#059669;--surface-soft:#1d2129;}[data-theme="dark"] details{background:#1e2430 !important;color:#e5e7eb !important;border-color:#323846 !important;}[data-theme="dark"] .action-done-badge{background:#064e3b !important;border-color:#10b981 !important;color:#d1fae5 !important;}[data-theme="dark"] .dirty-badge{background:#451a03 !important;border-color:#d97706 !important;color:#fef3c7 !important;}[data-theme="dark"] .applied-pill{background:#064e3b !important;color:#a7f3d0 !important;border-color:#10b981 !important;}[data-theme="dark"] .origin-badge.ai{background:#312e81 !important;color:#e0e7ff !important;border-color:#6366f1 !important;}[data-theme="dark"] .origin-badge.physics{background:#0c4a6e !important;color:#e0f2fe !important;border-color:#38bdf8 !important;}[data-theme="dark"] .origin-badge.locked{background:#451a03 !important;color:#fef3c7 !important;border-color:#d97706 !important;}[data-theme="dark"] body{background:var(--bg);color:var(--text);}[data-theme="dark"] .step,[data-theme="dark"] .tele-card,[data-theme="dark"] .cat-card,[data-theme="dark"] .kpi-box,[data-theme="dark"] .delta-chip,[data-theme="dark"] .scenario-card{background:var(--card) !important;border-color:var(--border) !important;color:var(--text) !important;}[data-theme="dark"] .step-title{color:#34d399;border-bottom-color:var(--border);}[data-theme="dark"] input,[data-theme="dark"] select,[data-theme="dark"] textarea{background:#14171c !important;color:#f3f4f6 !important;border-color:#3a4152 !important;}[data-theme="dark"] .secondary-btn{background:#2a303c;color:#e5e7eb;border-color:#3f4759;}[data-theme="dark"] .secondary-btn:hover{background:#343b4a;}[data-theme="dark"] .mode-pill{background:#262b36;color:#d1d5db;border-color:#3c4456;}[data-theme="dark"] .mode-pill.active{background:#065f46;color:#ecfdf5;border-color:#10b981;}[data-theme="dark"] .conn-card.ok{background:#064e3b;border-color:#10b981;color:#d1fae5;}[data-theme="dark"] .conn-card.warn{background:#451a03;border-color:#d97706;color:#fef3c7;}[data-theme="dark"] .highlight-card{background:#1c2430;border-color:#334155;color:#e2e8f0;}[data-theme="dark"] .ai-cert-card{background:linear-gradient(135deg,#0b2922 0%,#172033 100%);border-color:#10b981;color:#e5e7eb;}[data-theme="dark"] .diff-table th{background:#1b1f27;color:#9ca3af;border-color:var(--border);}[data-theme="dark"] .diff-table td{border-color:var(--border);color:#e5e7eb;}[data-theme="dark"] .sticky-tabs{background:rgba(24,27,32,0.96);border-color:var(--border);}[data-theme="dark"] .sticky-footer{background:rgba(24,27,32,0.97);border-top-color:#10b981;color:#e5e7eb;}[data-theme="dark"] .mp-table th{background:#1b1f27;color:#9ca3af;}[data-theme="dark"] .mp-table td{border-color:var(--border);}.sticky-tabs{position:sticky;top:0;z-index:40;display:flex;gap:4px;background:rgba(248,250,252,0.96);backdrop-filter:blur(6px);padding:5px 4px;margin:4px 0 8px 0;border-bottom:1.5px solid var(--border);}.nav-tab-btn{flex:1;border:1px solid var(--border,#cbd5e1);background:var(--card,#ffffff);color:var(--fg,#0f172a);border-radius:7px;padding:6px 6px;font-size:11px;font-weight:700;cursor:pointer;transition:all 0.15s ease;text-align:center;}.nav-tab-btn:hover{border-color:#059669;color:#047857;}[data-theme="dark"] .nav-tab-btn{background:#22262f;color:#d1d5db;border-color:#323846;}[data-theme="dark"] .nav-tab-btn:hover{border-color:#10b981;color:#34d399;}[data-theme="dark"] .tele-val{color:#f1f5f9 !important;}[data-theme="dark"] .tele-label{color:#94a3b8 !important;}[data-theme="dark"] .score-banner{background:#1e2430 !important;color:#f1f5f9 !important;border:1px solid #334155 !important;}[data-theme="dark"] .score-circle{background:#0f172a !important;color:#f1f5f9 !important;}[data-theme="dark"] .score-list{color:#e2e8f0 !important;}[data-theme="dark"] .cat-item{background:#1e2430 !important;color:#f1f5f9 !important;border-color:#334155 !important;}[data-theme="dark"] .kpi-lbl{color:#94a3b8 !important;}[data-theme="dark"] .kpi-val{color:#f1f5f9 !important;}[data-theme="dark"] .kpi-val.up{color:#34d399 !important;}[data-theme="dark"] .kpi-val.ai{color:#a5b4fc !important;}[data-theme="dark"] .delta-chip-top{color:#f1f5f9 !important;}[data-theme="dark"] .val-old{color:#94a3b8 !important;}[data-theme="dark"] .val-new{color:#34d399 !important;}[data-theme="dark"] .ai-cert-meta{color:#cbd5e1 !important;}[data-theme="dark"] .sync-status{color:#cbd5e1 !important;}[data-theme="dark"] .sync-status.done{color:#34d399 !important;}[data-theme="dark"] .sync-status.loading{color:#fbbf24 !important;}[data-theme="dark"] .sync-status.error{color:#f87171 !important;}[data-theme="dark"] .row-changed{background:rgba(16,185,129,0.12) !important;}[data-theme="dark"] .row-ai-refined{background:rgba(99,102,241,0.15) !important;}[data-theme="dark"] .spark-wrap{background:#1e2430 !important;border-color:#334155 !important;}[data-theme="dark"] button.local-btn{background:#262b36 !important;color:#f1f5f9 !important;border-color:#3f4759 !important;}[data-theme="dark"] button.local-btn:hover{background:#323947 !important;}[data-theme="dark"] .tips-box{background:#451a03 !important;border-color:#d97706 !important;color:#fef3c7 !important;}[data-theme="dark"] .status-msg.success{background:#064e3b !important;color:#d1fae5 !important;border-color:#10b981 !important;}[data-theme="dark"] .status-msg.error{background:#450a0a !important;color:#fecaca !important;border-color:#ef4444 !important;}[data-theme="dark"] .conn-card{background:#1e2430;color:#e2e8f0;border-color:#334155;}.nav-tab-btn.active{background:#059669 !important;color:#ffffff !important;border-color:#047857 !important;box-shadow:0 2px 6px rgba(5,150,105,0.32);}.tab-pane{display:none;}.tab-pane.active{display:block;}.scenario-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-bottom:8px;}.scenario-card{border:1.5px solid var(--border);border-radius:7px;padding:7px 6px;background:var(--card);cursor:pointer;transition:border-color 0.15s,transform 0.1s;text-align:center;}.scenario-card:hover{border-color:var(--primary);transform:translateY(-1px);}.scenario-card.recommended{border-color:var(--primary);box-shadow:0 0 0 1px rgba(16,185,129,0.25);}.scenario-title{font-size:11px;font-weight:800;color:var(--primary);margin-bottom:2px;}.scenario-meta{font-size:10px;font-weight:700;line-height:1.35;}.scenario-sub{font-size:9px;color:var(--muted);margin-top:2px;}.tol-row{display:flex;gap:5px;flex-wrap:wrap;align-items:center;margin-top:7px;padding-top:7px;border-top:1px dashed var(--border);}.tol-pill{font-size:10px;font-weight:700;padding:3px 8px;border-radius:999px;border:1px solid var(--border);background:var(--card);color:var(--muted);cursor:pointer;}.tol-pill.active{background:#0f766e;color:#fff;border-color:#0f766e;}.mp-table{width:100%;border-collapse:collapse;font-size:10.5px;margin-top:6px;}.mp-table th,.mp-table td{border:1px solid var(--border);padding:4px 5px;text-align:left;}.mp-table th{background:#f1f5f9;font-weight:700;font-size:9.5px;}.supply-item-row{display:flex;gap:4px;align-items:center;margin-bottom:4px;}.sticky-footer{position:sticky;bottom:0;z-index:45;display:none;align-items:center;justify-content:space-between;gap:6px;background:rgba(255,255,255,0.97);backdrop-filter:blur(6px);border-top:2px solid var(--primary);padding:7px 8px;margin-top:8px;box-shadow:0 -4px 12px rgba(0,0,0,0.08);border-radius:8px 8px 0 0;}@media(prefers-color-scheme:dark){:root{--bg:var(--orca-bg,#0f172a);--fg:var(--orca-fg,#f1f5f9);--text:var(--orca-fg,#f1f5f9);--card:var(--orca-panel,#1e293b);--surface:#1e293b;--border:#334155;--muted:#94a3b8;}body{background:var(--bg);color:var(--fg);}.sticky-bar,.footer-bar{background:rgba(15,23,42,0.97) !important;color:var(--fg) !important;}input,select,textarea{background:#0f172a !important;color:#f1f5f9 !important;border-color:#334155 !important;}}</style>
 </head>
 <body>
 <div class="header">
@@ -7480,7 +7484,7 @@ PANEL_HTML_TEMPLATE = r"""<!DOCTYPE html>
 <div id="statusAlert" class="status-msg"></div>
 <div id="tab-optimize" class="tab-pane active">
 <details style="margin:0 0 8px 0; padding:6px 9px; border:1px solid var(--border); border-radius:7px; background:var(--card, #1e293b); font-size:11px; color:var(--fg);">
-<summary style="cursor:pointer; font-weight:700;">❓ Quick Start — How to Apply Settings (3 Steps)</summary>
+<summary id="quickStartSummary" style="cursor:pointer; font-weight:700;">❓ Quick Start — How to Apply Settings (3 Steps)</summary>
 <ol style="margin:6px 0 2px 16px; padding:0; line-height:1.5;">
 <li>Drop a 3D model (<code>.stl</code> / <code>.3mf</code>) onto the build plate.</li>
 <li>Click <b>Run Optimization</b> below (works 100% offline — no paid AI account required).</li>
@@ -7664,7 +7668,8 @@ PANEL_HTML_TEMPLATE = r"""<!DOCTYPE html>
 <span>💰 Precificação Profissional &amp; Marketplaces (ML · Shopee · TikTok)</span>
 <div style="display:flex; gap:4px; flex-wrap:wrap;">
 <button type="button" class="secondary-btn" id="btnCopyQuote" style="font-size:10px; padding:3px 7px;">📋 Copiar Orçamento</button>
-<label class="secondary-btn" style="font-size:10px; padding:3px 7px; margin:0; cursor:pointer;">📂 .gcode<input type="file" id="impGcodeInput" accept=".gcode,.gco,.g" style="display:none;"></label>
+<button type="button" class="secondary-btn" id="btnSyncSliced" style="font-size:10px; padding:3px 7px;" title="Puxar tempo e peso reais do último fatiamento">⚡ Fatiado</button>
+<label class="secondary-btn" style="font-size:10px; padding:3px 7px; margin:0; cursor:pointer;" title="Importar arquivo .gcode externo">📂 .gcode<input type="file" id="impGcodeInput" accept=".gcode,.gco,.g" style="display:none;"></label>
 <button type="button" class="secondary-btn" id="btnPrintQuote" style="font-size:10px; padding:3px 7px;">🖨️ PDF</button>
 <button type="button" class="secondary-btn" id="btnExportQuoteCsv" style="font-size:10px; padding:3px 7px;">📊 CSV</button>
 </div>
@@ -7723,10 +7728,10 @@ PANEL_HTML_TEMPLATE = r"""<!DOCTYPE html>
 <div>
 <label id="lblPrcFlag" style="font-size:10px; color:var(--muted);">Bandeira Tarifária</label>
 <select id="prcFlag">
-<option value="0.00">🟢 Verde (+R$ 0,00/kWh)</option>
-<option value="0.019">🟡 Amarela (+R$ 0,019/kWh)</option>
-<option value="0.045">🔴 Vermelha P1 (+R$ 0,045/kWh)</option>
-<option value="0.079">🔴 Vermelha P2 (+R$ 0,079/kWh)</option>
+<option value="0.00">Verde (+R$ 0,00/kWh)</option>
+<option value="0.019">Amarela (+R$ 0,019/kWh)</option>
+<option value="0.045">Vermelha P1 (+R$ 0,045/kWh)</option>
+<option value="0.079">Vermelha P2 (+R$ 0,079/kWh)</option>
 </select>
 </div>
 </div>
@@ -8402,7 +8407,7 @@ if (chk && newTd && chk.dataset.key && (chk.dataset.key in appliedParams)) {
 if (!newTd.querySelector(".applied-pill")) {
 const pill = document.createElement("span");
 pill.className = "applied-pill";
-pill.textContent = (String(window._activeLang||"").toLowerCase().startsWith("pt") ? "✓ Ativo" : "✓ Active");
+pill.textContent = (String((document.getElementById("langQuickSelect") || {}).value || (slicerState && slicerState.ui_language) || "").toLowerCase().startsWith("pt") ? "✓ Ativo" : "✓ Active");
 newTd.appendChild(pill);
 }
 }
@@ -8411,9 +8416,10 @@ if (latestResult && latestResult.ai_audit && latestResult.ai_audit.score_after) 
 const scoreEl = document.getElementById("iqsScore");
 if (scoreEl) {
 scoreEl.textContent = latestResult.ai_audit.score_after;
-scoreEl.style.borderColor = "#059669";
-scoreEl.style.color = "#064e3b";
-scoreEl.style.background = "#ecfdf5";
+const _dk1 = document.documentElement.getAttribute("data-theme") === "dark";
+scoreEl.style.borderColor = _dk1 ? "#10b981" : "#059669";
+scoreEl.style.color = _dk1 ? "#d1fae5" : "#064e3b";
+scoreEl.style.background = _dk1 ? "#064e3b" : "#ecfdf5";
 }
 }
 }
@@ -8585,7 +8591,7 @@ if (!box) return;
 if (!Array.isArray(ovList) || ovList.length === 0) { box.style.display = "none"; return; }
 box.style.display = "block";
 box.textContent = "";
-const isPt = (String(window._activeLang || "").toLowerCase().startsWith("pt"));
+const isPt = (String((document.getElementById("langQuickSelect") || {}).value || (slicerState && slicerState.ui_language) || "").toLowerCase().startsWith("pt"));
 const hdr = document.createElement("div");
 hdr.style.fontWeight = "700";
 hdr.style.marginBottom = "2px";
@@ -8923,9 +8929,10 @@ showBox("estimateRow", "");
 const audit = data.audit || { score: 80, warnings: [], strengths: [], action_items: [] };
 const scoreEl = document.getElementById("iqsScore");
 scoreEl.textContent = (audit.score !== null && audit.score !== undefined) ? audit.score : "--";
-if (audit.score >= 85) { scoreEl.style.borderColor = "#059669"; scoreEl.style.color = "#064e3b"; scoreEl.style.background = "#ecfdf5"; }
-else if (audit.score >= 65) { scoreEl.style.borderColor = "#d97706"; scoreEl.style.color = "#78350f"; scoreEl.style.background = "#fffbeb"; }
-else { scoreEl.style.borderColor = "#dc2626"; scoreEl.style.color = "#7f1d1d"; scoreEl.style.background = "#fee2e2"; }
+const _dk2 = document.documentElement.getAttribute("data-theme") === "dark";
+if (audit.score >= 85) { scoreEl.style.borderColor = _dk2 ? "#10b981" : "#059669"; scoreEl.style.color = _dk2 ? "#d1fae5" : "#064e3b"; scoreEl.style.background = _dk2 ? "#064e3b" : "#ecfdf5"; }
+else if (audit.score >= 65) { scoreEl.style.borderColor = "#d97706"; scoreEl.style.color = _dk2 ? "#fef3c7" : "#78350f"; scoreEl.style.background = _dk2 ? "#451a03" : "#fffbeb"; }
+else { scoreEl.style.borderColor = _dk2 ? "#ef4444" : "#dc2626"; scoreEl.style.color = _dk2 ? "#fecaca" : "#7f1d1d"; scoreEl.style.background = _dk2 ? "#450a0a" : "#fee2e2"; }
 const warnList = document.getElementById("iqsWarnings");
 warnList.style.width = "100%";
 warnList.textContent = "";
@@ -9054,6 +9061,18 @@ notifyPlugin({ type: "execute_quick_action", action_id: "filament_doctor_" + (ms
 }
 const rb = document.getElementById("filDocResult");
 if (rb) { rb.style.display = "block"; rb.textContent = "✅ " + tV2(16) + " (" + Object.entries(allP).map(([k,v]) => locParamLabel(k, k) + "=" + v).join(", ") + ")"; }
+} else if (msg.type === "sliced_telemetry_response") {
+const sl = msg.telemetry || {};
+const isPt = String((document.getElementById("langQuickSelect") || {}).value || (slicerState && slicerState.ui_language) || "").toLowerCase().startsWith("pt");
+if (sl.sliced_hours > 0 || sl.sliced_grams > 0) {
+  if (slicerState) slicerState.last_sliced_telemetry = sl;
+  if (sl.sliced_hours > 0 && document.getElementById("prcHours")) document.getElementById("prcHours").value = sl.sliced_hours;
+  if (sl.sliced_grams > 0 && document.getElementById("prcGrams")) document.getElementById("prcGrams").value = sl.sliced_grams;
+  if (typeof recalcPricing === "function") recalcPricing();
+  showAlert(isPt ? ("✅ Tempo (" + sl.sliced_hours + " h) e peso (" + sl.sliced_grams + " g) reais puxados do G-code!") : ("✅ Synced real G-code time (" + sl.sliced_hours + " h) & weight (" + sl.sliced_grams + " g)!"), "success");
+} else {
+  showAlert(isPt ? "ℹ️ Nenhum G-code capturado ainda. No OrcaSlicer 2.5+, a captura automática ocorre ao Exportar G-code / Enviar para Impressora (ou importe manualmente em 📂 .GCODE)." : "ℹ️ No G-code captured yet. In OrcaSlicer 2.5+, auto-capture triggers on Export G-code / Send to Printer (or import manually via 📂 .GCODE).", "error");
+}
 } else if (msg.type === "post_slice_telemetry") {
 const t = msg.telemetry || {};
 if (msg.gcode_diff) renderGcodeDiff(msg.gcode_diff);
@@ -9062,6 +9081,10 @@ const facTxt = t.calibrated_factor ? (" · 🎯 " + tDyn2("time_fac") + " ×" + 
 const layTxt = t.sliced_layers ? (" · " + t.sliced_layers + " " + tDyn2("layers")) : "";
 const flTxt = t.sliced_first_layer_time ? (" · " + tDyn2("first_layer") + " " + t.sliced_first_layer_time) : "";
 showBox("estimateRow", tDyn2("sliced_ok") + " " + (t.sliced_hours || 0) + " h (" + (t.sliced_minutes || 0) + " min) · " + (t.sliced_grams || 0) + " g · " + getUiCurrency() + " " + (t.sliced_cost_brl || 0) + layTxt + flTxt + facTxt);
+if (slicerState) slicerState.last_sliced_telemetry = t;
+if (t.sliced_hours > 0 && document.getElementById("prcHours")) document.getElementById("prcHours").value = t.sliced_hours;
+if (t.sliced_grams > 0 && document.getElementById("prcGrams")) document.getElementById("prcGrams").value = t.sliced_grams;
+if (typeof recalcPricing === "function") recalcPricing();
 }
 const gAudit = t.gcode_audit || null;
 const gaBox = document.getElementById("gcodeAuditBox");
@@ -9449,7 +9472,8 @@ thoughtBox.textContent = "";
 if (res.ai_fallback_notice) {
 const fbDiv = document.createElement("div");
 fbDiv.style.marginTop = "6px"; fbDiv.style.padding = "6px 8px"; fbDiv.style.borderRadius = "5px";
-fbDiv.style.background = "#d1fae5"; fbDiv.style.border = "1.5px solid #059669"; fbDiv.style.color = "#064e3b";
+const _dk3 = document.documentElement.getAttribute("data-theme") === "dark";
+fbDiv.style.background = _dk3 ? "#064e3b" : "#d1fae5"; fbDiv.style.border = _dk3 ? "1.5px solid #10b981" : "1.5px solid #059669"; fbDiv.style.color = _dk3 ? "#d1fae5" : "#064e3b";
 fbDiv.style.fontWeight = "600"; fbDiv.style.fontSize = "11px";
 fbDiv.textContent = "ℹ️ " + res.ai_fallback_notice;
 summaryBox.appendChild(fbDiv);
@@ -9457,7 +9481,8 @@ summaryBox.appendChild(fbDiv);
 if (res.ai_error || res.ai_warning) {
 const warnAi = document.createElement("div");
 warnAi.style.marginTop = "6px"; warnAi.style.padding = "7px 9px"; warnAi.style.borderRadius = "5px";
-warnAi.style.background = "#fffbeb"; warnAi.style.border = "1.5px solid #d97706"; warnAi.style.color = "#78350f";
+const _dk4 = document.documentElement.getAttribute("data-theme") === "dark";
+warnAi.style.background = _dk4 ? "#451a03" : "#fffbeb"; warnAi.style.border = "1.5px solid #d97706"; warnAi.style.color = _dk4 ? "#fef3c7" : "#78350f";
 warnAi.style.fontWeight = "600"; warnAi.style.fontSize = "11px"; warnAi.style.lineHeight = "1.45";
 warnAi.textContent = humanizeErrorText(res.ai_error || res.ai_warning);
 summaryBox.appendChild(warnAi);
@@ -9894,7 +9919,7 @@ const selectedParams = {};
 document.querySelectorAll(".param-chk").forEach(chk => { if (chk.checked) selectedParams[chk.dataset.key] = latestResult.parameters[chk.dataset.key]; });
 if (!Object.keys(selectedParams).length) { showApplyStatusBox(tDyn2("sel_param_first"), true); return; }
 const applyBtn = document.getElementById("btnApplyPreset");
-if (applyBtn) { applyBtn.disabled = true; applyBtn.textContent = (String(window._activeLang||"").toLowerCase().startsWith("pt") ? "⏳ Aplicando..." : "⏳ Applying..."); }
+if (applyBtn) { applyBtn.disabled = true; applyBtn.textContent = (String((document.getElementById("langQuickSelect") || {}).value || (slicerState && slicerState.ui_language) || "").toLowerCase().startsWith("pt") ? "⏳ Aplicando..." : "⏳ Applying..."); }
 const forceChk = document.getElementById("chkForceActiveFile");
 showApplyStatusBox(tDyn2("writing_disk"), false);
 notifyPlugin({ type: "apply_preset", parameters: selectedParams, mode: getSelectedModesString(), force_patch_active_file: true, save_as_new_profile: forceChk ? Boolean(forceChk.checked) : false });
@@ -10599,7 +10624,9 @@ if (clrProdBtn) clrProdBtn.addEventListener("click", () => { quoteProdImgDataUrl
 const use3dBtn = document.getElementById("btnUsePlate3dImg");
 if (use3dBtn) {
 use3dBtn.addEventListener("click", () => {
-const b64 = (slicerState && slicerState.geometry && slicerState.geometry.ortho_preview_b64) ? slicerState.geometry.ortho_preview_b64 : "";
+const _objs3d = (slicerState && slicerState.geometry && Array.isArray(slicerState.geometry.objects)) ? slicerState.geometry.objects : [];
+const _objWithB64 = _objs3d.find(o => o && o.ortho_preview_b64);
+const b64 = (slicerState && slicerState.geometry && slicerState.geometry.ortho_preview_b64) || (slicerState && slicerState.audit && slicerState.audit.ortho_preview_b64) || (_objWithB64 ? _objWithB64.ortho_preview_b64 : "") || "";
 if (!b64) {
 showAlert("📐 Load a 3D model on the plate and click Sync first.", "error");
 return;
@@ -10702,45 +10729,78 @@ if (printBtn) {
 printBtn.addEventListener("click", () => {
 if (!lastPricingSnapshot) recalcPricing();
 const s = lastPricingSnapshot || {};
+const isPt = String((document.getElementById("langQuickSelect") || {}).value || (slicerState && slicerState.ui_language) || "").toLowerCase().startsWith("pt");
 const contacts = getQuoteContactsList();
-const rowsHtml = Array.from(document.querySelectorAll("#mpPricingBody tr")).map(tr => {
+const cur = s.curSym || "R$";
+const qty = Math.max(1, parseInt(s.partsCount || 1, 10));
+const shipVal = Math.max(0, parseFloat((document.getElementById("prcShipping") || {}).value || 0) || 0);
+const subTotal = Number(s.directPrice || 0);
+const unitPrice = Number(s.unitDirectPrice || (subTotal / qty));
+const grandTotal = subTotal + shipVal;
+const matType = (slicerState && slicerState.filament && slicerState.filament.filament_type) ? String(slicerState.filament.filament_type) : "PLA";
+const nowD = new Date();
+const quoteId = "ORC-" + nowD.getFullYear() + String(nowD.getMonth()+1).padStart(2,"0") + String(nowD.getDate()).padStart(2,"0") + "-" + String(Math.floor(1000 + Math.random()*9000));
+const fmtMoney = v => cur + " " + Number(v || 0).toFixed(2).replace(".", isPt ? "," : ".");
+const docHeading = isPt ? "Orçamento de Impressão 3D" : "3D Printing Quote";
+const titleTxt = (s.bizName ? (s.bizName + " — ") : "") + docHeading;
+const logoHtml = quoteLogoDataUrl ? ("<img src='" + quoteLogoDataUrl + "' alt='Logo' style='max-height:68px;max-width:190px;object-fit:contain;'>") : "";
+const contactsHtml = contacts.length ? ("<div class='contacts'>" + contacts.map(c => "<span>" + c.icon + " <strong>" + escHtml(c.label) + ":</strong> " + escHtml(c.val) + "</span>").join("") + "</div>") : "";
+const prodHtml = quoteProdImgDataUrl ? ("<div class='prod-card'><img src='" + quoteProdImgDataUrl + "' alt='Product Preview'></div>") : "";
+const itemDesc = isPt ? ("Impressão 3D Sob Demanda (Material: " + matType + ")") : ("Custom 3D Printing Service (Material: " + matType + ")");
+const shipRow = shipVal > 0 ? ("<tr><td>" + (isPt ? "Frete / Entrega" : "Shipping / Delivery") + "</td><td style='text-align:center;'>1</td><td style='text-align:right;'>" + escHtml(fmtMoney(shipVal)) + "</td><td style='text-align:right;font-weight:700;'>" + escHtml(fmtMoney(shipVal)) + "</td></tr>") : "";
+const intRowsHtml = Array.from(document.querySelectorAll("#mpPricingBody tr")).map(tr => {
 const tds = tr.querySelectorAll("td");
 return "<tr><td>" + escHtml(tds[0].textContent) + "</td><td>" + escHtml(tds[1].textContent) + "</td><td style='color:#059669;font-weight:800;'>" + escHtml(tds[2].textContent) + "</td><td>" + escHtml(tds[3].textContent) + "</td></tr>";
 }).join("");
-const titleTxt = (s.bizName ? s.bizName + " — " : "") + "3D Print Quote";
-const logoHtml = quoteLogoDataUrl ? ("<img src='" + quoteLogoDataUrl + "' alt='Logo' style='max-height:64px;max-width:180px;object-fit:contain;'>") : "";
-const contactsHtml = contacts.length
-? ("<div class='contacts'>" + contacts.map(c => "<span>" + c.icon + " <strong>" + escHtml(c.label) + ":</strong> " + escHtml(c.val) + "</span>").join("") + "</div>")
-: "";
-const prodHtml = quoteProdImgDataUrl
-? ("<div class='prod-card'><img src='" + quoteProdImgDataUrl + "' alt='Product Preview'></div>")
-: "";
 const htmlDoc = "<!DOCTYPE html><html><head><meta charset='utf-8'><title>" + escHtml(titleTxt) + "</title>"
-+ "<style>body{font-family:system-ui,-apple-system,sans-serif;max-width:780px;margin:24px auto;color:#0f172a;padding:24px;background:#fff;}"
-+ ".hdr{display:flex;justify-content:space-between;align-items:center;gap:16px;border-bottom:2px solid #10b981;padding-bottom:14px;margin-bottom:16px;}"
-+ "h1{font-size:22px;margin:0 0 4px 0;color:#0f172a;}.meta{color:#475569;font-size:13px;}"
-+ ".contacts{display:flex;flex-wrap:wrap;gap:12px;margin-top:8px;font-size:12.5px;color:#334155;}"
-+ ".hero{display:flex;gap:18px;align-items:flex-start;margin-bottom:16px;}"
-+ ".prod-card{flex:0 0 210px;border:1px solid #e2e8f0;border-radius:10px;padding:8px;background:#f8fafc;text-align:center;}"
-+ ".prod-card img{max-width:100%;max-height:200px;object-fit:contain;border-radius:6px;}"
-+ ".sum-box{flex:1;background:#f8fafc;border:1px solid #cbd5e1;border-radius:10px;padding:12px 14px;font-size:13px;line-height:1.5;}"
-+ "table{width:100%;border-collapse:collapse;margin-top:10px;}th,td{border:1px solid #cbd5e1;padding:9px 10px;text-align:left;font-size:13px;}th{background:#f1f5f9;font-weight:700;}"
-+ ".note{margin-top:16px;padding:12px;background:#ecfdf5;border-left:4px solid #10b981;border-radius:6px;font-size:13px;color:#065f46;}"
-+ ".foot{margin-top:22px;padding-top:10px;border-top:1px solid #e2e8f0;font-size:11.5px;color:#64748b;display:flex;justify-content:space-between;}"
++ "<style>body{font-family:system-ui,-apple-system,Segoe UI,sans-serif;max-width:780px;margin:24px auto;color:#0f172a;padding:28px;background:#fff;}"
++ ".hdr{display:flex;justify-content:space-between;align-items:center;gap:16px;border-bottom:3px solid #059669;padding-bottom:16px;margin-bottom:20px;}"
++ ".kicker{font-size:11px;font-weight:800;letter-spacing:0.8px;text-transform:uppercase;color:#059669;margin-bottom:4px;}"
++ "h1{font-size:24px;margin:0 0 6px 0;color:#0f172a;}.meta{color:#475569;font-size:12.5px;}"
++ ".contacts{display:flex;flex-wrap:wrap;gap:12px;margin-top:8px;font-size:12px;color:#334155;}"
++ ".hero{display:flex;gap:20px;align-items:stretch;margin-bottom:20px;}"
++ ".prod-card{flex:0 0 220px;border:1px solid #e2e8f0;border-radius:12px;padding:10px;background:#f8fafc;display:flex;align-items:center;justify-content:center;}"
++ ".prod-card img{max-width:100%;max-height:200px;object-fit:contain;border-radius:8px;}"
++ ".spec-card{flex:1;background:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;padding:16px 18px;display:flex;flex-direction:column;justify-content:space-between;}"
++ ".spec-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:12px;}"
++ ".spec-item .slbl{font-size:10.5px;text-transform:uppercase;letter-spacing:0.4px;color:#64748b;font-weight:700;}"
++ ".spec-item .sval{font-size:14px;font-weight:700;color:#0f172a;margin-top:2px;}"
++ ".price-hero{background:linear-gradient(135deg,#059669,#047857);color:#fff;border-radius:10px;padding:12px 16px;display:flex;justify-content:space-between;align-items:center;}"
++ ".price-hero .plbl{font-size:11.5px;opacity:0.9;font-weight:600;}.price-hero .pval{font-size:22px;font-weight:800;}"
++ "table{width:100%;border-collapse:collapse;margin-top:6px;}th,td{border-bottom:1px solid #e2e8f0;padding:11px 10px;text-align:left;font-size:13px;}th{background:#f1f5f9;font-weight:700;color:#334155;font-size:11.5px;text-transform:uppercase;letter-spacing:0.4px;}"
++ ".tot-row td{background:#ecfdf5;border-top:2px solid #059669;border-bottom:2px solid #059669;font-size:15px;font-weight:800;color:#065f46;}"
++ ".note{margin-top:18px;padding:12px 14px;background:#f8fafc;border-left:4px solid #059669;border-radius:6px;font-size:12.5px;color:#334155;}"
++ ".internal-box{display:none;margin-top:20px;padding:14px;border:1.5px dashed #d97706;border-radius:10px;background:#fffbeb;}"
++ ".foot{margin-top:26px;padding-top:12px;border-top:1px solid #e2e8f0;font-size:11.5px;color:#64748b;display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;}"
 + "@media print{.noprint{display:none;}body{margin:0;padding:12px;}}</style></head><body>"
-+ "<div class='noprint' style='margin-bottom:14px;'><button onclick='window.print()' style='padding:9px 16px;background:#059669;color:#fff;border:none;border-radius:6px;font-weight:700;cursor:pointer;'>🖨️ Print / Save PDF</button></div>"
-+ "<div class='hdr'><div><h1>" + escHtml(titleTxt) + "</h1><div class='meta'>" + escHtml(new Date().toLocaleDateString()) + " · " + (s.partsCount || 1) + " part(s) · " + (s.hrs || 0) + "h · " + (s.grams || 0) + "g</div>" + contactsHtml + "</div>" + logoHtml + "</div>"
-+ "<div class='hero'>" + prodHtml + "<div class='sum-box'><strong>" + escHtml((document.getElementById("prcBaseSummary") || {}).textContent || "") + "</strong></div></div>"
-+ "<table><thead><tr><th>Channel</th><th>Fees</th><th>Suggested Price</th><th>Net Profit</th></tr></thead><tbody>" + rowsHtml + "</tbody></table>"
-+ (s.bizNote ? "<div class='note'>📝 " + escHtml(s.bizNote) + "</div>" : "")
-+ "<div class='foot'><span>" + escHtml(s.bizName || "Orca AI Optimizer Pro") + "</span><span>" + contacts.map(c => escHtml(c.label + ": " + c.val)).join(" · ") + "</span></div>"
++ "<div class='noprint' style='margin-bottom:16px;display:flex;gap:8px;flex-wrap:wrap;'>"
++ "<button onclick='window.print()' style='padding:9px 16px;background:#059669;color:#fff;border:none;border-radius:6px;font-weight:700;cursor:pointer;'>🖨️ " + (isPt ? "Imprimir / Salvar PDF (Cliente)" : "Print / Save Client PDF") + "</button>"
++ "<button onclick='var b=document.getElementById(&quot;intBox&quot;);b.style.display=(b.style.display===&quot;block&quot;?&quot;none&quot;:&quot;block&quot;);' style='padding:9px 14px;background:#f1f5f9;color:#334155;border:1px solid #cbd5e1;border-radius:6px;font-weight:600;cursor:pointer;'>📊 " + (isPt ? "Exibir Custos Internos (Uso Privado)" : "Toggle Internal Costs (Private)") + "</button>"
++ "</div>"
++ "<div class='hdr'><div><div class='kicker'>" + escHtml(s.bizName || (isPt ? "Proposta Comercial" : "Commercial Proposal")) + "</div><h1>" + escHtml(docHeading) + "</h1><div class='meta'>" + escHtml(isPt ? "Emissão: " : "Issued: ") + escHtml(nowD.toLocaleDateString()) + " · Ref: " + escHtml(quoteId) + "</div>" + contactsHtml + "</div>" + logoHtml + "</div>"
++ "<div class='hero'>" + prodHtml + "<div class='spec-card'><div class='spec-grid'>"
++ "<div class='spec-item'><div class='slbl'>" + (isPt ? "Material" : "Material") + "</div><div class='sval'>" + escHtml(matType) + "</div></div>"
++ "<div class='spec-item'><div class='slbl'>" + (isPt ? "Quantidade" : "Quantity") + "</div><div class='sval'>" + qty + " " + (isPt ? (qty > 1 ? "peças" : "peça") : (qty > 1 ? "units" : "unit")) + "</div></div>"
++ "<div class='spec-item'><div class='slbl'>" + (isPt ? "Peso Estimado" : "Approx. Weight") + "</div><div class='sval'>" + Number(s.grams || 0).toFixed(1) + " g</div></div>"
++ "<div class='spec-item'><div class='slbl'>" + (isPt ? "Valor Unitário" : "Unit Price") + "</div><div class='sval'>" + escHtml(fmtMoney(unitPrice)) + "</div></div>"
++ "</div><div class='price-hero'><div><div class='plbl'>" + (isPt ? "Investimento Total (PIX / Direto)" : "Total Investment") + "</div></div><div class='pval'>" + escHtml(fmtMoney(grandTotal)) + "</div></div></div></div>"
++ "<table><thead><tr><th>" + (isPt ? "Descrição" : "Description") + "</th><th style='text-align:center;'>" + (isPt ? "Qtd." : "Qty") + "</th><th style='text-align:right;'>" + (isPt ? "Unitário" : "Unit Price") + "</th><th style='text-align:right;'>" + (isPt ? "Subtotal" : "Subtotal") + "</th></tr></thead><tbody>"
++ "<tr><td>" + escHtml(itemDesc) + "</td><td style='text-align:center;'>" + qty + "</td><td style='text-align:right;'>" + escHtml(fmtMoney(unitPrice)) + "</td><td style='text-align:right;font-weight:700;'>" + escHtml(fmtMoney(subTotal)) + "</td></tr>"
++ shipRow
++ "<tr class='tot-row'><td colspan='3'>" + (isPt ? "TOTAL A PAGAR" : "TOTAL") + "</td><td style='text-align:right;'>" + escHtml(fmtMoney(grandTotal)) + "</td></tr>"
++ "</tbody></table>"
++ (s.bizNote ? "<div class='note'><strong>" + (isPt ? "Observações &amp; Condições:" : "Notes &amp; Terms:") + "</strong><br>" + escHtml(s.bizNote) + "</div>" : "")
++ "<div id='intBox' class='internal-box'><div style='font-weight:800;color:#92400e;margin-bottom:8px;'>🔒 " + (isPt ? "Relatório Interno de Custos &amp; Marketplaces (NÃO enviar ao cliente)" : "Internal Cost &amp; Marketplace Report (DO NOT send to client)") + "</div>"
++ "<div style='font-size:12px;margin-bottom:8px;'>" + escHtml((document.getElementById("prcBaseSummary") || {}).textContent || "") + "</div>"
++ "<table><thead><tr><th>" + (isPt ? "Canal" : "Channel") + "</th><th>" + (isPt ? "Taxas" : "Fees") + "</th><th>" + (isPt ? "Preço Sugerido" : "Suggested Price") + "</th><th>" + (isPt ? "Lucro Líquido" : "Net Profit") + "</th></tr></thead><tbody>" + intRowsHtml + "</tbody></table></div>"
++ "<div class='foot'><span>" + escHtml(s.bizName || docHeading) + "</span><span>" + contacts.map(c => escHtml(c.label + ": " + c.val)).join(" · ") + "</span></div>"
 + "</body></html>";
 const blob = new Blob([htmlDoc], { type: "text/html;charset=utf-8" });
 const url = URL.createObjectURL(blob);
 const a = document.createElement("a");
-a.href = url; a.download = "orca_ai_quote.html"; a.click();
+a.href = url; a.download = (isPt ? "orcamento_impressao_3d.html" : "3d_print_quote.html"); a.click();
 setTimeout(() => URL.revokeObjectURL(url), 4000);
-showAlert("🖨️ Quote saved (orca_ai_quote.html) — open in browser to Print / Save PDF.", "success");
+showAlert(isPt ? "🖨️ Orçamento comercial salvo (orcamento_impressao_3d.html) — abra no navegador para salvar em PDF." : "🖨️ Client quote saved (3d_print_quote.html) — open in browser to Print / Save PDF.", "success");
 });
 }
 const csvBtn = document.getElementById("btnExportQuoteCsv");
@@ -10773,18 +10833,49 @@ setTimeout(() => URL.revokeObjectURL(url), 4000);
 showAlert("📊 CSV exported (orca_ai_quote.csv).", "success");
 });
 }
+if (document.getElementById("btnSyncSliced")) {
+  document.getElementById("btnSyncSliced").addEventListener("click", () => {
+    const sl = (slicerState && slicerState.last_sliced_telemetry) ? slicerState.last_sliced_telemetry : {};
+    if (sl.sliced_hours > 0 || sl.sliced_grams > 0) {
+      if (sl.sliced_hours > 0 && document.getElementById("prcHours")) document.getElementById("prcHours").value = sl.sliced_hours;
+      if (sl.sliced_grams > 0 && document.getElementById("prcGrams")) document.getElementById("prcGrams").value = sl.sliced_grams;
+      if (typeof recalcPricing === "function") recalcPricing();
+      const isPt = String((document.getElementById("langQuickSelect") || {}).value || (slicerState && slicerState.ui_language) || "").toLowerCase().startsWith("pt");
+      showAlert(isPt ? ("✅ Tempo (" + sl.sliced_hours + " h) e peso (" + sl.sliced_grams + " g) reais puxados do G-code!") : ("✅ Synced real G-code time (" + sl.sliced_hours + " h) & weight (" + sl.sliced_grams + " g)!"), "success");
+    } else {
+      notifyPlugin({ type: "get_sliced_telemetry" });
+    }
+  });
+}
+
 const copyQBtn = document.getElementById("btnCopyQuote");
 if (copyQBtn) {
 copyQBtn.addEventListener("click", () => {
-const sumTxt = (document.getElementById("prcBaseSummary") || {}).textContent || "";
-const rows = Array.from(document.querySelectorAll("#mpPricingBody tr")).map(tr => {
-const tds = tr.querySelectorAll("td");
-return "• " + tds[0].textContent + ": " + tds[2].textContent + " (Lucro " + tds[3].textContent + ")";
-});
+if (!lastPricingSnapshot) recalcPricing();
+const s = lastPricingSnapshot || {};
+const isPt = String((document.getElementById("langQuickSelect") || {}).value || (slicerState && slicerState.ui_language) || "").toLowerCase().startsWith("pt");
+const cur = s.curSym || "R$";
+const qty = Math.max(1, parseInt(s.partsCount || 1, 10));
+const shipVal = Math.max(0, parseFloat((document.getElementById("prcShipping") || {}).value || 0) || 0);
+const subTotal = Number(s.directPrice || 0);
+const unitPrice = Number(s.unitDirectPrice || (subTotal / qty));
+const grandTotal = subTotal + shipVal;
+const matType = (slicerState && slicerState.filament && slicerState.filament.filament_type) ? String(slicerState.filament.filament_type) : "PLA";
+const fmtM = v => cur + " " + Number(v || 0).toFixed(2).replace(".", isPt ? "," : ".");
 const bn = ((document.getElementById("prcBizName") || {}).value || "").trim();
 const cLines = getQuoteContactsList().map(c => c.icon + " " + c.label + ": " + c.val).join(" · ");
 const bNote = ((document.getElementById("prcBizNote") || {}).value || "").trim();
-const quote = (bn ? ("🏢 " + bn + "\n") : "") + "🖨️ 3D Print Quote\n" + sumTxt + "\n\n" + rows.join("\n") + (bNote ? ("\n\n📝 " + bNote) : "") + (cLines ? ("\n" + cLines) : "");
+const linesQ = [];
+if (bn) linesQ.push("🏢 *" + bn + "*");
+linesQ.push(isPt ? "🖨️ *Orçamento de Impressão 3D*" : "🖨️ *3D Printing Quote*");
+linesQ.push((isPt ? "• Material: " : "• Material: ") + matType);
+linesQ.push((isPt ? "• Quantidade: " : "• Quantity: ") + qty + (isPt ? " peça(s)" : " unit(s)"));
+if (qty > 1) linesQ.push((isPt ? "• Valor unitário: " : "• Unit price: ") + fmtM(unitPrice));
+if (shipVal > 0) linesQ.push((isPt ? "• Frete: " : "• Shipping: ") + fmtM(shipVal));
+linesQ.push((isPt ? "✅ *Total: " : "✅ *Total: ") + fmtM(grandTotal) + "*");
+if (bNote) linesQ.push("\n📝 " + bNote);
+if (cLines) linesQ.push("\n" + cLines);
+const quote = linesQ.join("\n");
 if (navigator.clipboard && navigator.clipboard.writeText) {
 navigator.clipboard.writeText(quote).then(() => showAlert(tDyn2("quote_copied"), "success"));
 } else {
@@ -11059,6 +11150,7 @@ const langSel = document.getElementById('langQuickSelect');
 if (langSel) {
 langSel.addEventListener('change', () => {
 window.applyUiLanguage(langSel.value);
+const _qss = document.getElementById("quickStartSummary"); if (_qss) _qss.textContent = String(langSel.value||"").toLowerCase().startsWith("pt") ? "❓ Guia Rápido — Como Aplicar os Ajustes (3 Passos)" : "❓ Quick Start — How to Apply Settings (3 Steps)";
 notifyPlugin({ type: 'save_config', ui_language: langSel.value });
 });
 }
@@ -11067,7 +11159,8 @@ if (_fdBtn) _fdBtn.addEventListener("click", () => {
 const sym = (document.getElementById("filDocSymptom") || {}).value || "elephants_foot";
 notifyPlugin({ type: "run_filament_doctor", symptom: sym });
 });
-window.applyUiLanguage(detectInitialLang());
+const _initL = detectInitialLang(); window.applyUiLanguage(_initL);
+const _qss0 = document.getElementById("quickStartSummary"); if (_qss0) _qss0.textContent = String(_initL||"").toLowerCase().startsWith("pt") ? "❓ Guia Rápido — Como Aplicar os Ajustes (3 Passos)" : "❓ Quick Start — How to Apply Settings (3 Steps)";
 })();
 </script>
 </body>
@@ -11302,11 +11395,11 @@ class OptimizerUIController:
     try:
       fsize = os.path.getsize(gcode_path)
       with open(gcode_path, "rb") as gf:
-        head_bytes = gf.read(min(12288, fsize))
+        head_bytes = gf.read(min(32768, fsize))
         tail_bytes = b""
-        if fsize > 12288:
-          gf.seek(max(0, fsize - 32768))
-          tail_bytes = gf.read(32768)
+        if fsize > 32768:
+          gf.seek(max(0, fsize - 196608))
+          tail_bytes = gf.read(196608)
       chunk_text = head_bytes.decode("utf-8", errors="ignore") + "\n" + tail_bytes.decode("utf-8", errors="ignore")
 
       sliced_minutes = 0.0
@@ -11360,17 +11453,20 @@ class OptimizerUIController:
       prn_kw = safe_float(SharedConfigStore._memory_cache.get("printer_power_w", 150.0), 150.0) / 1000.0
       real_cost_brl = round((sliced_grams * (price_kg / 1000.0)) + ((sliced_minutes / 60.0) * prn_kw * kwh_price), 2)
 
-      gcode_audit = (
-        GCodePhysicsAuditor.audit_gcode(
-          gcode_path,
-          filament_info=cls._last_filament_snapshot,
-          process_info=cls._last_process_snapshot,
-          min_layer_time_alert_s=min_layer_time_alert_s,
-          max_retractions_per_10mm_alert=max_retractions_per_10mm_alert,
+      try:
+        gcode_audit = (
+          GCodePhysicsAuditor.audit_gcode(
+            gcode_path,
+            filament_info=cls._last_filament_snapshot,
+            process_info=cls._last_process_snapshot,
+            min_layer_time_alert_s=min_layer_time_alert_s,
+            max_retractions_per_10mm_alert=max_retractions_per_10mm_alert,
+          )
+          if enable_gcode_audit
+          else {}
         )
-        if enable_gcode_audit
-        else {}
-      )
+      except Exception:
+        gcode_audit = {}
       telemetry = {
         "sliced_minutes": round(sliced_minutes, 1),
         "sliced_hours": round(sliced_minutes / 60.0, 2),
@@ -11385,18 +11481,7 @@ class OptimizerUIController:
       cls._last_sliced_telemetry = telemetry
       cls._last_gcode_diff = compute_real_gcode_diff(cls._pre_opt_sliced_telemetry, telemetry)
       cls._enqueue_completed_job({"job_kind": "post_slice_telemetry", "telemetry": telemetry, "gcode_diff": cls._last_gcode_diff})
-      if orca and hasattr(orca, "host") and hasattr(orca.host, "ui") and hasattr(orca.host.ui, "push_notification"):
-        try:
-          lvl = getattr(orca.host.ui.NotificationLevel, "PrintInfoNotificationLevel", None) or getattr(
-            orca.host.ui.NotificationLevel, "RegularNotificationLevel", None
-          )
-          if lvl is not None:
-            orca.host.ui.push_notification(
-              lvl,
-              f"Orca AI Optimizer Pro: {round(sliced_minutes, 1)} min · {sliced_grams}g · Est. cost {real_cost_brl:.2f}",
-            )
-        except Exception:
-          pass
+      # Worker-thread safe: UI update is delivered via _enqueue_completed_job (never call orca.host.ui.* on slicing thread).
       return telemetry
     except Exception:
       return None
@@ -11981,6 +12066,15 @@ class OptimizerUIController:
         with cls._queue_lock:
           status_txt = cls._active_job_status
         UISafePoster.post(post_fn, {"type": "poll_ack", "busy": bool(status_txt), "status_text": status_txt})
+      return
+
+    if msg_type == "get_sliced_telemetry":
+      cls._drain_completed_jobs_on_main_thread(post_fn)
+      UISafePoster.post(post_fn, {
+        "msg_id": cls._next_msg_id(),
+        "type": "sliced_telemetry_response",
+        "telemetry": dict(cls._last_sliced_telemetry or {}),
+      })
       return
 
     if msg_type == "check_live_changes":
