@@ -1,3 +1,12 @@
+# Changelog
+
+## [2.3.1] - 2026-12-21
+### UI Accessibility & Responsive Dock Layout (Community Contribution by [@tazhis](https://github.com/tazhis) — PR #1)
+- **Narrow Dock Responsive Layout**: Controls, grids, filament doctor inputs, and extra-supply rows now stack cleanly at narrow dock widths (`<= 660px`, `<= 520px`, `<= 460px`, `<= 405px`) and expand into multi-column grids on wider viewports (`>= 850px`).
+- **Scrollable Wide Tables & Compact Object Cards**: Wrapped wide diff and marketplace pricing tables in horizontal `.table-scroll` containers so action buttons are never pushed out of view, and converted the plate objects table (`#objTable`) into stacked cards with `data-caption` labels on narrow docks.
+- **Keyboard Accessibility & Focus Contrast**: Added keyboard navigation (`Tab`, `Enter`, `Space`), `role="button"`, and live `aria-pressed` synchronization for mode and tolerance pills, plus high-visibility `:focus-visible` outlines and automatic scroll-to-top on tab switch.
+- **Config UI & Theme Polish**: Improved responsive wrapping and dark-mode contrast in the Configuration panel (`CONFIG_UI_HTML`), English status line handling in `updateKeyStatus()`, and dynamic language refresh for object table captions and calibration/outcome buttons.
+
 # Changelog — Orca AI Optimizer Pro
 
 ## v2.2.0 (2026-12-12)
