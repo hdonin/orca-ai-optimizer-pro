@@ -1,14 +1,14 @@
 # /// script
 # requires-python = ">=3.12"
-# dependencies = ["numpy", "orjson"]
+# dependencies = ["numpy"]
 # [tool.orcaslicer.plugin]
 # name = "Orca AI Optimizer Pro"
 # description = "Automatically optimizes your print settings for every 3D model using offline 3D geometry physics and Multi-AI (Gemini, ChatGPT, Qwen, Grok, Claude, Ollama) while strictly respecting your printer hardware limits. Includes post-slice G-code quality audits, 3 instant print scenarios (Fast / Balanced / Max Quality), XY fit tolerance control, photo defect diagnosis, print cost & pricing calculator, and 23 languages."
 # author = "sevenlabs3d"
-# version = "2.3.1"
+# version = "2.3.2"
 # ///
 """
-Orca AI Optimizer Pro — v2.3.1 (23 Languages)
+Orca AI Optimizer Pro — v2.3.2 (23 Languages)
 
 Multi-AI (Gemini, ChatGPT, Qwen, Grok, Claude, Ollama) + Offline 3D Physics Optimizer
 for OrcaSlicer 2.5+ (Script / Page / Slicing Pipeline).
@@ -21,22 +21,43 @@ import glob
 import struct
 import zlib
 import json
-try:
-  import orjson as _oj
-except ImportError:
-  _oj = None
+_JSON_MAX_BYTES = 20 * 1024 * 1024
+
+def _json_default(o):
+  if hasattr(o, "tolist"):
+    return o.tolist()
+  if hasattr(o, "item"):
+    return o.item()
+  if hasattr(o, "isoformat"):
+    return o.isoformat()
+  if isinstance(o, (bytes, bytearray)):
+    return o.decode("utf-8", errors="replace")
+  if isinstance(o, set):
+    return list(o)
+  raise TypeError(f"Object of type {type(o).__name__} is not JSON serializable")
 
 def _jloads(s):
-  return _oj.loads(s) if _oj else json.loads(s)
+  if isinstance(s, (bytes, bytearray)):
+    if len(s) > _JSON_MAX_BYTES:
+      raise ValueError("JSON payload exceeds 20 MiB safety limit")
+    s = s.decode("utf-8")
+  elif isinstance(s, str) and len(s) > _JSON_MAX_BYTES:
+    raise ValueError("JSON payload exceeds 20 MiB safety limit")
+  try:
+    return json.loads(s)
+  except RecursionError as exc:
+    raise ValueError("JSON nesting depth exceeded") from exc
 
 def _jdumps(obj, **kw):
-  if _oj and not kw.get("sort_keys"):
-    try:
-      opt = _oj.OPT_INDENT_2 if kw.get("indent") else 0
-      return _oj.dumps(obj, default=kw.get("default"), option=opt).decode("utf-8")
-    except Exception:
-      pass
-  return json.dumps(obj, **kw)
+  user_def = kw.pop("default", None)
+  def _def(o):
+    if user_def is not None:
+      try:
+        return user_def(o)
+      except TypeError:
+        pass
+    return _json_default(o)
+  return json.dumps(obj, default=_def, **kw)
 import math
 import os
 import random
@@ -62,7 +83,7 @@ try:
 except ImportError:
   np = None
 
-PLUGIN_VERSION = "2.3.1"
+PLUGIN_VERSION = "2.3.2"
 
 def _is_pt_lang() -> bool:
   """Resolve active UI language (plugin ui_language first, then OrcaSlicer app_language)."""

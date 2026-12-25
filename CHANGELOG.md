@@ -1,5 +1,10 @@
 # Changelog
 
+## [2.3.2] - 2026-12-25
+### Security Hardening & Dependency Simplification
+- **Removed `orjson` Dependency**: Migrated all JSON serialization and deserialization to Python's built-in `json` library with NumPy-safe encoding, eliminating exposure to unpatched third-party JSON vulnerabilities while reducing external dependencies to `numpy` only.
+- **Input Safety Guards**: Added a 20 MiB payload size cap and recursion-depth protection when parsing external AI responses, imported profiles, and session backups.
+
 ## [2.3.1] - 2026-12-21
 ### UI Accessibility & Responsive Dock Layout (Community Contribution by [@tazhis](https://github.com/tazhis) — PR #1)
 - **Narrow Dock Responsive Layout**: Controls, grids, filament doctor inputs, and extra-supply rows now stack cleanly at narrow dock widths (`<= 660px`, `<= 520px`, `<= 460px`, `<= 405px`) and expand into multi-column grids on wider viewports (`>= 850px`).
