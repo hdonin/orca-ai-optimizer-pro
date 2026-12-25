@@ -53,10 +53,6 @@ jobs:
           PUBLISH_URL: ${{ vars.ORCA_CLOUD_PUBLISH_URL || secrets.ORCA_CLOUD_PUBLISH_URL || 'https://api.orcaslicer.com/api/v1/plugin-publish/plugins/52048b51-85a8-4c9b-bb73-5eb1b0c5f211/releases' }}
         run: |
           set -euo pipefail
-          if [ -z "${PUBLISH_URL:-}" ]; then
-            echo "Error: Set ORCA_CLOUD_PUBLISH_URL in GitHub Actions Secrets or Variables." >&2
-            exit 1
-          fi
           python - << 'EOF'
           import json, os, re
           pf = os.environ["PLUGIN_FILE"]
