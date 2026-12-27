@@ -1,5 +1,16 @@
 # Changelog
 
+## [2.3.3] - 2026-12-27
+
+### Added
+- **Dedicated Custom OpenAI-Compatible / Proxy Provider (`custom`):** Native support for OpenAI-compatible proxies and gateways including GitHub Copilot CLI proxy (`http://localhost:3001/v1`), OpenRouter, LiteLLM, DeepSeek, Groq, vLLM, and LAN/HTTPS endpoints.
+- **1-Click GitHub Copilot CLI Preset (`:3001`):** Pre-fills `http://localhost:3001/v1` and switches straight to the Custom OpenAI / Proxy provider with `auto` model routing.
+- **Optional API Key Support:** Blank API keys are fully supported for local proxies (omitting the `Authorization` header when empty) while still sending `Bearer <key>` when configured.
+
+### Fixed
+- **Automatic `/v1` Endpoint Normalization:** Bare base URLs such as `http://localhost:3001/v1` or `http://localhost:3001` now automatically resolve to `/v1/chat/completions` for inference and `/v1/models` for model discovery (fixing a duplicate `/v1/v1/models` bug in the Test & Load Models probe).
+- **Separate Saved Endpoint URLs:** Local Ollama/llama.cpp URLs and Custom Proxy URLs are now stored independently so switching providers never overwrites your custom endpoint.
+
 ## [2.3.2] - 2026-12-25
 ### Security Hardening & Dependency Simplification
 - **Removed `orjson` Dependency**: Migrated all JSON serialization and deserialization to Python's built-in `json` library with NumPy-safe encoding, eliminating exposure to unpatched third-party JSON vulnerabilities while reducing external dependencies to `numpy` only.

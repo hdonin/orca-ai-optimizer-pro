@@ -1,6 +1,6 @@
-# ✨ Orca AI Optimizer Pro — v2.3.2
+# ✨ Orca AI Optimizer Pro — v2.3.3
 
-> **Zero Account Required · 100% Offline Physics Engine + Local AI (`Ollama`, `llama.cpp`, `LM Studio`) · 23 Languages · Dark & Light Mode**
+> **Zero Account Required · 100% Offline Physics Engine + Local AI (`Ollama, Custom OpenAI-Compatible Proxies (GitHub Copilot CLI `:3001`, OpenRouter, LiteLLM)`, `llama.cpp`, `LM Studio`) · 23 Languages · Dark & Light Mode**
 
 Automatically optimizes your print settings for every 3D model using an **offline 3D geometry physics engine** (NumPy zero-copy) and optional **Multi-AI refinement** (**Google Gemini, OpenAI ChatGPT, Alibaba Qwen, xAI Grok, Anthropic Claude, and Local AI via Ollama / `llama.cpp` / LM Studio**), while strictly respecting your printer's real hardware limits read directly from its machine JSON.
 
@@ -14,7 +14,7 @@ Most "plugin not showing up" issues happen when the plugin is subscribed but not
 
 3. Open the plugin from the **Side Panel** (or top tab, configurable in **Plugins → Configure**).
 
-## 🚀 What's New in v2.3.2
+## 🚀 What's New in v2.3.3
 
 * **🔌 Local AI Custom Endpoints (`llama.cpp`, LM Studio & LAN Ollama):** Configure any OpenAI-compatible local or LAN endpoint URL/port in Settings with 1-click presets (`Ollama :11434`, `llama.cpp :8080`, `LM Studio :1234`) and live **Test & Load Models** (`/v1/models`) discovery — ideal for AMD, Intel, and offline CPU/GPU setups.
 

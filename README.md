@@ -1,6 +1,6 @@
-# Orca AI Optimizer Pro (v2.3.2)
+# Orca AI Optimizer Pro (v2.3.3)
 
-Automatically optimizes your print settings for every 3D model inside **OrcaSlicer 2.5+** using an offline 3D geometry physics engine and optional Multi-AI advisors (**Google Gemini**, **OpenAI ChatGPT**, **Alibaba Qwen**, **Anthropic Claude**, **xAI Grok**, and **Local AI via Ollama / LM Studio**), while strictly respecting your printer's real hardware limits.
+Automatically optimizes your print settings for every 3D model inside **OrcaSlicer 2.5+** using an offline 3D geometry physics engine and optional Multi-AI advisors (**Google Gemini**, **OpenAI ChatGPT**, **Alibaba Qwen**, **Anthropic Claude**, **xAI Grok**, and **Local AI via Ollama, Custom OpenAI-Compatible Proxies (GitHub Copilot CLI `:3001`, OpenRouter, LiteLLM) / LM Studio**), while strictly respecting your printer's real hardware limits.
 
 ## Highlights
 

@@ -83,7 +83,7 @@ try:
 except ImportError:
   np = None
 
-PLUGIN_VERSION = "2.3.2"
+PLUGIN_VERSION = "2.3.3"
 
 def _is_pt_lang() -> bool:
   """Resolve active UI language (plugin ui_language first, then OrcaSlicer app_language)."""
@@ -266,6 +266,7 @@ QWEN_CN_API_URL = "https://dashscope.aliyuncs.com/compatible-mode/v1/chat/comple
 GROK_API_URL = "https://api.x.ai/v1/chat/completions"
 CLAUDE_API_URL = "https://api.anthropic.com/v1/messages"
 OLLAMA_API_URL = "http://127.0.0.1:11434/v1/chat/completions"
+CUSTOM_OPENAI_API_URL = "http://localhost:3001/v1"
 ALLOWED_AI_HOSTS = (
   "generativelanguage.googleapis.com",
   "api.openai.com",
@@ -325,6 +326,7 @@ AI_PROVIDER_CATALOG: Dict[str, Dict[str, Any]] = {
   "qwen": {"id": "qwen", "label": "Alibaba Qwen IA (DashScope)", "default_model": "qwen-plus", "models": SUPPORTED_QWEN_MODELS, "key_placeholder": "Cole sua chave Alibaba DashScope (sk-...)", "enabled_v45": True},
   "claude": {"id": "claude", "label": "Anthropic Claude", "default_model": "claude-sonnet-4-5-20250929", "models": SUPPORTED_CLAUDE_MODELS, "key_placeholder": "Paste your Anthropic API key (sk-ant-...)", "enabled_v45": True},
   "ollama": {"id": "ollama", "label": "Ollama (Local Offline)", "default_model": "llama3.2", "models": SUPPORTED_OLLAMA_MODELS, "key_placeholder": "No API key needed (local http://127.0.0.1:11434)", "enabled_v45": True},
+  "custom": {"id": "custom", "label": "Custom OpenAI / Proxy", "default_model": "auto", "models": [{"id": "auto", "label": "auto (Proxy / Router Default)"}, {"id": "gpt-4o", "label": "gpt-4o (OpenAI-Compatible)"}, {"id": "claude-sonnet-4-5", "label": "claude-sonnet-4-5 (Copilot / Proxy)"}], "key_placeholder": "Optional API key (leave blank for local proxy)", "enabled_v45": True},
   "grok": {"id": "grok", "label": "xAI Grok", "default_model": "grok-3", "models": SUPPORTED_GROK_MODELS, "key_placeholder": "Paste your xAI Grok API key (xai-...)", "enabled_v45": True},
 }
 
@@ -838,10 +840,12 @@ class SharedConfigStore:
       "grok": "",
       "claude": "",
       "ollama": "local",
+      "custom": "",
     },
-    "models_by_provider": {"gemini": DEFAULT_GEMINI_MODEL, "openai": "gpt-4o", "qwen": "qwen-plus", "grok": "grok-3", "claude": "claude-sonnet-4-5-20250929", "ollama": "llama3.2"},
+    "models_by_provider": {"gemini": DEFAULT_GEMINI_MODEL, "openai": "gpt-4o", "qwen": "qwen-plus", "grok": "grok-3", "claude": "claude-sonnet-4-5-20250929", "ollama": "llama3.2", "custom": "auto"},
     "qwen_base_url": QWEN_INTL_API_URL,
     "local_ai_base_url": OLLAMA_API_URL,
+    "custom_openai_base_url": CUSTOM_OPENAI_API_URL,
     "focus_mode": False,
     "model": DEFAULT_GEMINI_MODEL,
     "thinking_level": DEFAULT_THINKING_LEVEL,
@@ -864,10 +868,11 @@ class SharedConfigStore:
     return {
       "ai_provider": DEFAULT_AI_PROVIDER,
       "api_key": "",
-      "api_keys_by_provider": {"gemini": "", "openai": "", "qwen": "", "grok": "", "claude": "", "ollama": "local"},
-      "models_by_provider": {"gemini": DEFAULT_GEMINI_MODEL, "openai": "gpt-4o", "qwen": "qwen-plus", "grok": "grok-3", "claude": "claude-sonnet-4-5-20250929", "ollama": "llama3.2"},
+      "api_keys_by_provider": {"gemini": "", "openai": "", "qwen": "", "grok": "", "claude": "", "ollama": "local", "custom": ""},
+      "models_by_provider": {"gemini": DEFAULT_GEMINI_MODEL, "openai": "gpt-4o", "qwen": "qwen-plus", "grok": "grok-3", "claude": "claude-sonnet-4-5-20250929", "ollama": "llama3.2", "custom": "auto"},
       "qwen_base_url": QWEN_INTL_API_URL,
     "local_ai_base_url": OLLAMA_API_URL,
+    "custom_openai_base_url": CUSTOM_OPENAI_API_URL,
       "focus_mode": False,
       "model": DEFAULT_GEMINI_MODEL,
       "thinking_level": DEFAULT_THINKING_LEVEL,
@@ -966,8 +971,8 @@ class SharedConfigStore:
   def _merge_config_dict(cls, data: Dict[str, Any]) -> None:
     if not isinstance(data, dict):
       return
-    vault = dict(cls._memory_cache.get("api_keys_by_provider") or {"gemini": "", "openai": "", "qwen": "", "grok": "", "claude": "", "ollama": "local"})
-    models_map = dict(cls._memory_cache.get("models_by_provider") or {"gemini": DEFAULT_GEMINI_MODEL, "openai": "gpt-4o", "qwen": "qwen-plus", "grok": "grok-3", "claude": "claude-sonnet-4-5-20250929", "ollama": "llama3.2"})
+    vault = dict(cls._memory_cache.get("api_keys_by_provider") or {"gemini": "", "openai": "", "qwen": "", "grok": "", "claude": "", "ollama": "local", "custom": ""})
+    models_map = dict(cls._memory_cache.get("models_by_provider") or {"gemini": DEFAULT_GEMINI_MODEL, "openai": "gpt-4o", "qwen": "qwen-plus", "grok": "grok-3", "claude": "claude-sonnet-4-5-20250929", "ollama": "llama3.2", "custom": "auto"})
     if isinstance(data.get("api_keys_by_provider"), dict):
       for pk, pv in data["api_keys_by_provider"].items():
         pks = str(pk).strip().lower()
@@ -1005,6 +1010,8 @@ class SharedConfigStore:
       cls._memory_cache["qwen_base_url"] = str(data["qwen_base_url"]).strip()
     if "local_ai_base_url" in data and str(data.get("local_ai_base_url", "")).strip():
       cls._memory_cache["local_ai_base_url"] = str(data["local_ai_base_url"]).strip()
+    if "custom_openai_base_url" in data and str(data.get("custom_openai_base_url", "")).strip():
+      cls._memory_cache["custom_openai_base_url"] = str(data["custom_openai_base_url"]).strip()
     if "focus_mode" in data and data.get("focus_mode") is not None:
       cls._memory_cache["focus_mode"] = bool(data.get("focus_mode"))
     if str(data.get("thinking_level", "")).strip():
@@ -4678,15 +4685,33 @@ class GeminiOptimizerEngine:
     return parsed
 
   @staticmethod
-  def _validate_ai_url(url: str) -> str:
+  def _normalize_openai_endpoint(raw_url: str, mode: str = "chat") -> str:
+    raw = str(raw_url or "").strip().rstrip("/")
+    if not raw:
+      raw = CUSTOM_OPENAI_API_URL
+    if mode == "models":
+      if "/chat/completions" in raw:
+        return raw.replace("/chat/completions", "/models")
+      if raw.endswith("/models"):
+        return raw
+      return raw + ("/models" if raw.endswith("/v1") else "/v1/models")
+    if raw.endswith("/chat/completions"):
+      return raw
+    if raw.endswith("/models"):
+      return raw[:-7] + "/chat/completions"
+    return raw + ("/chat/completions" if raw.endswith("/v1") else "/v1/chat/completions")
+
+  @staticmethod
+  def _validate_ai_url(url: str, allow_custom_https: bool = False) -> str:
     parsed = urllib.parse.urlparse(url)
     if parsed.username or parsed.password:
       raise ValueError("Blocked URL with embedded credentials")
     host = (parsed.hostname or "").lower()
-    is_cloud_https = (parsed.scheme == "https" and host in ALLOWED_AI_HOSTS and parsed.port in (None, 443))
-    is_local_lan = (parsed.scheme in ("http", "https") and (host in ALLOWED_LOCAL_AI_HOSTS or host.startswith(("192.168.", "10.", "172.16.", "172.17.", "172.18.", "172.19.", "172.2", "172.30.", "172.31.")) or host.endswith(".local")))
-    is_local_ollama = is_local_lan
-    if not (is_cloud_https or is_local_ollama):
+    if not host or host.startswith(("169.254.", "0.")) or host in ("metadata.google.internal",):
+      raise ValueError(f"Blocked host: {host}")
+    is_cloud_https = (parsed.scheme == "https" and (host in ALLOWED_AI_HOSTS or allow_custom_https) and (parsed.port in (None, 443) or allow_custom_https))
+    is_local_lan = (parsed.scheme in ("http", "https") and (host in ALLOWED_LOCAL_AI_HOSTS or host == "::1" or host.startswith(("192.168.", "10.", "172.16.", "172.17.", "172.18.", "172.19.", "172.2", "172.30.", "172.31.")) or host.endswith(".local")))
+    if not (is_cloud_https or is_local_lan):
       raise ValueError(f"Blocked non-allowlisted host: {host}")
     return host
 
@@ -4697,10 +4722,11 @@ class GeminiOptimizerEngine:
     headers: Dict[str, str],
     payload: Optional[Dict[str, Any]] = None,
     timeout: int = 65,
+    allow_custom_https: bool = False,
   ) -> Dict[str, Any]:
     """Single allow-listed HTTPS JSON-only client for user-initiated AI API requests."""
     MAX_RESPONSE_BYTES = 8 * 1024 * 1024
-    origin_host = cls._validate_ai_url(url)
+    origin_host = cls._validate_ai_url(url, allow_custom_https=allow_custom_https)
     req_headers = dict(headers or {})
     req_headers.setdefault("User-Agent", f"OrcaAIOptimizerPro/{PLUGIN_VERSION}")
     body = _jdumps(payload, ensure_ascii=False).encode("utf-8") if payload is not None else None
@@ -4709,7 +4735,7 @@ class GeminiOptimizerEngine:
 
     class _StrictRedirectHandler(urllib.request.HTTPRedirectHandler):
       def redirect_request(self, r, fp, code, msg, hdrs, newurl):
-        new_host = cls._validate_ai_url(newurl)
+        new_host = cls._validate_ai_url(newurl, allow_custom_https=allow_custom_https)
         if new_host != origin_host:
           raise ValueError(f"Blocked cross-host redirect: {origin_host} -> {new_host}")
         return super().redirect_request(r, fp, code, msg, hdrs, newurl)
@@ -4789,14 +4815,17 @@ class GeminiOptimizerEngine:
     mime_type: str = "image/jpeg",
     timeout: int = 65,
   ) -> Dict[str, Any]:
-    prov_label = "ChatGPT (OpenAI)" if provider == "openai" else ("xAI Grok" if provider == "grok" else ("Ollama (Local)" if provider == "ollama" else "Qwen IA (DashScope)"))
-    if not api_key and provider != "ollama":
-      raise RuntimeError(f"🔑 Nenhuma chave de API configurada para {prov_label}. Abra a aba Configuração e salve sua chave.")
-    if provider == "ollama":
+    prov_label = AI_PROVIDER_CATALOG.get(provider, {}).get("label", provider)
+    if not api_key and provider not in ("ollama", "custom"):
+      raise RuntimeError(f"🔑 No API key configured for {prov_label}. Open Configuration and save your key.")
+    allow_custom_https = (provider == "custom")
+    if provider == "custom":
+      raw_c = str(SharedConfigStore._memory_cache.get("custom_openai_base_url") or CUSTOM_OPENAI_API_URL).strip()
+      endpoints = [self._normalize_openai_endpoint(raw_c, "chat")]
+      fallback_models = [model_id] if model_id == "auto" else [model_id, "auto"]
+    elif provider == "ollama":
       raw_local = str(SharedConfigStore._memory_cache.get("local_ai_base_url") or OLLAMA_API_URL).strip()
-      if raw_local and not raw_local.endswith("/chat/completions"):
-        raw_local = raw_local.rstrip("/") + ("/chat/completions" if raw_local.rstrip("/").endswith("/v1") else "/v1/chat/completions")
-      endpoints = [raw_local or OLLAMA_API_URL]
+      endpoints = [self._normalize_openai_endpoint(raw_local, "chat")]
       fallback_models = [model_id, "llama3.2", "qwen2.5:7b"]
       api_key = api_key or "local"
     elif provider == "openai":
@@ -4823,7 +4852,9 @@ class GeminiOptimizerEngine:
     for m in fallback_models:
       if m and m not in dedup_models:
         dedup_models.append(m)
-    headers = {"Content-Type": "application/json", "Accept": "application/json", "Authorization": f"Bearer {api_key}"}
+    headers = {"Content-Type": "application/json", "Accept": "application/json"}
+    if api_key:
+      headers["Authorization"] = f"Bearer {api_key}"
     last_err = ""
     for m_idx, cur_model in enumerate(dedup_models):
       if m_idx > 0 and not SharedConfigStore._memory_cache.get("auto_fallback_model", True):
@@ -4843,7 +4874,7 @@ class GeminiOptimizerEngine:
         body_dict["response_format"] = {"type": "json_object"}
       for ep_url in endpoints:
         try:
-          resp_data = self._https_json_request(ep_url, headers=headers, payload=body_dict, timeout=timeout)
+          resp_data = self._https_json_request(ep_url, headers=headers, payload=body_dict, timeout=timeout, allow_custom_https=allow_custom_https)
           choices = resp_data.get("choices") or []
           if not choices:
             raise RuntimeError(f"Nenhuma resposta retornada por {prov_label} ({cur_model}).")
@@ -4862,7 +4893,7 @@ class GeminiOptimizerEngine:
           if he.code == 400 and "response_format" in body_dict:
             body_dict.pop("response_format", None)
             try:
-              resp_data2 = self._https_json_request(ep_url, headers=headers, payload=body_dict, timeout=timeout)
+              resp_data2 = self._https_json_request(ep_url, headers=headers, payload=body_dict, timeout=timeout, allow_custom_https=allow_custom_https)
               choices2 = resp_data2.get("choices") or []
               content_txt2 = (choices2[0].get("message") or {}).get("content", "") if choices2 else ""
               parsed2 = self.parse_json_object_from_text(str(content_txt2))
@@ -4903,7 +4934,7 @@ class GeminiOptimizerEngine:
       try:
         if alt_prov == "claude":
           res = self._call_claude(alt_key, alt_model, system_instruction, user_prompt, image_base64=image_base64, mime_type=mime_type, timeout=timeout)
-        elif alt_prov in ("openai", "qwen", "grok", "ollama"):
+        elif alt_prov in ("openai", "qwen", "grok", "ollama", "custom"):
           res = self._call_openai_or_qwen(alt_prov, alt_key, alt_model, system_instruction, user_prompt, image_base64=image_base64, mime_type=mime_type, timeout=timeout)
         else:
           alt_engine = GeminiOptimizerEngine(api_key=alt_key, model=alt_model, thinking_level=self.thinking_level, provider="gemini")
@@ -5119,8 +5150,8 @@ class GeminiOptimizerEngine:
 
   def run_visual_diagnosis(self, image_base64: str, mime_type: str, context_text: str) -> Dict[str, Any]:
     prov_label = AI_PROVIDER_CATALOG.get(self.provider, {}).get("label", self.provider.upper())
-    if not self.api_key and self.provider != "ollama":
-      raise RuntimeError(f"🔑 Nenhuma chave de API configurada para {prov_label}. Abra a Configuração do plugin (Gerenciador de Plugins → Configurar) e salve sua chave.")
+    if not self.api_key and self.provider not in ("ollama", "custom"):
+      raise RuntimeError(f"🔑 No API key configured for {prov_label}. Open Plugin Settings and save your key.")
     sys_inst = "3D printing FDM/FFF surface defect analysis assistant. Format the technical diagnosis output as JSON."
     _lang_dir = resolve_ai_language_name(SharedConfigStore._memory_cache.get("ui_language", "auto"))
     prompt = (
@@ -5135,7 +5166,7 @@ class GeminiOptimizerEngine:
     try:
       if self.provider == "claude":
         parsed = self._call_claude(self.api_key, self.model, sys_inst, prompt, image_base64=image_base64, mime_type=mime_type or "image/jpeg", timeout=90)
-      elif self.provider in ("openai", "qwen", "grok", "ollama"):
+      elif self.provider in ("openai", "qwen", "grok", "ollama", "custom"):
         parsed = self._call_openai_or_qwen(self.provider, self.api_key, self.model, sys_inst, prompt, image_base64=image_base64, mime_type=mime_type or "image/jpeg", timeout=90)
       else:
         payload = {
@@ -5189,7 +5220,7 @@ class GeminiOptimizerEngine:
       baseline["baseline_parameters"] = dict(baseline.get("parameters", {}))
       baseline["ai_proposed_keys"] = []
       return baseline
-    if not self.api_key and self.provider != "ollama":
+    if not self.api_key and self.provider not in ("ollama", "custom"):
       _pl = AI_PROVIDER_CATALOG.get(self.provider, {}).get("label", self.provider.upper())
       raise RuntimeError(f"🔑 Nenhuma chave de API configurada para {_pl}. Abra a Configuração do plugin (Gerenciador de Plugins → Configurar) e salve sua chave.")
     per_object = baseline.get("per_object", [])
@@ -5301,7 +5332,7 @@ class GeminiOptimizerEngine:
       try:
         if self.provider == "claude":
           ai_res = self._call_claude(self.api_key, self.model, system_instruction, user_prompt, image_base64=ortho_b64, mime_type="image/png", timeout=65)
-        elif self.provider in ("openai", "qwen", "grok", "ollama"):
+        elif self.provider in ("openai", "qwen", "grok", "ollama", "custom"):
           ai_res = self._call_openai_or_qwen(
             self.provider, self.api_key, self.model, system_instruction, user_prompt,
             image_base64=ortho_b64, mime_type="image/png", timeout=65,
@@ -6966,143 +6997,145 @@ button.save-btn { width: 100%; background: linear-gradient(135deg, #1d4ed8 0%, #
 <h3><span id="cfgHdrTitle">⚙️ Configuração Única — Orca AI Optimizer Pro (Multi-IA)</span><span style="font-size:11px; font-weight:700; color:#047857;">v__PLUGIN_VERSION__</span></h3>
 <div id="keyStatus" class="status warn">Status da configuração: carregando...</div>
 <div class="section-card">
-    <div class="section-title" id="cfgSec1">1. 🤖 Provedor de Inteligência Artificial & Cofre de Chaves</div>
-    <div class="row-2">
-        <div>
-            <label id="cfgLblProv">Provedor de IA Ativo:</label>
-            <select id="cfgProvider">
-                <option value="gemini">Google Gemini (Gratuito / Pago)</option>
-                <option value="openai">OpenAI — ChatGPT (GPT-4o / o3-mini)</option>
-                <option value="qwen">Alibaba Qwen IA (Qwen-Plus / Qwen-Max / VL)</option>
-                <option value="claude">Anthropic Claude (Sonnet 4.5 / 3.7 / Haiku)</option>
-                <option value="ollama">Local AI: Ollama / llama.cpp / LM Studio (Offline)</option>
-                <option value="grok">xAI Grok (Grok 3 / Grok 4 / Vision)</option>
+<div class="section-title" id="cfgSec1">1. 🤖 Provedor de Inteligência Artificial & Cofre de Chaves</div>
+<div class="row-2">
+<div>
+<label id="cfgLblProv">Provedor de IA Ativo:</label>
+<select id="cfgProvider">
+<option value="gemini">Google Gemini (Gratuito / Pago)</option>
+<option value="openai">OpenAI — ChatGPT (GPT-4o / o3-mini)</option>
+<option value="qwen">Alibaba Qwen IA (Qwen-Plus / Qwen-Max / VL)</option>
+<option value="claude">Anthropic Claude (Sonnet 4.5 / 3.7 / Haiku)</option>
+<option value="ollama">Local AI: Ollama / llama.cpp / LM Studio (Offline)</option>
+<option value="custom">Custom OpenAI-Compatible / Proxy (Copilot CLI / OpenRouter)</option>
+<option value="grok">xAI Grok (Grok 3 / Grok 4 / Vision)</option>
             </select>
-        </div>
-        <div>
-            <label id="cfgLblThink">Profundidade de Raciocínio:</label>
-            <select id="cfgThinking">
-                <option value="high">High (Máximo Raciocínio)</option>
-                <option value="medium">Medium (Equilibrado)</option>
-                <option value="low">Low (Rápido)</option>
+</div>
+<div>
+<label id="cfgLblThink">Profundidade de Raciocínio:</label>
+<select id="cfgThinking">
+<option value="high">High (Máximo Raciocínio)</option>
+<option value="medium">Medium (Equilibrado)</option>
+<option value="low">Low (Rápido)</option>
             </select>
-        </div>
-    </div>
-    <label id="lblProviderKey">Chave de API do Provedor Selecionado:</label>
-    <div class="key-row">
-        <input type="password" id="cfgKey" placeholder="Cole a chave de API do provedor selecionado">
-        <button type="button" class="toggle-btn" id="btnToggleKey" title="Mostrar ou ocultar chave">👁️</button>
-    </div>
-    <div class="hint" id="vaultHint">Cofre Multi-IA ativo: você pode salvar uma chave para cada provedor (Gemini, ChatGPT e Qwen) sem perder as anteriores ao alternar.</div>
-    <div id="localAiUrlBox" class="local-ai-box" style="display:none; margin-top:6px; padding:8px; border:1px dashed #94a3b8; border-radius:6px; background:#f8fafc;">
-        <label id="cfgLblLocalUrl" style="margin-bottom:3px;">🔌 Local OpenAI-Compatible Endpoint (Ollama / llama.cpp / LM Studio):</label>
-        <input type="text" id="cfgLocalUrl" value="http://127.0.0.1:11434/v1/chat/completions" placeholder="http://127.0.0.1:8080/v1/chat/completions" style="margin-bottom:5px;">
-        <div style="display:flex; gap:5px; flex-wrap:wrap; margin-bottom:4px;">
-            <button type="button" class="toggle-btn" id="btnPreOllama" style="font-size:10.5px; padding:3px 7px;">Ollama (:11434)</button>
-            <button type="button" class="toggle-btn" id="btnPreLlamaCpp" style="font-size:10.5px; padding:3px 7px;">llama.cpp (:8080)</button>
-            <button type="button" class="toggle-btn" id="btnPreLmStudio" style="font-size:10.5px; padding:3px 7px;">LM Studio (:1234)</button>
-            <button type="button" class="toggle-btn" id="btnTestLocal" style="font-size:10.5px; padding:3px 8px; background:#047857; color:#fff; border-color:#047857;">🔌 Test &amp; Load Models</button>
-        </div>
-        <div class="hint" id="cfgLocalHint">Supports llama-server (AMD/Intel/CPU), LM Studio &amp; LAN Ollama. Recommended min model: 3B–4B+ (7B–14B sweet spot) for reliable JSON.</div>
-        <div id="localProbeMsg" style="font-size:11px; font-weight:600; margin-top:3px;"></div>
-    </div>
-    <div class="row-2">
-        <div>
-            <label id="cfgLblModel">Modelo Principal do Provedor:</label>
-            <select id="cfgModel"></select>
-        </div>
-        <div>
-            <label id="cfgLblCModel">Modelo customizado (opcional):</label>
-            <input type="text" id="cfgCustomModel" placeholder="Ex: gemini-3.8-flash, gpt-4o, qwen-max">
-        </div>
-    </div>
-    <label class="chk-label">
-        <input type="checkbox" id="cfgAutoFallback" checked>
-        <span id="cfgLblFb">Fallback Automático Multi-Modelo e Multi-Provedor se a cota acabar (HTTP 429)</span>
-    </label>
-    <label class="chk-label" style="margin-top:6px;">
-        <input type="checkbox" id="cfgMemoryOnlyKeys">
-        <span id="cfgLblMemOnly">🔒 Manter chaves somente nesta sessão (não gravar chaves de API em disco)</span>
-    </label>
+</div>
+</div>
+<label id="lblProviderKey">Chave de API do Provedor Selecionado:</label>
+<div class="key-row">
+<input type="password" id="cfgKey" placeholder="Cole a chave de API do provedor selecionado">
+<button type="button" class="toggle-btn" id="btnToggleKey" title="Mostrar ou ocultar chave">👁️</button>
+</div>
+<div class="hint" id="vaultHint">Cofre Multi-IA ativo: você pode salvar uma chave para cada provedor (Gemini, ChatGPT e Qwen) sem perder as anteriores ao alternar.</div>
+<div id="localAiUrlBox" class="local-ai-box" style="display:none; margin-top:6px; padding:8px; border:1px dashed #94a3b8; border-radius:6px; background:#f8fafc;">
+<label id="cfgLblLocalUrl" style="margin-bottom:3px;">🔌 OpenAI-Compatible Endpoint (Bare /v1 or full /chat/completions):</label>
+<input type="text" id="cfgLocalUrl" value="http://localhost:3001/v1" placeholder="http://localhost:3001/v1 or https://openrouter.ai/api/v1" style="margin-bottom:5px;">
+<div style="display:flex; gap:5px; flex-wrap:wrap; margin-bottom:4px;">
+<button type="button" class="toggle-btn" id="btnPreCopilot" style="font-size:10.5px; padding:3px 7px;">GitHub Copilot CLI (:3001)</button>
+<button type="button" class="toggle-btn" id="btnPreOllama" style="font-size:10.5px; padding:3px 7px;">Ollama (:11434)</button>
+<button type="button" class="toggle-btn" id="btnPreLlamaCpp" style="font-size:10.5px; padding:3px 7px;">llama.cpp (:8080)</button>
+<button type="button" class="toggle-btn" id="btnPreLmStudio" style="font-size:10.5px; padding:3px 7px;">LM Studio (:1234)</button>
+<button type="button" class="toggle-btn" id="btnTestLocal" style="font-size:10.5px; padding:3px 8px; background:#047857; color:#fff; border-color:#047857;">🔌 Test &amp; Load Models</button>
+</div>
+<div class="hint" id="cfgLocalHint">Supports GitHub Copilot CLI proxy, Ollama, llama.cpp, LM Studio, LiteLLM &amp; HTTPS OpenAI-compatible endpoints. API key is optional.</div>
+<div id="localProbeMsg" style="font-size:11px; font-weight:600; margin-top:3px;"></div>
+</div>
+<div class="row-2">
+<div>
+<label id="cfgLblModel">Modelo Principal do Provedor:</label>
+<select id="cfgModel"></select>
+</div>
+<div>
+<label id="cfgLblCModel">Modelo customizado (opcional):</label>
+<input type="text" id="cfgCustomModel" placeholder="Ex: gemini-3.8-flash, gpt-4o, qwen-max">
+</div>
+</div>
+<label class="chk-label">
+<input type="checkbox" id="cfgAutoFallback" checked>
+<span id="cfgLblFb">Fallback Automático Multi-Modelo e Multi-Provedor se a cota acabar (HTTP 429)</span>
+</label>
+<label class="chk-label" style="margin-top:6px;">
+<input type="checkbox" id="cfgMemoryOnlyKeys">
+<span id="cfgLblMemOnly">🔒 Manter chaves somente nesta sessão (não gravar chaves de API em disco)</span>
+</label>
 </div>
 <div class="section-card">
-    <div class="section-title" id="cfgSec2">2. 🖥️ Onde Utilizar o Plugin no OrcaSlicer</div>
-    <label id="cfgLblActiveMode">Choose how Optimizer stays active:</label>
-    <label id="cfgLblLang">🌐 Idioma / Language:</label>
-    <select id="cfgUiLanguage">
-        <option value="auto">Auto (Detect from OS / Browser)</option>
-        <option value="en">🇺🇸 English</option>
-        <option value="pt_BR">🇧🇷 Português (Brasil)</option>
-        <option value="es">🇪🇸 Español</option>
-        <option value="fr">🇫🇷 Français</option>
-        <option value="de">🇩🇪 Deutsch</option>
-        <option value="it">🇮🇹 Italiano</option>
-        <option value="zh_CN">🇨🇳 简体中文</option>
-        <option value="zh_TW">🇹🇼 繁體中文</option>
-        <option value="ja">🇯🇵 日本語</option>
-        <option value="ko">🇰🇷 한국어</option>
-        <option value="ru">🇷🇺 Русский</option>
-        <option value="pl">🇵🇱 Polski</option>
-        <option value="cs">🇨🇿 Čeština</option>
-        <option value="nl">🇳🇱 Nederlands</option>
-        <option value="tr">🇹🇷 Türkçe</option>
-        <option value="hu">🇭🇺 Magyar</option>
-        <option value="uk">🇺🇦 Українська</option>
-        <option value="sv">🇸🇪 Svenska</option>
-        <option value="ro">🇷🇴 Română</option>
-        <option value="vi">🇻🇳 Tiếng Việt</option>
-        <option value="th">🇹🇭 ไทย</option>
-        <option value="id">🇮🇩 Bahasa Indonesia</option>
-        <option value="ca">🇪🇸 Català</option>
+<div class="section-title" id="cfgSec2">2. 🖥️ Onde Utilizar o Plugin no OrcaSlicer</div>
+<label id="cfgLblActiveMode">Choose how Optimizer stays active:</label>
+<label id="cfgLblLang">🌐 Idioma / Language:</label>
+<select id="cfgUiLanguage">
+<option value="auto">Auto (Detect from OS / Browser)</option>
+<option value="en">🇺🇸 English</option>
+<option value="pt_BR">🇧🇷 Português (Brasil)</option>
+<option value="es">🇪🇸 Español</option>
+<option value="fr">🇫🇷 Français</option>
+<option value="de">🇩🇪 Deutsch</option>
+<option value="it">🇮🇹 Italiano</option>
+<option value="zh_CN">🇨🇳 简体中文</option>
+<option value="zh_TW">🇹🇼 繁體中文</option>
+<option value="ja">🇯🇵 日本語</option>
+<option value="ko">🇰🇷 한국어</option>
+<option value="ru">🇷🇺 Русский</option>
+<option value="pl">🇵🇱 Polski</option>
+<option value="cs">🇨🇿 Čeština</option>
+<option value="nl">🇳🇱 Nederlands</option>
+<option value="tr">🇹🇷 Türkçe</option>
+<option value="hu">🇭🇺 Magyar</option>
+<option value="uk">🇺🇦 Українська</option>
+<option value="sv">🇸🇪 Svenska</option>
+<option value="ro">🇷🇴 Română</option>
+<option value="vi">🇻🇳 Tiếng Việt</option>
+<option value="th">🇹🇭 ไทย</option>
+<option value="id">🇮🇩 Bahasa Indonesia</option>
+<option value="ca">🇪🇸 Català</option>
     </select>
-    <label id="cfgLblMode">Modo de Abertura no OrcaSlicer:</label>
-    <select id="cfgUiAccessMode">
-        <option value="dock">Barra Lateral (abre automaticamente na aba Preparar/Visualizar)</option>
-        <option value="page">Botão Superior (aba "Orca AI Optimizer Pro" na barra superior)</option>
+<label id="cfgLblMode">Modo de Abertura no OrcaSlicer:</label>
+<select id="cfgUiAccessMode">
+<option value="dock">Barra Lateral (abre automaticamente na aba Preparar/Visualizar)</option>
+<option value="page">Botão Superior (aba "Orca AI Optimizer Pro" na barra superior)</option>
     </select>
-    <div class="hint">Ao escolher Barra Lateral, ela é aberta automaticamente junto com a aba Preparar e o botão da barra superior é ocultado. Trocar para Botão Superior exige reiniciar o OrcaSlicer (o plugin avisará).</div>
+<div class="hint">Ao escolher Barra Lateral, ela é aberta automaticamente junto com a aba Preparar e o botão da barra superior é ocultado. Trocar para Botão Superior exige reiniciar o OrcaSlicer (o plugin avisará).</div>
 </div>
 <div class="section-card">
-    <div class="section-title" id="cfgSec3">3. 🛠️ Padrões de Engenharia, Gravação e Segurança da Máquina</div>
-    <label id="cfgLblGoals">Objetivos de Engenharia pré-selecionados por padrão ao abrir:</label>
-    <select id="cfgDefaultGoals">
-        <option value="Auto-Adaptativo por Geometria (Sem Viés)">Auto-Adaptativo por Geometria 3D (Sem Viés — Recomendado)</option>
-        <option value="Acabamento Impecável + Ultra Resistência + Suportes Cirúrgicos">Acabamento + Resistência + Suportes</option>
-        <option value="Acabamento Impecável + Ultra Resistência">Acabamento + Resistência</option>
-        <option value="Acabamento Impecável + Ultra Resistência + Suportes Cirúrgicos + Purga AMS">Combo Completo (+ Purga AMS)</option>
-        <option value="Acabamento Impecável">Somente Acabamento Impecável</option>
-        <option value="Ultra Resistência">Somente Ultra Resistência</option>
-        <option value="Balanço Rápido">Balanço Rápido (Produtividade)</option>
+<div class="section-title" id="cfgSec3">3. 🛠️ Padrões de Engenharia, Gravação e Segurança da Máquina</div>
+<label id="cfgLblGoals">Objetivos de Engenharia pré-selecionados por padrão ao abrir:</label>
+<select id="cfgDefaultGoals">
+<option value="Auto-Adaptativo por Geometria (Sem Viés)">Auto-Adaptativo por Geometria 3D (Sem Viés — Recomendado)</option>
+<option value="Acabamento Impecável + Ultra Resistência + Suportes Cirúrgicos">Acabamento + Resistência + Suportes</option>
+<option value="Acabamento Impecável + Ultra Resistência">Acabamento + Resistência</option>
+<option value="Acabamento Impecável + Ultra Resistência + Suportes Cirúrgicos + Purga AMS">Combo Completo (+ Purga AMS)</option>
+<option value="Acabamento Impecável">Somente Acabamento Impecável</option>
+<option value="Ultra Resistência">Somente Ultra Resistência</option>
+<option value="Balanço Rápido">Balanço Rápido (Produtividade)</option>
     </select>
-    <label id="cfgLblMargin">Margem de Segurança sobre os Limites de Velocidade/Aceleração do JSON da Impressora:</label>
-    <select id="cfgSafetyMargin">
-        <option value="100">100% — Limite exato do fabricante lido do JSON (Padrão)</option>
-        <option value="90">90% — Conservador (menor vibração e desgaste)</option>
-        <option value="80">80% — Modo Silencioso / Máxima Estabilidade Mecânica</option>
+<label id="cfgLblMargin">Margem de Segurança sobre os Limites de Velocidade/Aceleração do JSON da Impressora:</label>
+<select id="cfgSafetyMargin">
+<option value="100">100% — Limite exato do fabricante lido do JSON (Padrão)</option>
+<option value="90">90% — Conservador (menor vibração e desgaste)</option>
+<option value="80">80% — Modo Silencioso / Máxima Estabilidade Mecânica</option>
     </select>
-    <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:6px;">
-      <div>
-        <label id="cfgLblCustomSpd" style="margin-top:0;">Custom Max XY Speed (mm/s, 0 = Auto JSON):</label>
-        <input type="number" id="cfgCustomMaxSpeed" min="0" max="2000" step="10" value="0" placeholder="0 = Auto">
-      </div>
-      <div>
-        <label id="cfgLblCustomAcc" style="margin-top:0;">Custom Max XY Accel (mm/s², 0 = Auto JSON):</label>
-        <input type="number" id="cfgCustomMaxAccel" min="0" max="50000" step="250" value="0" placeholder="0 = Auto">
-      </div>
-    </div>
-    <label id="cfgLblApplyMode" style="margin-top:6px;">⚡ Apply Mode (how settings are applied to OrcaSlicer):</label>
-    <select id="cfgApplyMode">
-        <option value="live_memory">Edit Active Profile Live in Memory (Recommended — 1-click Undo, save via disk icon)</option>
-        <option value="new_profile">Create Separate '_Gemini_Ativo' Profile on Disk (Classic v2.0 mode)</option>
+<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:6px;">
+<div>
+<label id="cfgLblCustomSpd" style="margin-top:0;">Custom Max XY Speed (mm/s, 0 = Auto JSON):</label>
+<input type="number" id="cfgCustomMaxSpeed" min="0" max="2000" step="10" value="0" placeholder="0 = Auto">
+</div>
+<div>
+<label id="cfgLblCustomAcc" style="margin-top:0;">Custom Max XY Accel (mm/s², 0 = Auto JSON):</label>
+<input type="number" id="cfgCustomMaxAccel" min="0" max="50000" step="250" value="0" placeholder="0 = Auto">
+</div>
+</div>
+<label id="cfgLblApplyMode" style="margin-top:6px;">⚡ Apply Mode (how settings are applied to OrcaSlicer):</label>
+<select id="cfgApplyMode">
+<option value="live_memory">Edit Active Profile Live in Memory (Recommended — 1-click Undo, save via disk icon)</option>
+<option value="new_profile">Create Separate '_Gemini_Ativo' Profile on Disk (Classic v2.0 mode)</option>
     </select>
-    <label class="chk-label" style="margin-top:4px;">
-        <input type="checkbox" id="cfgForcePatch" checked>
-        <span id="cfgLblForce">Gravar alterações também direto no arquivo do perfil ativo (com backup automático .gemini_bak)</span>
-    </label>
-    <label class="chk-label">
-        <input type="checkbox" id="cfgAutoApplyAi">
-        <span id="cfgLblAutoAi">Aplicar automaticamente nas configurações também ao usar o botão "⚡ Somente IA"</span>
-    </label>
+<label class="chk-label" style="margin-top:4px;">
+<input type="checkbox" id="cfgForcePatch" checked>
+<span id="cfgLblForce">Gravar alterações também direto no arquivo do perfil ativo (com backup automático .gemini_bak)</span>
+</label>
+<label class="chk-label">
+<input type="checkbox" id="cfgAutoApplyAi">
+<span id="cfgLblAutoAi">Aplicar automaticamente nas configurações também ao usar o botão "⚡ Somente IA"</span>
+</label>
 </div>
 
 <button class="save-btn" id="btnSave">💾 Salvar Todas as Configurações</button>
@@ -7151,11 +7184,18 @@ const PROVIDER_CATALOG = {
         { id: "deepseek-r1:8b", label: "deepseek-r1:8b (Local Reasoning)" },
         { id: "llama3.2-vision", label: "llama3.2-vision (Local Vision)" },
         { id: "llava", label: "llava (Local Photo Vision)" }
+    ]},
+    custom: { label: "Custom OpenAI / Proxy", placeholder: "Optional API key (leave blank for local proxy)", models: [
+        { id: "auto", label: "auto (Proxy / Router Default)" },
+        { id: "gpt-4o", label: "gpt-4o (OpenAI-Compatible)" },
+        { id: "claude-sonnet-4-5", label: "claude-sonnet-4-5 (Copilot / Proxy)" }
     ]}
 };
 
-let apiKeysByProvider = { gemini: "", openai: "", qwen: "", grok: "", claude: "", ollama: "local" };
-let modelsByProvider = { gemini: "gemini-3.8-flash", openai: "gpt-4o", qwen: "qwen-plus", grok: "grok-3", claude: "claude-sonnet-4-5-20250929", ollama: "llama3.2" };
+let apiKeysByProvider = { gemini: "", openai: "", qwen: "", grok: "", claude: "", ollama: "local", custom: "" };
+let modelsByProvider = { gemini: "gemini-3.8-flash", openai: "gpt-4o", qwen: "qwen-plus", grok: "grok-3", claude: "claude-sonnet-4-5-20250929", ollama: "llama3.2", custom: "auto" };
+let savedLocalUrl = "http://127.0.0.1:11434/v1/chat/completions";
+let savedCustomUrl = "http://localhost:3001/v1";
 let activeProvider = "gemini";
 
 function normalizeMode(raw) {
@@ -7215,10 +7255,11 @@ function updateKeyStatus() {
     const uiMode = document.getElementById("cfgUiAccessMode").value;
     const modeLabel = (uiMode === "page") ? "Top Tab" : "Dock Sidebar";
     const keyInput = document.getElementById("cfgKey");
+    const isKeyOptional = (activeProvider === "ollama" || activeProvider === "custom");
     if (document.documentElement.lang === "en") {
-        keyInput.placeholder = activeProvider === "ollama" ? "No API key required" : "Enter your " + meta.label + " API key";
-        box.className = curKey || activeProvider === "ollama" ? "status ok" : "status warn";
-        const status = activeProvider === "ollama" ? "Local model" : curKey ? "Key " + maskKey(curKey) : "Enter an API key below";
+        keyInput.placeholder = isKeyOptional ? "Optional API key (leave blank if not needed)" : "Enter your " + meta.label + " API key";
+        box.className = curKey || isKeyOptional ? "status ok" : "status warn";
+        const status = activeProvider === "custom" ? (curKey ? "Custom Proxy · Key " + maskKey(curKey) : "Custom Proxy (No key)") : activeProvider === "ollama" ? "Local model" : curKey ? "Key " + maskKey(curKey) : "Enter an API key below";
         box.textContent = meta.label + " · " + status + " · " + modeLabel;
         return;
     }
@@ -7226,11 +7267,11 @@ function updateKeyStatus() {
     const savedList = [];
     Object.keys(PROVIDER_CATALOG).forEach(p => {
         const k = (p === activeProvider && typedKey && typedKey !== "__KEEP__") ? typedKey : apiKeysByProvider[p];
-        if (k || p === "ollama") savedList.push(PROVIDER_CATALOG[p].label);
+        if (k || p === "ollama" || p === "custom") savedList.push(PROVIDER_CATALOG[p].label);
     });
-    if (activeProvider === "ollama") {
+    if (isKeyOptional) {
         box.className = "status ok";
-        box.textContent = "✔ " + meta.label + " ativo (100% offline/local — sem chave) · Modo: " + modeLabel + ".";
+        box.textContent = "✔ " + meta.label + " ativo (" + (curKey ? "Key " + maskKey(curKey) : "chave opcional") + ") · Modo: " + modeLabel + ".";
     } else if (curKey) {
         box.className = "status ok";
         box.textContent = "✔ " + meta.label + " ativo (" + maskKey(curKey) + ") · Modo: " + modeLabel + (savedList.length > 1 ? (" · Cofre: " + savedList.join(", ")) : "") + ".";
@@ -7253,7 +7294,8 @@ function buildConfigPayload() {
         thinking_level: document.getElementById("cfgThinking").value,
         auto_fallback_model: Boolean(document.getElementById("cfgAutoFallback").checked),
         ui_language: (document.getElementById("cfgUiLanguage") ? document.getElementById("cfgUiLanguage").value : "auto"),
-        local_ai_base_url: (document.getElementById("cfgLocalUrl") ? document.getElementById("cfgLocalUrl").value.trim() : "http://127.0.0.1:11434/v1/chat/completions"),
+        local_ai_base_url: (prov === "ollama" && document.getElementById("cfgLocalUrl")) ? (savedLocalUrl = document.getElementById("cfgLocalUrl").value.trim() || savedLocalUrl) : savedLocalUrl,
+        custom_openai_base_url: (prov === "custom" && document.getElementById("cfgLocalUrl")) ? (savedCustomUrl = document.getElementById("cfgLocalUrl").value.trim() || savedCustomUrl) : savedCustomUrl,
         ui_access_mode: normalizeMode(document.getElementById("cfgUiAccessMode").value),
         default_goal_modes: document.getElementById("cfgDefaultGoals").value,
         machine_safety_margin_pct: parseInt(document.getElementById("cfgSafetyMargin").value || "100", 10),
@@ -7331,8 +7373,9 @@ function initConfigUI() {
         if (cfg.force_patch_active_file !== undefined) document.getElementById("cfgForcePatch").checked = Boolean(cfg.force_patch_active_file);
         if (cfg.auto_apply_ai_only !== undefined) document.getElementById("cfgAutoApplyAi").checked = Boolean(cfg.auto_apply_ai_only);
         if (cfg.ui_language && document.getElementById("cfgUiLanguage")) document.getElementById("cfgUiLanguage").value = cfg.ui_language;
-        if (cfg.local_ai_base_url && document.getElementById("cfgLocalUrl")) document.getElementById("cfgLocalUrl").value = cfg.local_ai_base_url;
-        const _lbox = document.getElementById("localAiUrlBox"); if (_lbox) _lbox.style.display = (document.getElementById("cfgProvider").value === "ollama") ? "block" : "none";
+        if (cfg.local_ai_base_url) savedLocalUrl = cfg.local_ai_base_url;
+        if (cfg.custom_openai_base_url) savedCustomUrl = cfg.custom_openai_base_url;
+        syncLocalUrlVisibility();
         updateKeyStatus();
     } catch (e) {
         updateKeyStatus();
@@ -7342,26 +7385,46 @@ function initConfigUI() {
 function syncLocalUrlVisibility() {
     const box = document.getElementById("localAiUrlBox");
     const pv = document.getElementById("cfgProvider");
-    if (box && pv) box.style.display = (pv.value === "ollama") ? "block" : "none";
+    const inp = document.getElementById("cfgLocalUrl");
+    if (box && pv) {
+        const show = (pv.value === "ollama" || pv.value === "custom");
+        box.style.display = show ? "block" : "none";
+        if (show && inp) inp.value = (pv.value === "custom") ? savedCustomUrl : savedLocalUrl;
+    }
 }
-["btnPreOllama", "btnPreLlamaCpp", "btnPreLmStudio"].forEach((bid, idx) => {
+["btnPreCopilot", "btnPreOllama", "btnPreLlamaCpp", "btnPreLmStudio"].forEach((bid, idx) => {
     const b = document.getElementById(bid);
-    const urls = ["http://127.0.0.1:11434/v1/chat/completions", "http://127.0.0.1:8080/v1/chat/completions", "http://127.0.0.1:1234/v1/chat/completions"];
+    const urls = ["http://localhost:3001/v1", "http://127.0.0.1:11434/v1/chat/completions", "http://127.0.0.1:8080/v1/chat/completions", "http://127.0.0.1:1234/v1/chat/completions"];
     if (b) b.addEventListener("click", () => {
         const inp = document.getElementById("cfgLocalUrl");
+        if (idx === 0) {
+            const pv = document.getElementById("cfgProvider");
+            if (pv && pv.value !== "custom") { pv.value = "custom"; onProviderSwitch(); }
+            savedCustomUrl = urls[0];
+        } else {
+            savedLocalUrl = urls[idx];
+        }
         if (inp) { inp.value = urls[idx]; persistConfigNow(true); }
     });
 });
 const _lUrlInp = document.getElementById("cfgLocalUrl");
-if (_lUrlInp) _lUrlInp.addEventListener("blur", () => persistConfigNow(false));
+if (_lUrlInp) _lUrlInp.addEventListener("blur", () => {
+    const pv = (document.getElementById("cfgProvider") || {}).value;
+    if (pv === "custom") savedCustomUrl = _lUrlInp.value.trim() || savedCustomUrl;
+    else if (pv === "ollama") savedLocalUrl = _lUrlInp.value.trim() || savedLocalUrl;
+    persistConfigNow(false);
+});
 const _btnTestLocal = document.getElementById("btnTestLocal");
 if (_btnTestLocal) _btnTestLocal.addEventListener("click", async () => {
     const msg = document.getElementById("localProbeMsg");
-    const raw = ((document.getElementById("cfgLocalUrl") || {}).value || "http://127.0.0.1:11434/v1/chat/completions").trim();
-    const mUrl = raw.includes("/chat/completions") ? raw.replace("/chat/completions", "/models") : (raw.replace(/\/+$/, "") + "/v1/models");
+    const raw = ((document.getElementById("cfgLocalUrl") || {}).value || "http://localhost:3001/v1").trim().replace(/\/+$/, "");
+    const mUrl = raw.includes("/chat/completions") ? raw.replace("/chat/completions", "/models") : (raw.endsWith("/models") ? raw : (raw.endsWith("/v1") ? raw + "/models" : raw + "/v1/models"));
     if (msg) { msg.style.color = "#0284c7"; msg.textContent = "⏳ " + mUrl + "..."; }
     try {
-        const r = await fetch(mUrl, { method: "GET" });
+        const hdrs = { "Accept": "application/json" };
+        const tk = ((document.getElementById("cfgKey") || {}).value || "").trim();
+        if (tk && tk !== "__KEEP__" && tk !== "local") hdrs["Authorization"] = "Bearer " + tk;
+        const r = await fetch(mUrl, { method: "GET", headers: hdrs });
         if (!r.ok) throw new Error("HTTP " + r.status);
         const d = await r.json();
         const arr = (d && (d.data || d.models)) || [];
@@ -8790,7 +8853,7 @@ function updateObjectCaptions(row){
 function renderTelemetry(data) {
 if (!data) return;
 const model = data.model || "gemini-3.8-flash";
-const _provMap = {gemini: "Gemini", openai: "ChatGPT", qwen: "Qwen IA", grok: "xAI Grok", claude: "Anthropic Claude", ollama: "Ollama (Local)"};
+const _provMap = {gemini: "Gemini", openai: "ChatGPT", qwen: "Qwen IA", grok: "xAI Grok", claude: "Anthropic Claude", ollama: "Ollama (Local)", custom: "Custom Proxy"};
 const provShort = _provMap[data.ai_provider] || "Gemini";
 document.getElementById("modelBadge").textContent = provShort + " · " + model;
 if (data.focus_mode !== undefined && !initialGoalsApplied) focusModeActive = Boolean(data.focus_mode);
@@ -11443,18 +11506,13 @@ def compute_real_gcode_diff(before: Optional[Dict[str, Any]], after: Optional[Di
     "before_flow": round(b_flow, 1), "after_flow": round(a_flow, 1),
   }
 
-def probe_local_ai_models(base_url: str) -> Dict[str, Any]:
-  raw = str(base_url or OLLAMA_API_URL).strip()
-  if not raw:
-    raw = OLLAMA_API_URL
-  if "/chat/completions" in raw:
-    models_url = raw.replace("/chat/completions", "/models")
-  elif raw.rstrip("/").endswith("/v1"):
-    models_url = raw.rstrip("/") + "/models"
-  else:
-    models_url = raw.rstrip("/") + "/v1/models"
+def probe_local_ai_models(base_url: str, api_key: str = "") -> Dict[str, Any]:
+  models_url = GeminiOptimizerEngine._normalize_openai_endpoint(str(base_url or CUSTOM_OPENAI_API_URL), "models")
+  hdrs = {"Accept": "application/json"}
+  if api_key and api_key not in ("local", "__KEEP__"):
+    hdrs["Authorization"] = f"Bearer {api_key}"
   try:
-    data = GeminiOptimizerEngine._https_json_request(models_url, headers={"Accept": "application/json"}, payload=None, timeout=4)
+    data = GeminiOptimizerEngine._https_json_request(models_url, headers=hdrs, payload=None, timeout=5, allow_custom_https=True)
     raw_list = data.get("data") or data.get("models") or []
     models = []
     for it in raw_list:
@@ -11878,7 +11936,7 @@ class OptimizerUIController:
     active_model = SharedConfigStore.get_provider_model(active_prov, cfg)
     prov_label = AI_PROVIDER_CATALOG.get(active_prov, {}).get("label", "Google Gemini")
     masked_by_prov = {p: mask_api_key(SharedConfigStore.get_provider_api_key(p, cfg)) for p in AI_PROVIDER_CATALOG}
-    has_key_by_prov = {p: (True if p == "ollama" else bool(SharedConfigStore.get_provider_api_key(p, cfg))) for p in AI_PROVIDER_CATALOG}
+    has_key_by_prov = {p: (True if p in ("ollama", "custom") else bool(SharedConfigStore.get_provider_api_key(p, cfg))) for p in AI_PROVIDER_CATALOG}
     models_by_prov = {p: SharedConfigStore.get_provider_model(p, cfg) for p in AI_PROVIDER_CATALOG}
     safe_proc = dict(proc or {})
     safe_proc.pop("preset_file", None)
@@ -11889,7 +11947,7 @@ class OptimizerUIController:
       "plugin_version": PLUGIN_VERSION,
       "ai_provider": active_prov,
       "ai_provider_label": prov_label,
-      "has_api_key": bool(active_key) or (active_prov == "ollama"),
+      "has_api_key": bool(active_key) or (active_prov in ("ollama", "custom")),
       "api_key_masked": mask_api_key(active_key),
       "api_keys_masked_by_provider": masked_by_prov,
       "has_key_by_provider": has_key_by_prov,
@@ -11918,6 +11976,7 @@ class OptimizerUIController:
       "aneel_tariffs": ANEEL_UTILITY_TARIFFS_BRL,
       "marketplace_presets": MARKETPLACE_FEE_PRESETS,
       "local_ai_base_url": str(cfg.get("local_ai_base_url", OLLAMA_API_URL)),
+      "custom_openai_base_url": str(cfg.get("custom_openai_base_url", CUSTOM_OPENAI_API_URL)),
       "last_sliced_telemetry": dict(cls._last_sliced_telemetry or {}),
       "gcode_diff": cls._last_gcode_diff,
       "purge_analysis": MulticolorPurgeOptimizer.analyze(cls._collect_active_filaments_summary(), safe_proc, geom, cls._last_estimate),
@@ -12548,7 +12607,9 @@ class OptimizerUIController:
       UISafePoster.post(post_fn, {"msg_id": cls._next_msg_id(), "type": "memory_bundle_imported", "success": ok_m, "message": msg_m, "data": new_state})
       return
     elif msg_type == "probe_local_ai":
-      res_p = probe_local_ai_models(str(msg.get("base_url") or SharedConfigStore._memory_cache.get("local_ai_base_url") or OLLAMA_API_URL))
+      _pv = SharedConfigStore.get_active_provider()
+      _def_u = SharedConfigStore._memory_cache.get("custom_openai_base_url" if _pv == "custom" else "local_ai_base_url") or CUSTOM_OPENAI_API_URL
+      res_p = probe_local_ai_models(str(msg.get("base_url") or _def_u), api_key=str(msg.get("api_key") or SharedConfigStore.get_provider_api_key(_pv) or ""))
       cls.post_to_panel({"type": "local_ai_probe_result", **res_p})
       return
     elif msg_type == "run_filament_doctor":
@@ -13056,7 +13117,7 @@ def main():
   _orig_get_storage = SharedConfigStore._get_storage_file
   SharedConfigStore._get_storage_file = classmethod(lambda cls: os.path.join(_tmp_dir, "gemini_shared_config.json"))
   SharedConfigStore._memory_cache["api_key"] = ""
-  SharedConfigStore._memory_cache["api_keys_by_provider"] = {"gemini": "", "openai": "", "qwen": "", "grok": "", "claude": "", "ollama": "local"}
+  SharedConfigStore._memory_cache["api_keys_by_provider"] = {"gemini": "", "openai": "", "qwen": "", "grok": "", "claude": "", "ollama": "local", "custom": ""}
   page_cap = GeminiOptimizerPageCapability()
   script_cap = GeminiOptimizerScriptCapability()
   assert hasattr(page_cap, "_page_built"), "__init__ deve inicializar _page_built automaticamente!"
