@@ -1,62 +1,30 @@
-# ✨ Orca AI Optimizer Pro — v2.3.3
+# ✨ Orca AI Optimizer Pro — v2.4.0
 
-> **Zero Account Required · 100% Offline Physics Engine + Local AI (`Ollama, Custom OpenAI-Compatible Proxies (GitHub Copilot CLI `:3001`, OpenRouter, LiteLLM)`, `llama.cpp`, `LM Studio`) · 23 Languages · Dark & Light Mode**
+> **Minimalist Full Auto UX · Zero Account Required · 100% Offline Physics Engine + Multi-AI & Local/Proxy AI · 23 Languages · Dark & Light Mode**
 
-Automatically optimizes your print settings for every 3D model using an **offline 3D geometry physics engine** (NumPy zero-copy) and optional **Multi-AI refinement** (**Google Gemini, OpenAI ChatGPT, Alibaba Qwen, xAI Grok, Anthropic Claude, and Local AI via Ollama / `llama.cpp` / LM Studio**), while strictly respecting your printer's real hardware limits read directly from its machine JSON.
+Stop guessing layer heights, speeds, supports, and cooling every time you drop a new model on the plate. **Orca AI Optimizer Pro** reads your **live OrcaSlicer printer, nozzle diameter, filament, and 3D model geometry** directly — then dials in safe, print-ready settings in one click using a fast offline physics engine plus optional AI refinement (**Google Gemini, OpenAI ChatGPT, Alibaba Qwen, xAI Grok, Anthropic Claude, Local AI via Ollama / `llama.cpp` / LM Studio, and Custom OpenAI-Compatible Proxies** including GitHub Copilot CLI `:3001`, OpenRouter, and LiteLLM).
 
-## ⚡ Quick Activation (3 Steps)
+## ⚡ Quick Start (3 Steps)
 
-Most "plugin not showing up" issues happen when the plugin is subscribed but not yet enabled in OrcaSlicer:
+1. Click **Subscribe** on Orca Cloud and **restart OrcaSlicer** (`v2.5.0+`).
+2. Open the top-left **Menu (☰) → Plugins** and **check the box** next to **Orca AI Optimizer Pro**.
+3. Drop any model on your build plate, open the plugin, and click **Full Auto** right at the top — then click **Apply to OrcaSlicer** to update your open Process profile live in memory (or **Undo** anytime).
 
-1. Click **Subscribe** here on Orca Cloud and **restart OrcaSlicer** (`v2.5.0+`).
+## 🚀 What's New in v2.4.0 — Minimalist UX Refresh
 
-2. Open the top-left **Menu (☰) → Plugins** and **tick the checkbox** next to **Orca AI Optimizer Pro**.
+* **✨ Streamlined Full Auto Card Right at the Top:** Inspired directly by community feedback, the main screen now opens to a clean, uncluttered **Full Auto Mode** card with 1-click optimization and instant access to Physics-Only (offline) or AI-Only runs.
+* **🔍 Live Plate & Nozzle Snapshot Bar:** See your detected **printer**, **nozzle size (`Ø mm`)**, **filament**, **plate geometry**, and **Print Quality Score (IQS)** at a glance — proving the optimizer is reading your real OrcaSlicer setup rather than generic fixed presets.
+* **📂 Collapsible Sections (Collapsed by Default):** Plate Diagnostics, Engineering Modes / Quick Intents / XY Tolerance, and Custom Instructions / Recipes / Budgets are now sleek collapsible accordions with live status badges, plus a saved **Expand All / Minimal View** toggle.
+* **⚡ Instant Results Placement:** Optimization results now appear directly beneath the Full Auto card so you can review and apply changes with zero scrolling.
+* **🌍 Complete 23-Language Coverage:** Every newly refreshed UI label, Quick Intent button, Quick Start step, and status badge is now fully translated across all 23 supported languages.
 
-3. Open the plugin from the **Side Panel** (or top tab, configurable in **Plugins → Configure**).
+## 🧰 Built-In Toolkit
 
-## 🚀 What's New in v2.3.3
-
-* **🔌 Local AI Custom Endpoints (`llama.cpp`, LM Studio & LAN Ollama):** Configure any OpenAI-compatible local or LAN endpoint URL/port in Settings with 1-click presets (`Ollama :11434`, `llama.cpp :8080`, `LM Studio :1234`) and live **Test & Load Models** (`/v1/models`) discovery — ideal for AMD, Intel, and offline CPU/GPU setups.
-
-* **📊 Real Slicing Diff (Before → After):** Captures your sliced G-code metrics before optimization and automatically displays real OrcaSlicer gains (print time, %, grams, and peak volumetric flow) as soon as you re-slice.
-
-* **🌈 AMS / ACE Pro Multicolor Purge Saver:** Detects multi-filament projects, estimates purge waste and 4-copy plate dilution, and applies 1-click **Flush into Infill + Flush into Support + Purge Multiplier** optimization.
-
-* **🩺 Filament Doctor (Symptom → 1-Click Fix):** Guided defect prescriptions in *Lab & System* for bulging corners, high-speed under-extrusion (MVS), PETG/Silk stringing, rough top surfaces (Flow), weak layer adhesion, and first-layer elephant foot.
-
-* **🧩 Mixed-Plate Per-Object Advisor:** When a plate mixes conflicting geometries (e.g., detailed miniature + structural bracket), generates a clear per-object parameter plan (layer height, walls, infill, support) for OrcaSlicer's Per-Object settings.
-
-* **🌙 High-Contrast Dark Mode & Complete 23-Language UI:** Refined dark-mode readability across all cards and full localization across all **23 OrcaSlicer languages**, including hover tooltips, backend diagnostic alerts, and settings.
-
-## 🛠️ Core Capabilities
-
-### 1. Offline 3D Physics Engine + 6 AI Providers
-
-* **100% Offline Physics Engine:** Reads your real printer JSON limits (XY speeds, accelerations, Max Volumetric Speed) and optimizes 80+ slicing parameters in milliseconds — no account or internet required.
-
-* **Multi-AI Vault:** Supports **Google Gemini**, **OpenAI ChatGPT**, **Alibaba Qwen**, **Anthropic Claude**, **xAI Grok**, and **Local AI (`Ollama` / `llama.cpp` / `LM Studio`)** with per-provider key storage, optional **Session-Only Keys** (never saved to disk), and automatic fallback on rate limits.
-
-### 2. Plate Diagnostics, Risk Radar & Closed-Loop G-code Audit
-
-* **3D Archetype & Risk Radar:** Detects overhangs, bridges, slenderness, volumetric flow ceilings, VFA speed bands, Silk/TPU/CF fiber hazards, and optimal seam placement (*Seam Advisor*) with 1-click Quick Actions.
-
-* **Post-Slice G-code Auditor:** Inspects real sliced G-code for layer cooling, peak flow, and retraction spikes, auto-calibrates your printer's real time estimator, and tracks Before → After slicing gains.
-
-* **3 Instant Scenarios + Live Simulator:** Compare *Fast*, *Balanced*, and *Ultra Quality* presets, slide between *Max Economy ↔ Max Strength*, lock individual parameters (`🔒`), and save custom **1-Click Recipes**.
-
-### 3. Professional Pricing & Marketplaces
-
-* **Multi-Currency Pricing & Marketplaces:** Auto-detects printer power draw, calculates filament, energy, depreciation, labor, risk, and extra supplies, and exports branded **PDF / CSV** quotes.
-
-### 4. Closed-Loop Lab, Filament Doctor & SHA-256 Backup
-
-* **Lab & System:** Multimodal photo defect diagnosis (with automatic EXIF/GPS stripping), **Filament Doctor** 1-click symptom fixes, calibration writer, outcome memory, and integrity-verified JSON backup/restore.
-
-## 🔒 Security & Privacy
-
-* Explicit TLS verification, strict endpoint allowlist (cloud AI HTTPS + localhost/LAN for Local AI), cross-host redirect blocking, 8 MB response cap, SHA-256 backup verification, automatic EXIF/GPS stripping on uploaded photos, and optional session-only API keys.
-
-* **Open source (MIT):** Source code, `LICENSE`, and `SECURITY.md` available at [hdonin/orca-ai-optimizer-pro](https://github.com/hdonin/orca-ai-optimizer-pro).
+* **🔌 Flexible AI & Custom Proxy Support:** Use 100% offline with zero accounts, connect cloud AI providers, or point to local/LAN endpoints (`Ollama :11434`, `llama.cpp :8080`, `LM Studio :1234`, `GitHub Copilot CLI :3001`, OpenRouter, LiteLLM) with optional blank API keys and automatic `/v1` normalization.
+* **📊 Real Before → After Slicing Diff:** Compares your real sliced print time, filament usage, and peak flow before and after optimization.
+* **🌈 Multicolor Purge Saver (AMS / ACE Pro):** Cuts multicolor waste with 1-click flush-into-infill, flush-into-support, and purge multiplier tuning.
+* **🩺 Filament Doctor & Mixed-Plate Advisor:** 1-click fixes for stringing, bulging corners, elephant foot, and rough top surfaces — plus per-object guidance when mixing detailed and structural parts on one plate.
+* **💰 Pricing & Profit Calculator:** Multi-currency cost, electricity, and marketplace margin calculator with PDF/CSV quote export.
 
 ---
 

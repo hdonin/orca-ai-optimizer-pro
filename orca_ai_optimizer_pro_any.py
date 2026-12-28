@@ -5,10 +5,10 @@
 # name = "Orca AI Optimizer Pro"
 # description = "Automatically optimizes your print settings for every 3D model using offline 3D geometry physics and Multi-AI (Gemini, ChatGPT, Qwen, Grok, Claude, Ollama) while strictly respecting your printer hardware limits. Includes post-slice G-code quality audits, 3 instant print scenarios (Fast / Balanced / Max Quality), XY fit tolerance control, photo defect diagnosis, print cost & pricing calculator, and 23 languages."
 # author = "sevenlabs3d"
-# version = "2.3.3"
+# version = "2.4.0"
 # ///
 """
-Orca AI Optimizer Pro — v2.3.3 (23 Languages)
+Orca AI Optimizer Pro — v2.4.0 (23 Languages)
 
 Multi-AI (Gemini, ChatGPT, Qwen, Grok, Claude, Ollama) + Offline 3D Physics Optimizer
 for OrcaSlicer 2.5+ (Script / Page / Slicing Pipeline).
@@ -72,21 +72,16 @@ import urllib.parse
 import urllib.request
 import uuid
 from typing import Any, Callable, Dict, List, Optional, Tuple
-
 try:
   import orca
 except ImportError:
   orca = None
-
 try:
   import numpy as np
 except ImportError:
   np = None
-
-PLUGIN_VERSION = "2.3.3"
-
+PLUGIN_VERSION = "2.4.0"
 def _is_pt_lang() -> bool:
-  """Resolve active UI language (plugin ui_language first, then OrcaSlicer app_language)."""
   try:
     cfg_lang = str(SharedConfigStore._memory_cache.get("ui_language", "auto") or "auto").strip().lower()
   except Exception:
@@ -99,10 +94,8 @@ def _is_pt_lang() -> bool:
   except Exception:
     pass
   return False
-
 def _L(pt_text: str, en_text: str) -> str:
   return pt_text if _is_pt_lang() else en_text
-
 SUPPORTED_UI_LANGUAGES: Dict[str, str] = {
   "en": "English",
   "pt_BR": "Brazilian Portuguese",
@@ -128,7 +121,6 @@ SUPPORTED_UI_LANGUAGES: Dict[str, str] = {
   "id": "Indonesian",
   "ca": "Catalan",
 }
-
 def resolve_ai_language_name(lang_code: str) -> str:
   lc = str(lang_code or "auto").strip()
   if lc in SUPPORTED_UI_LANGUAGES:
@@ -144,7 +136,6 @@ def resolve_ai_language_name(lang_code: str) -> str:
     if k.lower() == low or k.split("_")[0].lower() == low:
       return v
   return "English"
-
 DEFAULT_GEMINI_MODEL = "gemini-3.8-flash"
 DEFAULT_THINKING_LEVEL = "high"
 GEMINI_API_BASE = "https://generativelanguage.googleapis.com/v1beta/models"
@@ -157,7 +148,6 @@ SESSION_STATE_FILE = "gemini_session_state.json"
 PRICE_PER_GRAM_BRL = 0.10
 ENERGY_KWH_PRICE_BRL = 0.95
 PRINTER_KW = 0.15
-
 PRINTER_POWER_CATALOG_W: List[Tuple[str, float, str]] = [
   ("a1 mini", 65.0, "Bambu Lab A1 Mini (~65W avg PLA)"),
   ("bambu lab a1", 115.0, "Bambu Lab A1 (~115W avg PLA)"),
@@ -193,7 +183,6 @@ PRINTER_POWER_CATALOG_W: List[Tuple[str, float, str]] = [
   ("sv08", 195.0, "Sovol SV08 (~195W avg PLA)"),
   ("voron", 210.0, "Voron CoreXY (~210W avg PLA)"),
 ]
-
 ANEEL_UTILITY_TARIFFS_BRL: List[Dict[str, Any]] = [
   {"id": "custom", "name": "Manual (Valor da sua conta de luz)", "kwh_brl": 0.95},
   {"id": "enel_rj", "name": "Enel RJ (B1 + tributos est.)", "kwh_brl": 1.28},
@@ -210,7 +199,6 @@ ANEEL_UTILITY_TARIFFS_BRL: List[Dict[str, Any]] = [
   {"id": "equatorial_go", "name": "Equatorial GO/PA (B1 + tributos est.)", "kwh_brl": 1.08},
   {"id": "energisa", "name": "Energisa (Média B1 + tributos est.)", "kwh_brl": 1.02},
 ]
-
 MARKETPLACE_FEE_PRESETS: List[Dict[str, Any]] = [
   {"id": "direct", "name": "Venda Direta / PIX", "pct": 0.0, "fixed_brl": 0.0, "note": "Sem comissão de marketplace"},
   {"id": "ml_classico", "name": "Mercado Livre (Clássico)", "pct": 12.0, "fixed_brl": 6.50, "fixed_below_brl": 79.0, "note": "10–14% + R$6,50 (<R$79)"},
@@ -219,9 +207,7 @@ MARKETPLACE_FEE_PRESETS: List[Dict[str, Any]] = [
   {"id": "shopee_cpf", "name": "Shopee Brasil (CPF >450)", "pct": 20.0, "fixed_brl": 7.50, "note": "20% + R$4,50 + R$3,00 adicional CPF"},
   {"id": "tiktok_shop", "name": "TikTok Shop Brasil", "pct": 10.0, "fixed_brl": 0.0, "high_pct": 6.0, "high_fixed_brl": 6.0, "threshold_brl": 50.0, "note": "10% até R$50 | 6% + R$6 acima de R$50"},
 ]
-
 def estimate_printer_power_watts(printer_name: str, filament_type: str = "PLA") -> Dict[str, Any]:
-  """Estima o consumo médio contínuo em Watts baseado no fabricante/modelo e na temperatura de mesa do filamento."""
   p_low = str(printer_name or "").strip().lower()
   base_w = 150.0
   matched_label = "Generic FDM (~150W avg PLA)"
@@ -242,7 +228,6 @@ def estimate_printer_power_watts(printer_name: str, filament_type: str = "PLA") 
     mat_note = _L("mesa 55–65°C (×1.00)", "bed 55–65°C (×1.00)")
   eff_w = round(base_w * mult, 1)
   return {"watts": eff_w, "base_pla_watts": base_w, "kw": round(eff_w / 1000.0, 4), "label": matched_label, "material_note": mat_note}
-
 FEATURE_FLAGS: Dict[str, bool] = {
   "plate_split_assistant": True,
   "orientation_advisor": True,
@@ -258,7 +243,6 @@ FEATURE_FLAGS: Dict[str, bool] = {
   "full_flow": True,
   "filament_cooling_routing": True,
 }
-
 DEFAULT_AI_PROVIDER = "gemini"
 OPENAI_API_URL = "https://api.openai.com/v1/chat/completions"
 QWEN_INTL_API_URL = "https://dashscope-intl.aliyuncs.com/compatible-mode/v1/chat/completions"
@@ -277,7 +261,6 @@ ALLOWED_AI_HOSTS = (
 )
 ALLOWED_LOCAL_AI_HOSTS = ("127.0.0.1", "localhost")
 RECIPES_FILE = "gemini_user_recipes.json"
-
 SUPPORTED_GEMINI_MODELS: List[Dict[str, str]] = [
   {"id": "gemini-3.8-flash", "label": "Gemini 3.8 Flash (Recomendado — Gratuito no Free Tier)"},
   {"id": "gemini-3.6-flash", "label": "Gemini 3.6 Flash (Gratuito no Free Tier)"},
@@ -329,7 +312,6 @@ AI_PROVIDER_CATALOG: Dict[str, Dict[str, Any]] = {
   "custom": {"id": "custom", "label": "Custom OpenAI / Proxy", "default_model": "auto", "models": [{"id": "auto", "label": "auto (Proxy / Router Default)"}, {"id": "gpt-4o", "label": "gpt-4o (OpenAI-Compatible)"}, {"id": "claude-sonnet-4-5", "label": "claude-sonnet-4-5 (Copilot / Proxy)"}], "key_placeholder": "Optional API key (leave blank for local proxy)", "enabled_v45": True},
   "grok": {"id": "grok", "label": "xAI Grok", "default_model": "grok-3", "models": SUPPORTED_GROK_MODELS, "key_placeholder": "Paste your xAI Grok API key (xai-...)", "enabled_v45": True},
 }
-
 def safe_float(value: Any, default: float = 0.0) -> float:
   try:
     if value is None:
@@ -344,29 +326,23 @@ def safe_float(value: Any, default: float = 0.0) -> float:
     return float(text)
   except Exception:
     return default
-
 def clamp(value: float, minimum: float, maximum: float) -> float:
   return max(minimum, min(maximum, value))
-
 def unwrap_scalar(value: Any, default: float = 0.0) -> float:
   if isinstance(value, (list, tuple)):
     value = value[0] if value else default
   return safe_float(value, default)
-
 def mask_api_key(api_key: str) -> str:
   key = str(api_key or "").strip()
   if len(key) <= 8:
     return ""
   return f"{key[:4]}...{key[-4:]}"
-
 def sanitize_custom_instructions(text: Any) -> str:
   text = str(text or "").strip()
   text = "".join(ch for ch in text if ch.isprintable() or ch in "\n\t")
   return text[:CUSTOM_PROMPT_MAX_CHARS]
-
 def escape_json_for_html(payload: Any) -> str:
   return json.dumps(payload, ensure_ascii=False, default=str).replace("</", r"<\/")
-
 def truncate_geometry_for_ai(geometry: Dict[str, Any]) -> Dict[str, Any]:
   data = {k: v for k, v in (geometry or {}).items() if k not in ("ortho_preview_b64", "normal_samples")}
   objs = data.get("objects", [])
@@ -379,11 +355,9 @@ def truncate_geometry_for_ai(geometry: Dict[str, Any]) -> Dict[str, Any]:
     if len(objs) > 6:
       data["objects_truncated"] = len(objs) - 6
   return data
-
 def hashlib_sha256(text: str) -> str:
   import hashlib as _hl
   return _hl.sha256(text.encode("utf-8")).hexdigest()
-
 class UISafePoster:
   @staticmethod
   def post(post_fn: Callable[[Dict[str, Any]], None], payload: Dict[str, Any]) -> None:
@@ -391,13 +365,11 @@ class UISafePoster:
       post_fn(payload)
     except Exception as exc:
       print(f"[GeminiPlugin] Falha ao postar mensagem para a UI: {exc}")
-
 class SimpleTTLCache:
   def __init__(self, ttl_seconds: float = 1800.0):
     self.ttl = ttl_seconds
     self._lock = threading.Lock()
     self._store: Dict[str, Tuple[float, Any]] = {}
-
   def get(self, key: str) -> Any:
     with self._lock:
       item = self._store.get(key)
@@ -408,15 +380,12 @@ class SimpleTTLCache:
         self._store.pop(key, None)
         return None
       return val
-
   def set(self, key: str, value: Any) -> None:
     with self._lock:
       self._store[key] = (time.time() + self.ttl, value)
-
   def clear(self) -> None:
     with self._lock:
       self._store.clear()
-
 MACHINE_XY_SPEED_KEYS = ("machine_max_speed_x", "machine_max_speed_y")
 MACHINE_Z_SPEED_KEYS = ("machine_max_speed_z",)
 MACHINE_E_SPEED_KEYS = ("machine_max_speed_e",)
@@ -458,15 +427,8 @@ ALL_MACHINE_CONFIG_KEYS = (
     "printer_technology",
   )
 )
-
 _printer_json_cache = SimpleTTLCache(1800.0)
-
 class PrinterConfigReader:
-  """
-    Localiza o arquivo JSON da impressora selecionada no disco (user/system/resources)
-    e resolve recursivamente toda a cadeia "inherits" até a raiz.
-    """
-
   @staticmethod
   def _candidate_machine_dirs(data_dir: str, preset_file: str = "") -> List[str]:
     dirs: List[str] = []
@@ -528,7 +490,6 @@ class PrinterConfigReader:
     except Exception:
       pass
     return dirs
-
   @classmethod
   def _find_machine_json_by_name(cls, name: str, search_dirs: List[str]) -> Optional[str]:
     if not name:
@@ -564,7 +525,6 @@ class PrinterConfigReader:
       except Exception:
         continue
     return None
-
   @classmethod
   def load_resolved_printer_config(cls, printer_info: Dict[str, Any], data_dir: str) -> Dict[str, Any]:
     preset_name = str((printer_info or {}).get("preset_name", "")).strip()
@@ -623,15 +583,9 @@ class PrinterConfigReader:
       if v is not None and v != "":
         final_cfg[k] = v
     return final_cfg
-
 def read_machine_limits(printer_info: Dict[str, Any]) -> Dict[str, Any]:
-  """
-    Lê os limites físicos reais da impressora selecionada a partir do arquivo JSON
-    (incluindo herança) e do snapshot do OrcaSlicer, separando XY de Z/E.
-    """
   data_dir = SharedConfigStore._get_orca_data_dir()
   resolved = PrinterConfigReader.load_resolved_printer_config(printer_info or {}, data_dir)
-
   def _positive_vals(keys: Tuple[str, ...]) -> List[float]:
     vals: List[float] = []
     for k in keys:
@@ -639,14 +593,12 @@ def read_machine_limits(printer_info: Dict[str, Any]) -> Dict[str, Any]:
       if v > 0:
         vals.append(v)
     return vals
-
   def _all_positive_in_key(key: str) -> List[float]:
     raw_v = resolved.get(key)
     if isinstance(raw_v, (list, tuple)):
       return [safe_float(x, 0.0) for x in raw_v if safe_float(x, 0.0) > 0]
     sv = safe_float(raw_v, 0.0)
     return [sv] if sv > 0 else []
-
   xy_speeds = _positive_vals(MACHINE_XY_SPEED_KEYS)
   z_speeds = _positive_vals(MACHINE_Z_SPEED_KEYS)
   e_speeds = _positive_vals(MACHINE_E_SPEED_KEYS)
@@ -657,24 +609,20 @@ def read_machine_limits(printer_info: Dict[str, Any]) -> Dict[str, Any]:
   z_accels = _positive_vals(MACHINE_Z_ACCEL_KEYS)
   e_accels = _positive_vals(MACHINE_E_ACCEL_KEYS)
   xy_jerks = _positive_vals(MACHINE_XY_JERK_KEYS)
-
   margin_pct = safe_float(SharedConfigStore._memory_cache.get("machine_safety_margin_pct", 100), 100.0)
   margin_factor = clamp(margin_pct / 100.0, 0.50, 1.0)
   custom_max_speed = safe_float(SharedConfigStore._memory_cache.get("custom_max_xy_speed", 0), 0.0)
   custom_max_accel = safe_float(SharedConfigStore._memory_cache.get("custom_max_xy_accel", 0), 0.0)
   manual_override = False
-
   xy_speed_limit = round(min(xy_speeds) * margin_factor, 2) if xy_speeds else 0.0
   z_speed_limit = min(z_speeds) if z_speeds else 0.0
   e_speed_limit = min(e_speeds) if e_speeds else 0.0
-
   prn_name_l = str((printer_info or {}).get("preset_name", "")).strip().lower()
   is_named_printer = prn_name_l not in ("", "printer", "default printer", "default setting")
   if is_named_printer and (explicit_extruding_vals or xy_axis_accels):
     if explicit_extruding_vals and xy_axis_accels:
       min_ext = min(explicit_extruding_vals)
       min_xy = min(xy_axis_accels)
-      # OrcaSlicer leaves machine_max_acceleration_extruding at 1500 by default on custom/high-speed printers
       if min_ext <= 2500.0 and min_xy >= 4000.0:
         extruding_accel_limit = round(min_xy * margin_factor, 0)
       else:
@@ -684,9 +632,7 @@ def read_machine_limits(printer_info: Dict[str, Any]) -> Dict[str, Any]:
     else:
       extruding_accel_limit = round(min(explicit_extruding_vals) * margin_factor, 0)
   else:
-    # 0.0 means JSON omitted default accel keys (common on custom OrcaSlicer printers); never force 500 mm/s²
     extruding_accel_limit = 0.0
-
   raw_travel_lim = round(min(travel_axis_accels) * margin_factor, 0) if travel_axis_accels else extruding_accel_limit
   if xy_axis_accels:
     travel_accel_limit = min(raw_travel_lim, round(min(xy_axis_accels) * margin_factor, 0))
@@ -696,7 +642,6 @@ def read_machine_limits(printer_info: Dict[str, Any]) -> Dict[str, Any]:
   z_accel_limit = min(z_accels) if z_accels else 0.0
   e_accel_limit = min(e_accels) if e_accels else 0.0
   xy_jerk_limit = min(xy_jerks) if xy_jerks else 0.0
-
   if custom_max_speed > 0:
     xy_speed_limit = round(clamp(custom_max_speed, 20.0, 2000.0) * margin_factor, 2)
     manual_override = True
@@ -706,11 +651,9 @@ def read_machine_limits(printer_info: Dict[str, Any]) -> Dict[str, Any]:
     travel_accel_limit = ov_acc
     y_accel_limit = ov_acc
     manual_override = True
-
   resolved_files = list(resolved.get("_resolved_json_files", []))
   if manual_override:
     resolved_files = ["Manual Override"] + resolved_files
-
   return {
     "xy_speed_limit": xy_speed_limit,
     "z_speed_limit": z_speed_limit,
@@ -730,7 +673,6 @@ def read_machine_limits(printer_info: Dict[str, Any]) -> Dict[str, Any]:
     "raw_machine_accel_extruding": unwrap_scalar(resolved.get("machine_max_acceleration_extruding"), 0.0),
     "raw_machine_accel_travel": unwrap_scalar(resolved.get("machine_max_acceleration_travel"), 0.0),
   }
-
 def clamp_params_to_machine(
   params: Dict[str, Any],
   printer_info: Dict[str, Any],
@@ -762,7 +704,6 @@ def clamp_params_to_machine(
     travel_accel_limit = max(proc_trv, fallback_acc)
   elif travel_accel_limit <= 0:
     travel_accel_limit = extruding_accel_limit
-
   out = dict(params)
   print_accel_keys = (
     "default_acceleration", "outer_wall_acceleration", "inner_wall_acceleration",
@@ -770,7 +711,6 @@ def clamp_params_to_machine(
     "sparse_infill_acceleration", "internal_solid_infill_acceleration", "bridge_acceleration",
   )
   travel_accel_keys = ("travel_acceleration", "initial_layer_travel_acceleration")
-
   if enforce_all_accel_keys and process_info:
     for ak in print_accel_keys:
       if ak not in out and ak in process_info and not str(process_info[ak]).strip().endswith("%"):
@@ -782,7 +722,6 @@ def clamp_params_to_machine(
         pv = safe_float(process_info[tk], 0.0)
         if pv > travel_accel_limit > 0:
           out[tk] = int(round(travel_accel_limit))
-
   for k in print_accel_keys:
     if k in out and not str(out[k]).strip().endswith("%"):
       val = safe_float(out[k], 0.0)
@@ -793,11 +732,9 @@ def clamp_params_to_machine(
       val = safe_float(out[k], 0.0)
       if val > 0:
         out[k] = int(round(min(val, travel_accel_limit)))
-
   eff_wall_seq = str(out.get("wall_sequence") or (process_info or {}).get("wall_sequence") or "").strip().lower()
   if eff_wall_seq in ("inner/outer/inner", "outer wall/inner wall"):
     out["precise_outer_wall"] = "0"
-
   if xy_speed_limit > 0:
     for k in (
       "outer_wall_speed", "inner_wall_speed", "sparse_infill_speed", "internal_solid_infill_speed",
@@ -808,16 +745,13 @@ def clamp_params_to_machine(
         val = safe_float(out[k], 0.0)
         if val > 0:
           out[k] = round(min(val, xy_speed_limit), 2)
-
   if "outer_wall_speed" in out and not str(out["outer_wall_speed"]).strip().endswith("%"):
     ow_v = safe_float(out["outer_wall_speed"], 0.0)
     if 42.0 <= ow_v <= 53.0 and (xy_speed_limit <= 0 or xy_speed_limit >= 60.0):
       out["outer_wall_speed"] = 58.0
   return out
-
 DEFAULT_UI_ACCESS_MODE = "dock"
 DEFAULT_GOAL_MODES_STR = "Auto-Adaptativo por Geometria (Sem Viés)"
-
 def normalize_ui_access_mode(raw_mode: Any) -> str:
   m = str(raw_mode or "").strip().lower()
   if m in ("page", "page_only", "tab", "top"):
@@ -825,7 +759,6 @@ def normalize_ui_access_mode(raw_mode: Any) -> str:
   if m in ("dock", "dock_only", "sidebar", "lateral", "both"):
     return "dock"
   return DEFAULT_UI_ACCESS_MODE
-
 class SharedConfigStore:
   _registered_capabilities: List[Any] = []
   _memory_cache: Dict[str, Any] = {
@@ -862,7 +795,6 @@ class SharedConfigStore:
     "energy_kwh_brl": 0.95,
     "printer_power_watts": 150.0,
   }
-
   @classmethod
   def default_config_dict(cls) -> Dict[str, Any]:
     return {
@@ -891,7 +823,6 @@ class SharedConfigStore:
       "printer_power_watts": 150.0,
       "updated_at": 0,
     }
-
   @classmethod
   def get_active_provider(cls, cfg: Optional[Dict[str, Any]] = None) -> str:
     c = cfg if isinstance(cfg, dict) else cls._memory_cache
@@ -899,7 +830,6 @@ class SharedConfigStore:
     if prov not in AI_PROVIDER_CATALOG:
       prov = DEFAULT_AI_PROVIDER
     return prov
-
   @classmethod
   def get_provider_api_key(cls, provider: str, cfg: Optional[Dict[str, Any]] = None) -> str:
     c = cfg if isinstance(cfg, dict) else cls._memory_cache
@@ -914,7 +844,6 @@ class SharedConfigStore:
       if k_legacy and k_legacy != "__KEEP__":
         return k_legacy
     return ""
-
   @classmethod
   def get_provider_model(cls, provider: str, cfg: Optional[Dict[str, Any]] = None) -> str:
     c = cfg if isinstance(cfg, dict) else cls._memory_cache
@@ -926,12 +855,10 @@ class SharedConfigStore:
     if prov == cls.get_active_provider(c) and str(c.get("model", "")).strip():
       return str(c["model"]).strip()
     return str(default_m)
-
   @classmethod
   def register_instance(cls, cap: Any) -> None:
     if cap is not None and cap not in cls._registered_capabilities:
       cls._registered_capabilities.append(cap)
-
   @classmethod
   def _get_orca_data_dir(cls) -> str:
     if orca and hasattr(orca, "host") and hasattr(orca.host, "plugin"):
@@ -946,7 +873,6 @@ class SharedConfigStore:
     if sys.platform.startswith("darwin"):
       return os.path.expanduser("~/Library/Application Support/OrcaSlicer")
     return os.path.expanduser("~/.config/OrcaSlicer")
-
   @classmethod
   def _get_storage_file(cls) -> Optional[str]:
     if orca and hasattr(orca, "host") and hasattr(orca.host, "plugin"):
@@ -964,9 +890,7 @@ class SharedConfigStore:
         return os.path.join(fallback_dir, ".gemini_optimizer_config.json")
     except Exception:
       pass
-
     return None
-
   @classmethod
   def _merge_config_dict(cls, data: Dict[str, Any]) -> None:
     if not isinstance(data, dict):
@@ -1045,7 +969,6 @@ class SharedConfigStore:
       cls._memory_cache["printer_power_watts"] = round(safe_float(data["printer_power_watts"], 150.0), 1)
     if "updated_at" in data and safe_float(data["updated_at"], 0.0) > 0:
       cls._memory_cache["updated_at"] = int(safe_float(data["updated_at"], 0.0))
-
   @classmethod
   def _persist_storage_file_only(cls) -> None:
     storage_file = cls._get_storage_file()
@@ -1066,7 +989,6 @@ class SharedConfigStore:
         pass
     except Exception:
       pass
-
   @classmethod
   def load(cls, capability_instance: Any = None) -> Dict[str, Any]:
     if capability_instance is not None:
@@ -1102,7 +1024,6 @@ class SharedConfigStore:
     if orca_cfg_updated:
       cls._persist_storage_file_only()
     return dict(cls._memory_cache)
-
   @classmethod
   def save(cls, api_key: str, model: str, thinking_level: str, capability_instance: Any = None, extra_settings: Optional[Dict[str, Any]] = None) -> None:
     if capability_instance is not None:
@@ -1127,23 +1048,19 @@ class SharedConfigStore:
         except Exception:
           pass
     cls._persist_storage_file_only()
-
 _bench_ttl_cache = SimpleTTLCache(30.0)
 _outcome_ttl_cache = SimpleTTLCache(30.0)
 _recipes_ttl_cache = SimpleTTLCache(30.0)
 _session_ttl_cache = SimpleTTLCache(30.0)
-
 class BenchMemory:
   @classmethod
   def _dir(cls) -> Optional[str]:
     base = SharedConfigStore._get_storage_file()
     return os.path.dirname(base) if base else None
-
   @classmethod
   def _path(cls) -> Optional[str]:
     d = cls._dir()
     return os.path.join(d, BENCH_MEMORY_FILE) if d else None
-
   @classmethod
   def load(cls) -> Dict[str, Any]:
     cached = _bench_ttl_cache.get("bench")
@@ -1160,7 +1077,6 @@ class BenchMemory:
       except Exception:
         pass
     return {}
-
   @classmethod
   def save(cls, data: Dict[str, Any]) -> None:
     _bench_ttl_cache.clear()
@@ -1173,7 +1089,6 @@ class BenchMemory:
       _bench_ttl_cache.set("bench", copy.deepcopy(data))
     except Exception:
       pass
-
   FILAMENT_INTRINSIC_BENCH_KEYS: Tuple[str, ...] = (
     "support_top_z_distance",
     "support_bottom_z_distance",
@@ -1184,11 +1099,9 @@ class BenchMemory:
     "wipe_on_loops",
     "role_based_wipe_speed",
   )
-
   @classmethod
   def _allowed_bench_keys(cls) -> set:
     return set(cls.FILAMENT_INTRINSIC_BENCH_KEYS) | set(FILAMENT_ONLY_KEYS)
-
   @classmethod
   def record_acceptance(cls, filament_type: str, proposed: Dict[str, Any], accepted: Dict[str, Any]) -> None:
     data = cls.load()
@@ -1204,7 +1117,6 @@ class BenchMemory:
         bucket.pop(key, None)
     data[str(filament_type).upper()] = bucket
     cls.save(data)
-
   @classmethod
   def overrides_for(cls, filament_type: str) -> Dict[str, Any]:
     raw = cls.load().get(str(filament_type).upper(), {})
@@ -1212,7 +1124,6 @@ class BenchMemory:
       return {}
     allowed = cls._allowed_bench_keys()
     return {k: v for k, v in raw.items() if k in allowed}
-
   @classmethod
   def get_time_factor(cls, printer_name: str) -> float:
     p_key = str(printer_name or "").strip()
@@ -1222,7 +1133,6 @@ class BenchMemory:
     if isinstance(factors, dict) and p_key in factors:
       return clamp(safe_float(factors.get(p_key), 1.0), 0.60, 1.60)
     return 1.0
-
   @classmethod
   def record_time_factor(cls, printer_name: str, real_minutes: float, estimated_minutes: float) -> Optional[float]:
     p_key = str(printer_name or "").strip()
@@ -1239,15 +1149,11 @@ class BenchMemory:
     factors[p_key] = new_f
     cls.save(data)
     return new_f
-
 class SessionStateStore:
-  """A1: Persiste ações rápidas executadas, overrides e avisos travados por assinatura da placa."""
-
   @classmethod
   def _path(cls) -> Optional[str]:
     d = BenchMemory._dir()
     return os.path.join(d, SESSION_STATE_FILE) if d else None
-
   @staticmethod
   def compute_plate_signature(geometry: Dict[str, Any], printer_info: Optional[Dict[str, Any]] = None) -> str:
     objs = (geometry or {}).get("objects") or []
@@ -1259,7 +1165,6 @@ class SessionStateStore:
       for o in objs
     )
     return hashlib_sha256(f"{prn_name}|{'|'.join(parts)}")[:24]
-
   @classmethod
   def load_all(cls) -> Dict[str, Any]:
     cached = _session_ttl_cache.get("session_all")
@@ -1276,7 +1181,6 @@ class SessionStateStore:
       except Exception:
         pass
     return {}
-
   @classmethod
   def save_all(cls, data: Dict[str, Any]) -> None:
     _session_ttl_cache.clear()
@@ -1295,7 +1199,6 @@ class SessionStateStore:
       _session_ttl_cache.set("session_all", copy.deepcopy(trimmed))
     except Exception:
       pass
-
   @classmethod
   def get_plate_state(cls, plate_sig: str) -> Optional[Dict[str, Any]]:
     if not plate_sig:
@@ -1303,7 +1206,6 @@ class SessionStateStore:
     all_states = cls.load_all()
     st = all_states.get(plate_sig)
     return dict(st) if isinstance(st, dict) else None
-
   @classmethod
   def save_plate_state(
     cls,
@@ -1324,7 +1226,6 @@ class SessionStateStore:
       "virtual_rotations": dict(virtual_rotations or {}),
     }
     cls.save_all(all_states)
-
   @classmethod
   def clear_plate_state(cls, plate_sig: str = "") -> None:
     if not plate_sig:
@@ -1334,7 +1235,6 @@ class SessionStateStore:
     if plate_sig in all_states:
       all_states.pop(plate_sig, None)
       cls.save_all(all_states)
-
 class OutcomeMemory:
   DEFECT_ADJUST: Dict[str, Dict[str, Tuple[str, float]]] = {
     "stringing": {"wipe_on_loops": ("set", "1"), "reduce_crossing_wall": ("set", "1")},
@@ -1362,12 +1262,10 @@ class OutcomeMemory:
     "support_scarring": "Next optimizations will widen support top Z distance by +0.04 mm for cleaner removal.",
     "pillowing": "Next optimizations will add +2 top shell layers for clean top closure.",
   }
-
   @classmethod
   def _path(cls) -> Optional[str]:
     d = BenchMemory._dir()
     return os.path.join(d, OUTCOME_FILE) if d else None
-
   @classmethod
   def load(cls) -> List[Dict[str, Any]]:
     cached = _outcome_ttl_cache.get("outcomes")
@@ -1384,7 +1282,6 @@ class OutcomeMemory:
       except Exception:
         pass
     return []
-
   @classmethod
   def learned_adjustments_for(cls, filament_type: str, current_process: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     fil_key = str(filament_type or "PLA").upper()
@@ -1465,7 +1362,6 @@ class OutcomeMemory:
       "learned": learned,
       "time_calibration_factor": time_factor,
     }
-
   @classmethod
   def record(
     cls,
@@ -1550,7 +1446,6 @@ class OutcomeMemory:
       "learning_note": learning_note,
       "message": full_message,
     }
-
   @classmethod
   def signals_for(cls, filament_type: str) -> Dict[str, Tuple[str, float]]:
     entries = [e for e in cls.load() if str(e.get("filament", "")).upper() == str(filament_type).upper()]
@@ -1570,7 +1465,6 @@ class OutcomeMemory:
       for param, mod in adj.items():
         signals.setdefault(param, mod)
     return signals
-
 ORCA_PARAMETER_CATALOG: Dict[str, Dict[str, Any]] = {
   "layer_height": {"type": "float", "min": 0.04, "max": 0.60, "label": "Layer Height"},
   "initial_layer_print_height": {"type": "float", "min": 0.08, "max": 0.50, "label": "Initial Layer Print Height"},
@@ -1665,7 +1559,6 @@ ORCA_PARAMETER_CATALOG: Dict[str, Dict[str, Any]] = {
   "flush_into_infill": {"type": "bool_str", "label": "Flush Into Infill"},
   "flush_into_support": {"type": "bool_str", "label": "Flush Into Support"},
 }
-
 FILAMENT_ONLY_KEYS = (
   "dont_slow_down_outer_wall",
   "slow_down_layer_time",
@@ -1681,7 +1574,6 @@ FILAMENT_ONLY_KEYS = (
   "enable_pressure_advance",
   "pressure_advance",
 )
-
 class CalibrationInterpreter:
   @staticmethod
   def apply_raw(filament_info: Dict[str, Any], values: Dict[str, Any]) -> Tuple[bool, str]:
@@ -1729,11 +1621,9 @@ class CalibrationInterpreter:
     if applied:
       return True, _L(f"Calibração aplicada ao filamento: {', '.join(applied)}.", f"Calibration applied to filament: {', '.join(applied)}.")
     return False, _L("Salve o preset de filamento como usuário no OrcaSlicer para aplicar diretamente.", "Save filament preset as a User preset in OrcaSlicer to apply directly.")
-
   @classmethod
   def apply(cls, filament_info: Dict[str, Any], values: Dict[str, Any]) -> Tuple[bool, str]:
     return cls.apply_raw(filament_info, values)
-
 def sanitize_orca_parameters(raw_params: Dict[str, Any]) -> Tuple[Dict[str, str], List[str]]:
   sanitized: Dict[str, str] = {}
   issues: List[str] = []
@@ -1799,7 +1689,6 @@ def sanitize_orca_parameters(raw_params: Dict[str, Any]) -> Tuple[Dict[str, str]
   if w_seq in ("inner/outer/inner", "outer wall/inner wall"):
     sanitized["precise_outer_wall"] = "0"
   return sanitized, issues
-
 class PrinterKinematicsAnalyzer:
   @staticmethod
   def analyze_printer(printer_info: Dict[str, Any], current_process: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
@@ -1844,7 +1733,6 @@ class PrinterKinematicsAnalyzer:
       kinematics_type = _L("Bed Slinger (Mesa Móvel Y)", "Bed Slinger (Moving Y Bed)")
     else:
       kinematics_type = _L("Cartesiana Padrão", "Standard Cartesian")
-
     limits = read_machine_limits(printer_info)
     xy_speed_limit = safe_float(limits.get("xy_speed_limit"), 0.0)
     extruding_accel_limit = safe_float(limits.get("extruding_accel_limit"), 0.0)
@@ -1861,12 +1749,10 @@ class PrinterKinematicsAnalyzer:
       travel_accel_limit = extruding_accel_limit
     if y_accel_limit <= 0:
       y_accel_limit = extruding_accel_limit
-
     proc_outer = safe_float((current_process or {}).get("outer_wall_speed"), 0.0)
     proc_inner = safe_float((current_process or {}).get("inner_wall_speed"), 0.0)
     proc_travel = safe_float((current_process or {}).get("travel_speed"), 0.0)
     proc_accel = safe_float((current_process or {}).get("default_acceleration"), 0.0)
-
     if extruding_accel_limit <= 1200 or xy_speed_limit <= 180:
       cosmetic_outer = min(45.0, xy_speed_limit * 0.40)
       balanced_outer = min(60.0, xy_speed_limit * 0.55)
@@ -1895,10 +1781,8 @@ class PrinterKinematicsAnalyzer:
       travel_spd = min(220.0, xy_speed_limit * 0.85)
       safe_accel = min(extruding_accel_limit, 3500.0)
       outer_accel = min(extruding_accel_limit, 1500.0)
-
     if 42.0 <= cosmetic_outer <= 53.0 and xy_speed_limit >= 100.0:
       cosmetic_outer = 58.0
-
     return {
       "printer_name": printer_name,
       "kinematics": kinematics_type,
@@ -1924,9 +1808,7 @@ class PrinterKinematicsAnalyzer:
         "travel_acceleration": int(round(min(travel_accel_limit, max(safe_accel, travel_accel_limit * 0.8)))),
       },
     }
-
 _geometry_cache = SimpleTTLCache(1800.0)
-
 def _orca_path_segments(path: str) -> List[str]:
   if not path:
     return []
@@ -1936,31 +1818,23 @@ def _orca_path_segments(path: str) -> List[str]:
     if "orcaslicer" in part:
       return parts[i + 1:]
   return [p for p in parts if p != "users"]
-
 def is_orca_user_path(path: str) -> bool:
   segs = _orca_path_segments(path)
   if "system" in segs or "_local" in segs or "_subscribed" in segs:
     return False
   return "user" in segs
-
 def is_orca_system_path(path: str) -> bool:
   return "system" in _orca_path_segments(path)
-
 class OrthographicMeshRenderer:
-  """v5.0: Gera projeção ortográfica 2D (Frente XZ | Lateral YZ | Topo XY) em PNG puro (zero dependências extras) via NumPy + zlib."""
-
   @staticmethod
   def _encode_rgb_png(rgb_array: Any) -> bytes:
     h, w, _ = rgb_array.shape
     raw_rows = b"".join(b"\x00" + rgb_array[y].tobytes() for y in range(h))
-
     def _chunk(tag: bytes, data: bytes) -> bytes:
       return struct.pack("!I", len(data)) + tag + data + struct.pack("!I", zlib.crc32(tag + data) & 0xFFFFFFFF)
-
     ihdr = struct.pack("!IIBBBBB", w, h, 8, 2, 0, 0, 0)
     idat = zlib.compress(raw_rows, level=6)
     return b"\x89PNG\r\n\x1a\n" + _chunk(b"IHDR", ihdr) + _chunk(b"IDAT", idat) + _chunk(b"IEND", b"")
-
   @classmethod
   def render_3view_png_b64(
     cls,
@@ -1971,7 +1845,6 @@ class OrthographicMeshRenderer:
     flat_top_mask: Any,
     panel_size: int = 120,
   ) -> str:
-    """Renderiza 3 vistas ortográficas (360x120 px) destacando overhangs (vermelho), pontes (âmbar) e topos planos (verde)."""
     if np is None or centers is None or len(centers) == 0:
       return ""
     try:
@@ -1982,7 +1855,6 @@ class OrthographicMeshRenderer:
       ov = overhang_mask[::stride]
       br = bridge_mask[::stride]
       ft = flat_top_mask[::stride]
-
       lum = np.clip(0.45 + 0.45 * np.abs(N[:, 2]) + 0.25 * np.abs(N[:, 0]), 0.30, 1.0)
       colors = np.zeros((len(C), 3), dtype=np.uint8)
       colors[:, 0] = np.clip(71.0 * lum + 35.0, 0, 255).astype(np.uint8)
@@ -1991,7 +1863,6 @@ class OrthographicMeshRenderer:
       colors[ft] = np.array([16, 185, 129], dtype=np.uint8)
       colors[ov] = np.array([239, 68, 68], dtype=np.uint8)
       colors[br] = np.array([245, 158, 11], dtype=np.uint8)
-
       w_min = C.min(axis=0)
       w_max = C.max(axis=0)
       span = np.maximum(w_max - w_min, 1.0)
@@ -1999,11 +1870,9 @@ class OrthographicMeshRenderer:
       pad = 10
       usable = float(panel_size - 2 * pad)
       scale = usable / max_dim
-
       canvas = np.full((panel_size, panel_size * 3, 3), 248, dtype=np.uint8)
       canvas[:, panel_size - 1 : panel_size + 1] = 203
       canvas[:, 2 * panel_size - 1 : 2 * panel_size + 1] = 203
-
       views = [
         (0, 2, 1, True, 0),               # Frente (X vs Z, Z para cima)
         (1, 2, 0, True, panel_size),      # Lateral (Y vs Z, Z para cima)
@@ -2021,15 +1890,11 @@ class OrthographicMeshRenderer:
         canvas[py_s, px_s] = col_s
         canvas[py_s, np.minimum(px_s + 1, x_off + panel_size - 2)] = col_s
         canvas[np.minimum(py_s + 1, panel_size - 2), px_s] = col_s
-
       png_bytes = cls._encode_rgb_png(canvas)
       return base64.b64encode(png_bytes).decode("ascii")
     except Exception:
       return ""
-
 class GCodePhysicsAuditor:
-  """v5.0: Auditoria física em malha fechada (Closed-Loop) diretamente sobre o G-code fatiado."""
-
   @classmethod
   def audit_gcode(
     cls,
@@ -2061,7 +1926,6 @@ class GCodePhysicsAuditor:
     retract_positions: List[float] = []
     max_retracts_per_10mm = 0
     total_retractions = 0
-
     truncated_at_lines = 0
     try:
       with open(gcode_path, "r", encoding="utf-8", errors="ignore") as gf:
@@ -2154,14 +2018,12 @@ class GCodePhysicsAuditor:
                 outer_wall_speeds.append(round(cur_f_mm_s, 1))
       if layer_idx > 2 and 0.05 < cur_layer_time_s < min_layer_thr:
         short_layers.append((layer_idx, round(cur_layer_time_s, 2)))
-
       ow_min = round(min(outer_wall_speeds), 1) if outer_wall_speeds else 0.0
       ow_max = round(max(outer_wall_speeds), 1) if outer_wall_speeds else 0.0
       ow_spread = round(ow_max - ow_min, 1) if outer_wall_speeds else 0.0
       peak_mvs = round(peak_mvs, 1)
       min_layer_t = min((t for _, t in short_layers), default=0.0)
       worst_layer = min(short_layers, key=lambda x: x[1])[0] if short_layers else 0
-
       warnings: List[str] = []
       fix_params: Dict[str, Any] = {}
       if len(short_layers) >= 3:
@@ -2187,13 +2049,10 @@ class GCodePhysicsAuditor:
           _L(f"⚡ Pico de vazão ({peak_mvs:g} mm³/s) excede o MVS ({fil_mvs:g} mm³/s) — risco de subextrusão.", f"⚡ Peak volumetric flow ({peak_mvs:g} mm³/s) exceeds filament MVS ({fil_mvs:g} mm³/s) — under-extrusion risk.")
         )
         fix_params["sparse_infill_speed"] = round(safe_float((process_info or {}).get("sparse_infill_speed"), 180.0) * 0.82, 1)
-
       sup_pct = round((support_extruded_mm / cum_extruded_mm) * 100.0, 1) if cum_extruded_mm > 0 else 0.0
       prg_pct = round((purge_extruded_mm / cum_extruded_mm) * 100.0, 1) if cum_extruded_mm > 0 else 0.0
       if truncated_at_lines:
-
         warnings.append(_L("Análise parcial do G-code (limite de linhas).", "Partial G-code audit (line cap reached)."))
-
       return {
         "layers_scanned": layer_idx,
         "support_extrusion_pct": sup_pct,
@@ -2216,10 +2075,8 @@ class GCodePhysicsAuditor:
       }
     except Exception:
       return {}
-
 class SlicerDataExtractor:
   _virtual_object_rotations: Dict[str, str] = {}
-
   @staticmethod
   def _apply_euler_xyz(x: float, y: float, z: float, rx: float, ry: float, rz: float) -> Tuple[float, float, float]:
     if abs(rx) > 1e-6:
@@ -2232,7 +2089,6 @@ class SlicerDataExtractor:
       cg, sg = math.cos(rz), math.sin(rz)
       x, y = x * cg - y * sg, x * sg + y * cg
     return x, y, z
-
   @staticmethod
   def _build_euler_matrix_3x3(rx: float, ry: float, rz: float) -> Any:
     ca, sa = math.cos(rx), math.sin(rx)
@@ -2242,7 +2098,6 @@ class SlicerDataExtractor:
     ry_m = np.array([[cb, 0.0, sb], [0.0, 1.0, 0.0], [-sb, 0.0, cb]], dtype=np.float64)
     rz_m = np.array([[cg, -sg, 0.0], [sg, cg, 0.0], [0.0, 0.0, 1.0]], dtype=np.float64)
     return rz_m @ ry_m @ rx_m
-
   @staticmethod
   def _apply_virtual_rot_numpy(V: Any, kind: str) -> Any:
     if not kind:
@@ -2259,7 +2114,6 @@ class SlicerDataExtractor:
     if kind == "rz270":
       return np.column_stack((y, -x, z))
     return V
-
   @staticmethod
   def _analyze_mesh_triangles_numpy(
     mesh: Any,
@@ -2269,7 +2123,6 @@ class SlicerDataExtractor:
     is_mirrored: bool = False,
     max_numpy_tris: int = 250000,
   ) -> Optional[Dict[str, Any]]:
-    """PERF-v1.1.3: Leitura vetorial zero-copy (mesh.vertices/triangles) + transformação de mundo 4x4."""
     if np is None or not (hasattr(mesh, "vertices") and hasattr(mesh, "triangles")):
       return None
     try:
@@ -2281,7 +2134,6 @@ class SlicerDataExtractor:
       stride = max(1, total_tris // max_numpy_tris)
       T = T_raw[::stride] if stride > 1 else T_raw
       sampled_factor = float(stride)
-
       if world_matrix is not None:
         M = np.asarray(world_matrix, dtype=np.float64)
         if M.shape == (4, 4):
@@ -2299,17 +2151,14 @@ class SlicerDataExtractor:
           V = V_raw @ R3.T
         else:
           V = V_raw
-
       if virtual_rot_kind:
         V = SlicerDataExtractor._apply_virtual_rot_numpy(V, virtual_rot_kind)
-
       w_min = V.min(axis=0)
       w_max = V.max(axis=0)
       world_bbox_size = [round(float(w_max[0] - w_min[0]), 2), round(float(w_max[1] - w_min[1]), 2), round(float(w_max[2] - w_min[2]), 2)]
       z_min = float(w_min[2])
       z_max = float(w_max[2])
       z_span = max(z_max - z_min, 1.0)
-
       v0 = V[T[:, 0]]
       v1 = V[T[:, 1]]
       v2 = V[T[:, 2]]
@@ -2322,13 +2171,11 @@ class SlicerDataExtractor:
       valid = norm_len > 1e-9
       if not np.any(valid):
         return None
-
       cross = cross[valid]
       norm_len = norm_len[valid]
       v0 = v0[valid]
       v1 = v1[valid]
       v2 = v2[valid]
-
       tri_areas = 0.5 * norm_len * sampled_factor
       normals = cross / norm_len[:, None]
       nx_u = normals[:, 0]
@@ -2337,17 +2184,14 @@ class SlicerDataExtractor:
       centers = (v0 + v1 + v2) / 3.0
       z_avg = centers[:, 2]
       z_rel = (z_avg - z_min) / z_span
-
       total_area = float(np.sum(tri_areas))
       lower_half_area = float(np.sum(tri_areas[z_rel <= 0.50]))
       top_quarter_area = float(np.sum(tri_areas[z_rel >= 0.75]))
-
       base_mask = (np.abs(z_avg - z_min) <= 0.35) & (nz_u < -0.85)
       overhang_mask = (~base_mask) & ((z_avg - z_min) > 1.2) & (nz_u < -0.7071)
       severe_60_mask = overhang_mask & (nz_u < -0.8660)
       flat_top_mask = (~base_mask) & (~overhang_mask) & ((z_max - z_avg) < max(5.0, 0.25 * z_span)) & (nz_u > 0.96)
       dome_top_mask = (~base_mask) & (~overhang_mask) & (~flat_top_mask) & (z_rel >= 0.45) & (nz_u >= 0.38) & (nz_u <= 0.94)
-
       bridge_cand_mask = overhang_mask & (nz_u < -0.96)
       bridge_mask = np.zeros_like(overhang_mask, dtype=bool)
       bridge_max_span_mm = 0.0
@@ -2372,7 +2216,6 @@ class SlicerDataExtractor:
           if (enclosed_x or enclosed_y) and short_span <= 24.0:
             bridge_mask[cand_indices[sub_sel]] = True
             bridge_max_span_mm = max(bridge_max_span_mm, short_span)
-
       base_contact_area = float(np.sum(tri_areas[base_mask]))
       overhang_area = float(np.sum(tri_areas[overhang_mask]))
       bridge_area = float(np.sum(tri_areas[bridge_mask]))
@@ -2383,19 +2226,16 @@ class SlicerDataExtractor:
       ortho_b64 = OrthographicMeshRenderer.render_3view_png_b64(
         centers, normals, overhang_mask & (~bridge_mask), bridge_mask, flat_top_mask
       )
-
       vert_wall_mask = np.abs(nz_u) < 0.35
       axis_aligned_mask = vert_wall_mask & ((np.abs(nx_u) > 0.92) | (np.abs(ny_u) > 0.92))
       curved_wall_mask = vert_wall_mask & (~axis_aligned_mask)
       prismatic_wall_area = float(np.sum(tri_areas[axis_aligned_mask]))
       curved_wall_area = float(np.sum(tri_areas[curved_wall_mask]))
-
       lat_total = max(prismatic_wall_area + curved_wall_area, 1.0)
       prismatic_ratio = round(prismatic_wall_area / lat_total, 3)
       curved_wall_ratio = round(curved_wall_area / lat_total, 3)
       z_taper_ratio = round((top_quarter_area * 2.0) / max(lower_half_area, 1.0), 3)
       overhang_ratio = (overhang_area / total_area) if total_area > 0 else 0.0
-
       n_valid = len(tri_areas)
       s_step = max(1, n_valid // NORMAL_SAMPLE_CAP)
       idx_s = np.arange(0, n_valid, s_step)[:NORMAL_SAMPLE_CAP]
@@ -2428,7 +2268,6 @@ class SlicerDataExtractor:
       }
     except Exception:
       return None
-
   @staticmethod
   def _analyze_mesh_triangles(
     mesh: Any,
@@ -2551,7 +2390,6 @@ class SlicerDataExtractor:
       }
     except Exception:
       return {"overhang_ratio": 0.0, "base_contact_mm2": 0.0, "flat_top_mm2": 0.0, "total_surface_mm2": 0.0, "normal_samples": []}
-
   @classmethod
   def _analyze_mesh_cached(
     cls,
@@ -2571,7 +2409,6 @@ class SlicerDataExtractor:
     )
     _geometry_cache.set(cache_key, metrics)
     return metrics
-
   @classmethod
   def extract_geometry_snapshot(cls, progress: Optional[Callable[[str], None]] = None) -> Dict[str, Any]:
     def prog(msg: str) -> None:
@@ -2580,7 +2417,6 @@ class SlicerDataExtractor:
           progress(msg)
         except Exception:
           pass
-
     if not orca:
       return {
         "objects_count": 2, "total_volume_cm3": 110.2, "max_height_z_mm": 132.0,
@@ -2726,7 +2562,6 @@ class SlicerDataExtractor:
       }
     except Exception as exc:
       return {"objects_count": 0, "objects": [], "error": _L("Erro ao ler geometria.", "Geometry read error.")}
-
   @staticmethod
   def _resolve_key(preset: Any, bundle: Any, key: str, default: Any = None) -> Any:
     try:
@@ -2741,10 +2576,8 @@ class SlicerDataExtractor:
     except Exception:
       pass
     return default
-
   @classmethod
   def extract_per_object_overrides(cls) -> List[Dict[str, Any]]:
-    """Inspeciona ModelObject.config_keys() e flags pintados para alertar sobre overrides locais."""
     overrides: List[Dict[str, Any]] = []
     if not orca or not hasattr(orca, "host"):
       return overrides
@@ -2797,7 +2630,6 @@ class SlicerDataExtractor:
     except Exception:
       pass
     return overrides
-
   @classmethod
   def extract_presets_snapshot(cls) -> Tuple[Dict[str, Any], Dict[str, Any], Dict[str, Any]]:
     default_process = {"preset_name": "0.20mm Standard @BBL A1", "preset_file": "", "bundle_id": "", "layer_height": 0.20, "outer_wall_speed": 120, "inner_wall_speed": 180, "sparse_infill_speed": 200, "travel_speed": 300, "default_acceleration": 500}
@@ -2823,7 +2655,6 @@ class SlicerDataExtractor:
         except Exception:
           selected_prn = None
       printer_preset = selected_prn or edited_prn
-
       def _bool_attr(obj: Any, attr: str) -> bool:
         if obj is None or not hasattr(obj, attr):
           return False
@@ -2832,7 +2663,6 @@ class SlicerDataExtractor:
           return bool(v() if callable(v) else v)
         except Exception:
           return False
-
       prn_name = getattr(selected_prn, "name", "") or getattr(edited_prn, "name", "") or "Printer"
       prn_file = getattr(selected_prn, "file", "") or getattr(edited_prn, "file", "")
       prn_bundle_id = getattr(selected_prn, "bundle_id", "") or getattr(edited_prn, "bundle_id", "")
@@ -2845,7 +2675,6 @@ class SlicerDataExtractor:
         except Exception:
           pass
       compat_printers: List[str] = []
-
       def _add_compat_prn(nm: Any) -> None:
         if isinstance(nm, list):
           for item in nm:
@@ -2854,7 +2683,6 @@ class SlicerDataExtractor:
         s = str(nm or "").strip()
         if s and s not in ("Default Printer", "Printer") and s not in compat_printers:
           compat_printers.append(s)
-
       _add_compat_prn(getattr(selected_prn, "name", ""))
       _add_compat_prn(getattr(edited_prn, "name", ""))
       for pobj in (selected_prn, edited_prn):
@@ -3097,12 +2925,10 @@ class SlicerDataExtractor:
           all_types.append(str(ft or "PLA").upper())
         unique_types = list(dict.fromkeys(all_types))
         has_cross_support = ("PLA" in unique_types and "PETG" in unique_types) or any("SUPPORT" in t or "PVA" in t or "BVOH" in t or "HIPS" in t for t in unique_types)
-
         def unwrap(val: Any, fallback: Any) -> Any:
           if isinstance(val, (list, tuple)) and val:
             return val[0]
           return val if val is not None else fallback
-
         filament_data = {
           "preset_name": getattr(primary, "name", "Filament"),
           "preset_file": getattr(primary, "file", ""),
@@ -3121,7 +2947,6 @@ class SlicerDataExtractor:
       return process_data, printer_data, filament_data
     except Exception:
       return default_process, default_printer, default_filament
-
 class PerObjectAnalyzer:
   @staticmethod
   def classify_morphology(obj: Dict[str, Any], nozzle: float = 0.4) -> Dict[str, Any]:
@@ -3152,7 +2977,6 @@ class PerObjectAnalyzer:
     taper_r = safe_float(obj.get("z_taper_ratio"), 0.60)
     slenderness = safe_float(obj.get("slenderness_ratio"), safe_float(obj.get("slenderness_index"), round(bz / max(lateral, 1.0), 2)))
     base_mm2 = safe_float(obj.get("base_contact_mm2"), max(bx * by * 0.5, 50.0) if (bx > 0 and by > 0) else 500.0)
-
     if sv_ratio >= 1.15 or (vol_cm3 < 12.0 and surf_mm2 > 6500.0):
       archetype_id = "thin_shell_delicate"
       archetype_label = _L("Casca Fina / Geometria Delgada (Alta Relação Superfície/Volume)", "Thin Shell / Delicate Geometry (High Surface-to-Volume)")
@@ -3171,7 +2995,6 @@ class PerObjectAnalyzer:
     else:
       archetype_id = "hybrid_functional"
       archetype_label = _L("Geometria Híbrida (Faces Mistas Planas/Curvas)", "Hybrid Geometry (Mixed Flat & Curved Faces)")
-
     if archetype_id == "organic_sculptural" or (dome_top > 200.0 and lateral <= 65.0) or (vol_cm3 <= 10.0 and tri_density >= 8.0):
       dclass = "high"
       layer_demand = round(nozzle * 0.30, 2)  # 0.12 mm em bico 0.4
@@ -3191,7 +3014,6 @@ class PerObjectAnalyzer:
     else:
       dclass = "low"
       layer_demand = round(nozzle * 0.55, 2)  # 0.22 / 0.24 mm
-
     ironing_ok = (flat_top >= 150.0) and (flat_top >= dome_top * 1.15)
     bridge_area = safe_float(obj.get("bridge_area_mm2"), 0.0)
     bridge_span = safe_float(obj.get("bridge_max_span_mm"), 0.0)
@@ -3200,7 +3022,6 @@ class PerObjectAnalyzer:
     truly_needs_support = (ov_severe_60 >= 12.0) or (true_cantilever >= 45.0 and safe_float(obj.get("overhang_ratio"), 0.0) >= 0.025)
     self_supporting_chamfer = (not truly_needs_support) and (ov_mod_45 >= 20.0)
     has_sharp_corners = (prism_r >= 0.55) and (curved_r < 0.45)
-
     return {
       "detail_class": dclass,
       "layer_demand_mm": layer_demand,
@@ -3224,11 +3045,9 @@ class PerObjectAnalyzer:
       "has_sharp_corners": bool(has_sharp_corners),
       "needs_scarf_seam": bool(curved_r >= 0.42 and not has_sharp_corners),
     }
-
   @staticmethod
   def detail_class_of(obj: Dict[str, Any]) -> str:
     return PerObjectAnalyzer.classify_morphology(obj, 0.4)["detail_class"]
-
   @classmethod
   def analyze_plate(cls, geometry: Dict[str, Any], nozzle: float) -> Tuple[List[Dict[str, Any]], List[str]]:
     per_object: List[Dict[str, Any]] = []
@@ -3289,10 +3108,8 @@ class PerObjectAnalyzer:
         others = [p["name"] for p in per_object if not p["needs_brim"]]
         conflicts.append(_L(f"Brim necessário apenas para {', '.join(brim_names[:3])} (afetará {', '.join(others[:3])}).", f"Brim needed only for {', '.join(brim_names[:3])} (will also apply to {', '.join(others[:3])})."))
     return per_object, conflicts
-
 class OrientationAdvisor:
   CANDIDATES: List[Tuple[str, str]] = [("atual", "id"), ("+90° em X", "rx90"), ("-90° em X", "rx270"), ("180° em X", "rx180"), ("+90° em Y", "ry90"), ("-90° em Y", "ry270")]
-
   @staticmethod
   def _rotate(nx: float, ny: float, nz: float, kind: str) -> Tuple[float, float, float]:
     if kind == "rx90":
@@ -3306,7 +3123,6 @@ class OrientationAdvisor:
     if kind == "ry270":
       return (-nz, ny, nx)
     return (nx, ny, nz)
-
   @classmethod
   def _score(cls, samples: List[List[float]], kind: str) -> Tuple[float, float, float]:
     if not samples:
@@ -3352,7 +3168,6 @@ class OrientationAdvisor:
       elif dist_from_bed > max(1.2, bed_tol) and rnz < -0.7071:
         overhang += area
     return overhang, bed_face, com_ratio
-
   @classmethod
   def advise_items(cls, per_object: List[Dict[str, Any]], geometry: Dict[str, Any]) -> Tuple[List[str], List[Dict[str, Any]]]:
     notes: List[str] = []
@@ -3452,12 +3267,10 @@ class OrientationAdvisor:
         seen_a.add(sig)
         dedup_actions.append(a)
     return dedup_notes, dedup_actions
-
   @classmethod
   def advise(cls, per_object: List[Dict[str, Any]], geometry: Dict[str, Any]) -> List[str]:
     notes, _ = cls.advise_items(per_object, geometry)
     return notes
-
 class PlateSplitAssistant:
   @staticmethod
   def plan(per_object: List[Dict[str, Any]], nozzle: float) -> List[Dict[str, Any]]:
@@ -3482,7 +3295,6 @@ class PlateSplitAssistant:
       plan.append({"plate": letter, "parts": names, "layer_mm": demand, "profile_hint": profile})
       letter = chr(ord(letter) + 1)
     return plan
-
 class PerLayerPlanner:
   @staticmethod
   def plan(geometry: Dict[str, Any], per_object: List[Dict[str, Any]], filament: Dict[str, Any], kinematics: Dict[str, Any]) -> Tuple[Dict[str, Any], Dict[str, str], str]:
@@ -3513,10 +3325,8 @@ class PerLayerPlanner:
     if cooling_tip:
       guidance = (guidance + " | " + cooling_tip).strip(" |")
     return params, expl, guidance
-
 class PrintEstimator:
   MATERIAL_DENSITY: Dict[str, float] = {"PLA": 1.24, "PETG": 1.27, "ABS": 1.04, "ASA": 1.07, "TPU": 1.21, "PA": 1.14, "PC": 1.20, "PVA": 1.19}
-
   @classmethod
   def estimate(cls, geometry: Dict[str, Any], params: Dict[str, Any], filament: Dict[str, Any], printer_info: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     if not FEATURE_FLAGS.get("cost_estimator", True):
@@ -3564,7 +3374,6 @@ class PrintEstimator:
       "layers": int(layers),
       "time_calibration_factor": cal_factor,
     }
-
   @classmethod
   def compute_3_scenarios(
     cls,
@@ -3574,7 +3383,6 @@ class PrintEstimator:
     filament: Dict[str, Any],
     printer_info: Optional[Dict[str, Any]] = None,
   ) -> List[Dict[str, Any]]:
-    """v5.1: Calcula 3 cenários instantâneos (Rápido, Equilibrado, Máx. Qualidade) para comparação lado a lado."""
     if not geometry or int(geometry.get("objects_count", 0)) <= 0:
       return []
     specs = [
@@ -3608,7 +3416,6 @@ class PrintEstimator:
       except Exception:
         continue
     return out
-
   @classmethod
   def solve_budget(cls, geometry: Dict[str, Any], params: Dict[str, Any], filament: Dict[str, Any], max_minutes: float = 0.0, max_grams: float = 0.0, printer_info: Optional[Dict[str, Any]] = None) -> Tuple[Dict[str, Any], Dict[str, Any], List[str]]:
     notes: List[str] = []
@@ -3640,7 +3447,6 @@ class PrintEstimator:
     if est and ((max_minutes > 0 and est.get("minutes", 0) > max_minutes) or (max_grams > 0 and est.get("grams", 0) > max_grams)):
       notes.append(_L("Meta de orçamento rigorosa: considere dividir em placas ou reduzir escala.", "Tight budget target: consider splitting plates or scaling down."))
     return working, est, notes
-
 class RiskRadar:
   @staticmethod
   def evaluate(per_object: List[Dict[str, Any]], filament: Dict[str, Any], params: Dict[str, Any], kinematics: Dict[str, Any]) -> Dict[str, Any]:
@@ -3710,7 +3516,6 @@ class RiskRadar:
         top = _L("pillowing no topo", "top surface pillowing")
       per_part.append({"name": p["name"], "top_risk": top})
     return {"scores": risks, "per_part": per_part, "actions": actions}
-
 class HardwareSafety:
   @staticmethod
   def check_items(filament: Dict[str, Any], printer: Dict[str, Any], params: Dict[str, Any], kinematics: Dict[str, Any]) -> Tuple[List[str], List[Dict[str, Any]]]:
@@ -3800,15 +3605,12 @@ class HardwareSafety:
                                        "sparse_infill_speed": min(safe_float(params.get("sparse_infill_speed"), xy_spd_lim), xy_spd_lim),
                                        "travel_speed": min(safe_float(params.get("travel_speed"), xy_spd_lim), xy_spd_lim)}})
     return warnings, actions
-
   @classmethod
   def check(cls, filament: Dict[str, Any], printer: Dict[str, Any], params: Dict[str, Any], kinematics: Dict[str, Any]) -> List[str]:
     w, _ = cls.check_items(filament, printer, params, kinematics)
     return w
-
 class SurfaceQualityAuditor:
   _locked_piece_warning_ids: List[str] = []
-
   @classmethod
   def evaluate(cls, geometry: Dict[str, Any], process: Dict[str, Any], kinematics: Dict[str, Any], filament: Dict[str, Any], conflicts: Optional[List[str]] = None, executed_ids: Optional[set] = None) -> Dict[str, Any]:
     objs = (geometry or {}).get("objects") or []
@@ -3820,7 +3622,6 @@ class SurfaceQualityAuditor:
     warnings: List[str] = []
     strengths: List[str] = []
     action_items: List[Dict[str, Any]] = []
-
     any_needs_scarf = any(bool(p.get("needs_scarf_seam")) for p in per_obj)
     all_sharp_corners = bool(per_obj) and all(bool(p.get("has_sharp_corners")) and not bool(p.get("needs_scarf_seam")) for p in per_obj)
     scarf = str(process.get("scarf_seam_type", "none")).lower()
@@ -3839,7 +3640,6 @@ class SurfaceQualityAuditor:
       strengths.append(_L("Costura alinhada ('aligned') ideal para esconder a junção nas quinas de 90° da peça prismática.", "Aligned seam ('aligned') is ideal to hide the seam on 90° corners."))
     elif scarf != "none":
       strengths.append(_L("Costura chanfrada (Scarf Joint) ativa para superfície curva contínua.", "Scarf Joint seam is active for smooth curved surfaces."))
-
     wall_seq = str(process.get("wall_sequence", "inner wall/outer wall")).lower()
     prec_wall_on = str(process.get("precise_outer_wall", "0")) in ("1", "True", "true")
     has_steep_overhang = any(safe_float(p.get("overhang_pct"), 0.0) >= 8.0 or bool(p.get("self_supporting_chamfer")) for p in per_obj)
@@ -3859,7 +3659,6 @@ class SurfaceQualityAuditor:
                                  "params": {"wall_sequence": "inner wall/outer wall", "precise_outer_wall": "1"}})
     else:
       strengths.append(_L(f"Sequência de paredes ('{wall_seq}') coerente com a geometria dos balanços da peça.", f"Wall order ('{wall_seq}') matches the model's overhang geometry."))
-
     cur_lh = safe_float(process.get("layer_height"), 0.20)
     min_ideal_lh = min([safe_float(p.get("layer_demand_mm"), 0.20) for p in per_obj] or [0.20])
     has_curved_dome = any(safe_float(p.get("dome_top_mm2"), 0.0) > 80.0 or p.get("archetype_id") == "organic_sculptural" for p in per_obj)
@@ -3870,7 +3669,6 @@ class SurfaceQualityAuditor:
       action_items.append({"id": "audit_dome_layer_height", "text": w_txt, "btn_label": _L(f"⚡ Refinar Camada p/ {min_ideal_lh:g} mm", f"⚡ Refine Layer to {min_ideal_lh:g} mm"),
                                  "done_label": _L(f"Altura de camada ajustada para {min_ideal_lh:g} mm conforme curvatura da malha 3D!", f"Layer height tuned to {min_ideal_lh:g} mm for 3D mesh curvature!"),
                                  "params": {"layer_height": min_ideal_lh}})
-
     iron_on = str(process.get("ironing_type", "no_ironing")).lower() not in ("no_ironing", "none", "")
     total_flat_top = sum(safe_float(p.get("flat_top_mm2"), 0.0) for p in per_obj)
     total_dome_top = sum(safe_float(p.get("dome_top_mm2"), 0.0) for p in per_obj)
@@ -3881,7 +3679,6 @@ class SurfaceQualityAuditor:
       action_items.append({"id": "audit_disable_dome_ironing", "text": w_txt, "btn_label": _L("⚡ Desativar Ironing em Topo Curvo", "⚡ Disable Ironing on Curved Top"),
                                  "done_label": _L("Ironing desativado para proteger a superfície curva/orgânica do topo!", "Ironing disabled to protect the curved/organic top surface!"),
                                  "params": {"ironing_type": "no_ironing"}})
-
     ow_speed = safe_float(process.get("outer_wall_speed"), 120.0)
     hw_xy_limit = safe_float(kinematics.get("hardware_max_speed"), 300.0)
     rec_limits = kinematics.get("recommended_limits") or {}
@@ -3909,7 +3706,6 @@ class SurfaceQualityAuditor:
                                  "params": {"outer_wall_speed": safe_ow_spd}})
     else:
       strengths.append(_L(f"Velocidade de parede externa ({ow_speed:g} mm/s) dentro da janela estável da máquina.", f"Outer wall speed ({ow_speed:g} mm/s) is within the printer's stable window."))
-
     infill_pat = str(process.get("sparse_infill_pattern", "grid")).lower()
     infill_strat = str(process.get("sparse_infill_strategy", "default")).lower()
     infill_dens = safe_float(process.get("sparse_infill_density"), 15.0)
@@ -3922,7 +3718,6 @@ class SurfaceQualityAuditor:
                                  "params": {"sparse_infill_pattern": "gyroid", "sparse_infill_smooth_factor": "20%"}})
     else:
       strengths.append(_L(f"Infill '{infill_pat}' ({infill_strat}) sem cruzamento destrutivo na mesma camada.", f"'{infill_pat}' infill ({infill_strat}) avoids nozzle-crossing collisions."))
-
     arc_val = str(process.get("enable_arc_fitting", "disabled")).strip().lower()
     gcode_flav = str(kinematics.get("gcode_flavor") or process.get("gcode_flavor") or "").lower()
     prn_nm_low = str(kinematics.get("printer_name", "")).lower()
@@ -3934,7 +3729,6 @@ class SurfaceQualityAuditor:
       action_items.append({"id": "audit_klipper_arc", "text": w_txt, "btn_label": _L("⚡ Desativar Arc Fitting (Klipper)", "⚡ Disable Arc Fitting (Klipper)"),
                                  "done_label": _L("Arc Fitting ajustado para 'disabled' (recomendação oficial Klipper/OrcaSlicer 2.5)!", "Arc Fitting set to 'disabled' (official Klipper / OrcaSlicer 2.5 recommendation)!"),
                                  "params": {"enable_arc_fitting": "disabled"}})
-
     needs_sup = any(bool(p.get("needs_support")) for p in per_obj) or bool(geometry.get("needs_support_detected", False))
     sup_enabled = str(process.get("enable_support", "0")) in ("1", "True", "true")
     fil_type = str(filament.get("filament_type", "PLA")).upper()
@@ -3960,7 +3754,6 @@ class SurfaceQualityAuditor:
       action_items.append({"id": "audit_petg_support_z", "text": w_txt, "btn_label": _L("⚡ Ajustar Folga Z (0.26 mm)", "⚡ Set Support Z Gap (0.26 mm)"),
                                  "done_label": _L("Folga Z de suporte ajustada para 0.26 mm (ideal para PETG)!", "Support top Z distance tuned to 0.26 mm (ideal for PETG)!"),
                                  "params": {"support_top_z_distance": 0.26, "support_bottom_z_distance": 0.26, "support_interface_spacing": 0.25}})
-
     if geometry.get("needs_brim_detected") and str(process.get("brim_type", "no_brim")) == "no_brim":
       score -= 12
       w_txt = _L("Peça alta/esbelta com pouca área de contato na mesa sem Brim pode descolar ou oscilar.", "Tall/slender part with small bed contact area without Brim may detach or wobble.")
@@ -3968,7 +3761,6 @@ class SurfaceQualityAuditor:
       action_items.append({"id": "audit_enable_brim", "text": w_txt, "btn_label": _L("⚡ Ativar Brim Externo (6 mm)", "⚡ Enable 6 mm Outer Brim"),
                                  "done_label": _L("Brim externo de 6 mm ativado para ancorar a peça na mesa!", "6 mm outer Brim enabled to anchor the part to the bed!"),
                                  "params": {"brim_type": "outer_only", "brim_width": 6.0, "brim_object_gap": 0.12}})
-
     for idx_c, conflict in enumerate((conflicts or [])[:3]):
       score -= 2
       w_txt = _L(f"Conflito de placa: {conflict}", f"Plate conflict: {conflict}")
@@ -3976,7 +3768,6 @@ class SurfaceQualityAuditor:
       action_items.append({"id": f"audit_conflict_{idx_c}", "text": w_txt, "btn_label": _L("⚡ Equilibrar Placa (Camada 0.16mm + Suporte)", "⚡ Balance Plate (0.16mm Layer + Tree Supports)"),
                                  "done_label": _L("Ajuste de compromisso (camada 0.16 mm + suporte árvore) aplicado!", "Balanced plate compromise (0.16 mm layer + tree supports) applied!"),
                                  "params": {"layer_height": 0.16, "enable_support": "1", "support_type": "tree(auto)"}})
-
     done_set = set(executed_ids or set())
     if "audit_apply_all" in done_set:
       action_items = []
@@ -4002,14 +3793,12 @@ class SurfaceQualityAuditor:
       score = max(35, min(95, 100 - len(top_actions) * 14))
     return {"score": score, "empty_plate": False, "warnings": top_warnings, "total_pending_warnings": len(top_actions),
         "strengths": strengths, "action_items": top_actions, "all_action_items": top_actions}
-
 class LocalPhysicsOptimizer:
   @staticmethod
   def _layers_for_thickness(layer_height: float, target_thickness_mm: float) -> int:
     if layer_height <= 0:
       return 3
     return max(2, int(math.ceil(target_thickness_mm / layer_height)))
-
   @staticmethod
   def _cap_speed_by_volumetric_flow(speed: float, line_width: float, layer_height: float, max_volumetric_speed: float, safety_factor: float = 0.90) -> float:
     if speed <= 0 or line_width <= 0 or layer_height <= 0 or max_volumetric_speed <= 0:
@@ -4019,7 +3808,6 @@ class LocalPhysicsOptimizer:
       return speed
     limit = max_volumetric_speed / area
     return round(min(speed, limit * safety_factor), 2)
-
   @staticmethod
   def compute_optimal_profile(geometry: Dict[str, Any], current_process: Dict[str, Any], kinematics: Dict[str, Any], filament: Dict[str, Any], goal_modes: str, printer_info: Optional[Dict[str, Any]] = None, tolerance_mode: str = "none") -> Dict[str, Any]:
     nozzle = safe_float(kinematics.get("nozzle_diameter"), 0.4)
@@ -4030,13 +3818,11 @@ class LocalPhysicsOptimizer:
     max_z = safe_float(geometry.get("max_height_z_mm"), 50.0)
     has_cross_support = bool(filament.get("has_incompatible_support_material", False))
     max_volumetric_speed = safe_float(filament.get("filament_max_volumetric_speed"), 18.0)
-
     per_object, conflicts = PerObjectAnalyzer.analyze_plate(geometry, nozzle)
     demands = [safe_float(p.get("layer_demand_mm"), round(nozzle * 0.50, 2)) for p in per_object if safe_float(p.get("layer_demand_mm"), 0) > 0] or [round(nozzle * 0.50, 2)]
     finest = min(demands)
     coarsest = max(demands)
     avg_demand = round(sum(demands) / len(demands), 2)
-
     archetypes = [str(p.get("archetype_id", "hybrid_functional")) for p in per_object]
     primary_arch = archetypes[0] if archetypes else "hybrid_functional"
     primary_arch_label = str(per_object[0].get("archetype_label", _L("⚙️ Peça Funcional Híbrida", "⚙️ Hybrid Functional Part"))) if per_object else _L("⚙️ Peça Funcional Híbrida", "⚙️ Hybrid Functional Part")
@@ -4047,7 +3833,6 @@ class LocalPhysicsOptimizer:
     any_needs_scarf = any(bool(p.get("needs_scarf_seam")) for p in per_object)
     all_sharp_corners = bool(per_object) and all(bool(p.get("has_sharp_corners")) and not bool(p.get("needs_scarf_seam")) for p in per_object)
     any_self_sup_chamfer = any(bool(p.get("self_supporting_chamfer")) for p in per_object)
-
     support_drivers = [p["name"] for p in per_object if p.get("needs_support")]
     brim_drivers = [p["name"] for p in per_object if p.get("needs_brim")]
     ironing_drivers = [p["name"] for p in per_object if p.get("ironing_candidate")]
@@ -4056,7 +3841,6 @@ class LocalPhysicsOptimizer:
     has_flat_top = bool(ironing_drivers)
     needs_support_mesh = bool(support_drivers) or bool(geometry.get("needs_support_detected", False))
     needs_brim_mesh = bool(brim_drivers) or bool(geometry.get("needs_brim_detected", False))
-
     mode_lower = str(goal_modes or "").lower()
     is_auto_morph = ("auto" in mode_lower or "geometria" in mode_lower or "sem viés" in mode_lower or "sem vies" in mode_lower or not mode_lower.strip())
     is_cosmetic = any(w in mode_lower for w in ["impecável", "impecavel", "estét", "estet", "acabamento", "cosmético", "cosmetico"])
@@ -4065,10 +3849,8 @@ class LocalPhysicsOptimizer:
     is_tpu = "tpu" in mode_lower or "TPU" in fil_type or "flex" in mode_lower
     is_speed = any(w in mode_lower for w in ["rápido", "rapido", "velocidade", "turbo", "balanço", "balanco"])
     is_purge = "purga" in mode_lower or "ams" in mode_lower or "multi-cor" in mode_lower or "multicor" in mode_lower
-
     params: Dict[str, Any] = {}
     explanations: Dict[str, str] = {}
-
     if is_auto_morph:
       lh_target = finest if len(per_object) == 1 else round((finest * 0.65 + avg_demand * 0.35), 2)
       lh_target = round(round(lh_target / 0.02) * 0.02, 2)
@@ -4088,12 +3870,10 @@ class LocalPhysicsOptimizer:
     else:
       lh_target = round(round(((finest + round(nozzle * 0.45, 2)) / 2.0) / 0.02) * 0.02, 2)
       lh_expl = f"Balanced {lh_target:g} mm layer combining geometry demand ({finest:g} mm) and strength."
-
     lh = clamp(lh_target, 0.06, round(nozzle * 0.75, 2))
     params["layer_height"] = lh
     explanations["layer_height"] = lh_expl
     params["initial_layer_print_height"] = clamp(round(nozzle * 0.50, 2), 0.12, 0.32)
-
     outer_width = round(nozzle * 1.00, 2)
     if any_thin_shell:
       inner_mult = 1.05
@@ -4113,7 +3893,6 @@ class LocalPhysicsOptimizer:
       "Inner wall width tuned for strong inter-perimeter bonding."
     )
     explanations["top_surface_line_width"] = f"Top surface width ({top_width:g} mm) tuned for uniform top closure."
-
     if is_tpu:
       wall_loops = 2 if any_thin_shell else 3
       wall_reason = "Wall loops tuned to preserve controlled TPU flexibility."
@@ -4139,10 +3918,8 @@ class LocalPhysicsOptimizer:
     else:
       wall_loops = 3
       wall_reason = "3 wall loops to prevent infill bleed-through on outer walls."
-
     params["wall_loops"] = int(clamp(wall_loops, 1, 6))
     explanations["wall_loops"] = wall_reason
-
     if any_organic:
       top_target, bottom_target = max(1.0, lh * 6), 0.8
     elif all_prismatic or is_strength:
@@ -4155,7 +3932,6 @@ class LocalPhysicsOptimizer:
     bottom_layers = LocalPhysicsOptimizer._layers_for_thickness(lh, bottom_target)
     params["top_shell_layers"] = int(clamp(top_layers, 2, 12))
     params["bottom_shell_layers"] = int(clamp(bottom_layers, 2, 10))
-
     if any_thin_shell:
       infill_density, infill_pattern = 12.0, "gyroid"
       infill_reason = "12% Gyroid: thin-shell part relies on perimeter strength; light infill prevents wall marks."
@@ -4184,7 +3960,6 @@ class LocalPhysicsOptimizer:
     else:
       infill_density, infill_pattern = 16.0, "crosshatch"
       infill_reason = "16% Crosshatch for quiet internal damping and solid top support."
-
     params["sparse_infill_density"] = f"{round(infill_density, 1):g}%"
     params["sparse_infill_pattern"] = infill_pattern
     params["top_surface_pattern"] = "monotonicline"
@@ -4196,7 +3971,6 @@ class LocalPhysicsOptimizer:
       "Infill curve smoothing (OrcaSlicer 2.5.2+): reduces jerky decelerations and nozzle friction."
     )
     explanations["sparse_infill_pattern"] = infill_reason
-
     params["wall_generator"] = "arachne"
     if any_self_sup_chamfer or any_thin_shell or wall_loops < 3 or is_speed:
       params["wall_sequence"] = "inner wall/outer wall"
@@ -4210,7 +3984,6 @@ class LocalPhysicsOptimizer:
       explanations["wall_sequence"] = (
         "Sandwich wall order (inner/outer/inner) isolates outer walls from infill marks."
       )
-
     params["precise_z_height"] = "1"
     params["seam_position"] = "aligned"
     if not is_tpu and not is_speed and (any_needs_scarf or (is_cosmetic and not all_sharp_corners)):
@@ -4230,7 +4003,6 @@ class LocalPhysicsOptimizer:
         if all_sharp_corners else
         "Direct aligned seam for shorter cycle time and clean retractions."
       )
-
     params["wipe_on_loops"] = "0" if is_tpu else "1"
     params["role_based_wipe_speed"] = "1"
     params["slow_down_for_curled_perimeters"] = "1"
@@ -4248,7 +4020,6 @@ class LocalPhysicsOptimizer:
       explanations["staggered_inner_seams"] = "Staggered inner seams enabled (safe in v2.5.3+) to eliminate weak vertical seam lines."
     else:
       params["staggered_inner_seams"] = "0"
-
     if has_flat_top and not any_organic and not is_tpu and not is_speed:
       params["ironing_type"] = "top_surfaces"
       if "PETG" in fil_type:
@@ -4268,13 +4039,11 @@ class LocalPhysicsOptimizer:
       explanations["ironing_type"] = (
         "Ironing disabled (no_ironing): curved/dome top avoids nozzle drag marks."
       )
-
     rec = kinematics.get("recommended_limits", {})
     hw_xy_speed = safe_float(kinematics.get("hardware_max_speed"), 300.0)
     hw_ext_accel = safe_float(kinematics.get("hardware_max_accel_limit"), 5000.0)
     hw_trv_accel = safe_float(kinematics.get("hardware_travel_accel_limit"), hw_ext_accel)
     hw_y_accel = safe_float(kinematics.get("hardware_max_accel_y"), hw_ext_accel)
-
     if is_tpu:
       outer_speed = min(35.0, hw_xy_speed)
       inner_speed = min(45.0, hw_xy_speed)
@@ -4303,12 +4072,10 @@ class LocalPhysicsOptimizer:
       top_speed = min(75.0, hw_xy_speed)
       travel_speed = min(safe_float(rec.get("travel_speed"), 300.0), hw_xy_speed)
       outer_accel = min(safe_float(rec.get("outer_wall_acceleration"), 2000.0), hw_ext_accel)
-
     if is_speed and not any_fragile and not is_tpu:
       outer_speed = min(outer_speed * 1.15, hw_xy_speed)
       inner_speed = min(round(inner_speed * 1.15), hw_xy_speed)
       infill_speed = min(round(infill_speed * 1.15), hw_xy_speed)
-
     if any_fragile:
       fragile_cap = min(1800.0 if is_bed_slinger else 3500.0, hw_ext_accel)
       default_accel = min(default_accel, fragile_cap)
@@ -4316,14 +4083,12 @@ class LocalPhysicsOptimizer:
       explanations["default_acceleration"] = (
         "Acceleration reduced to prevent wobble on tall/slender geometry."
       )
-
     outer_speed = LocalPhysicsOptimizer._cap_speed_by_volumetric_flow(outer_speed, outer_width, lh, max_volumetric_speed, 0.90)
     inner_speed = LocalPhysicsOptimizer._cap_speed_by_volumetric_flow(inner_speed, inner_width, lh, max_volumetric_speed, 0.90)
     infill_speed = LocalPhysicsOptimizer._cap_speed_by_volumetric_flow(infill_speed, inner_width, lh, max_volumetric_speed, 0.92)
     top_speed = LocalPhysicsOptimizer._cap_speed_by_volumetric_flow(top_speed, top_width, lh, max_volumetric_speed, 0.90)
     solid_infill_speed = min(inner_speed, infill_speed)
     support_spd = min(round(inner_speed * 0.85, 1), 150.0, hw_xy_speed)
-
     params["outer_wall_speed"] = round(outer_speed, 2)
     params["inner_wall_speed"] = round(inner_speed, 2)
     params["sparse_infill_speed"] = round(infill_speed, 2)
@@ -4334,7 +4099,6 @@ class LocalPhysicsOptimizer:
     params["support_interface_speed"] = round(min(top_speed, 60.0), 2)
     params["travel_speed"] = round(travel_speed, 2)
     params["small_perimeter_speed"] = "50%" if (any_organic or any_tapered_spire or is_tpu) else "70%"
-
     safe_ext_ceil = min(hw_ext_accel, hw_trv_accel) if hw_trv_accel > 0 else hw_ext_accel
     default_accel = min(default_accel, safe_ext_ceil)
     outer_accel = min(outer_accel, default_accel)
@@ -4350,21 +4114,17 @@ class LocalPhysicsOptimizer:
     params["sparse_infill_acceleration"] = "100%"
     params["internal_solid_infill_acceleration"] = "100%"
     params["bridge_acceleration"] = "50%"
-
     explanations["outer_wall_speed"] = "Outer wall speed tuned to geometry within printer XY speed cap."
     explanations["outer_wall_acceleration"] = "Outer wall acceleration capped within printer JSON limit."
     explanations["travel_speed"] = "Travel speed tuned to reduce stringing within printer XY cap."
-
     params["enable_overhang_speed"] = "1"
     params["overhang_1_4_speed"] = "100%"
     params["overhang_2_4_speed"] = "65%" if any_self_sup_chamfer else "70%"
     params["overhang_3_4_speed"] = "40%" if any_self_sup_chamfer else "45%"
     params["overhang_4_4_speed"] = "22%" if any_self_sup_chamfer else "25%"
-
     layer_params, layer_expl, layer_guidance = PerLayerPlanner.plan(geometry, per_object, filament, kinematics)
     params.update(layer_params)
     explanations.update(layer_expl)
-
     has_slender_top = any(safe_float(p.get("slenderness"), 0.0) > 1.05 or bool(p.get("fragile")) or safe_float(p.get("z_taper_ratio"), 0.5) < 0.25 for p in per_object)
     if any_tapered_spire or has_slender_top:
       cool_time = 12 if any_tapered_spire else 9
@@ -4375,7 +4135,6 @@ class LocalPhysicsOptimizer:
       explanations["slow_down_layer_time"] = (
         "Tapered tip cooling guard: enforces min layer time so fine tips solidify without deformation."
       )
-
     learned_keys: set = set()
     if FEATURE_FLAGS.get("outcome_memory", True):
       learned_info = OutcomeMemory.learned_adjustments_for(fil_type, current_process)
@@ -4384,11 +4143,9 @@ class LocalPhysicsOptimizer:
           params[lk] = lv
           learned_keys.add(lk)
           explanations[lk] = learned_info.get("note", "Preventive adjustment learned from your print history.")
-
     if has_flat_top:
       params["bridge_speed"] = min(safe_float(params.get("bridge_speed"), 35.0), hw_xy_speed)
       params["internal_bridge_speed"] = params.get("internal_bridge_speed", "100%")
-
     if needs_support_mesh:
       params["enable_support"] = "1"
       params["support_type"] = "tree(auto)"
@@ -4422,7 +4179,6 @@ class LocalPhysicsOptimizer:
       explanations["enable_support"] = (
         "Supports disabled (0): mesh normal analysis confirmed self-supporting geometry."
       )
-
     if needs_brim_mesh or "ABS" in fil_type or "ASA" in fil_type:
       params["brim_type"] = "outer_only"
       params["brim_width"] = 6.0
@@ -4431,7 +4187,6 @@ class LocalPhysicsOptimizer:
         explanations["brim_type"] = "6 mm outer Brim enabled to anchor narrow/tall base."
     else:
       params["brim_type"] = "no_brim" if all_prismatic and not any_fragile else "auto_brim"
-
     if filament.get("is_multi_material") or is_purge:
       params["enable_prime_tower"] = "1"
       params["prime_tower_width"] = 30
@@ -4442,7 +4197,6 @@ class LocalPhysicsOptimizer:
       params["enable_prime_tower"] = "0"
       params["flush_into_infill"] = "1"
       params["flush_into_support"] = "1"
-
     memory = BenchMemory.overrides_for(fil_type)
     applied_memory = []
     for mkey, mval in memory.items():
@@ -4451,7 +4205,6 @@ class LocalPhysicsOptimizer:
         applied_memory.append(mkey)
     if applied_memory:
       explanations["bench_memory"] = "Bench memory calibration applied from previous accepted settings."
-
     signals = OutcomeMemory.signals_for(fil_type) if FEATURE_FLAGS.get("outcome_memory", True) else {}
     applied_signals = []
     for skey, (kind, mod) in signals.items():
@@ -4466,7 +4219,6 @@ class LocalPhysicsOptimizer:
       applied_signals.append(skey)
     if applied_signals:
       explanations["outcome_memory"] = "Auto-adjustment applied from print outcome history."
-
     tol_m = str(tolerance_mode or "none").strip().lower()
     if tol_m in ("tight", "standard", "loose"):
       hole_map = {"tight": 0.08, "standard": 0.15, "loose": 0.25}
@@ -4477,10 +4229,8 @@ class LocalPhysicsOptimizer:
       explanations["xy_hole_compensation"] = (
         f"Assistente de Encaixes ({tol_m}): compensação de furos em +{h_comp:g} mm + Polyhole Twisted para parafusos/pinos encaixarem sem lixamento."
       )
-
     params = clamp_params_to_machine(params, printer_info or kinematics)
     sanitized, issues = sanitize_orca_parameters(params)
-
     local_notes: Dict[str, str] = {}
     diag_chunks: List[str] = []
     for p in per_object:
@@ -4497,7 +4247,6 @@ class LocalPhysicsOptimizer:
         bits.append("flat top (Ironing active)")
       local_notes[p["name"]] = "; ".join(bits)
       diag_chunks.append(f"{p['name']}: {arch_lbl} — {p.get('morphology_summary', '')}")
-
     geometry_diagnosis = " | ".join(diag_chunks[:4]) if diag_chunks else f"Dominant archetype: {primary_arch_label}."
     seam_desc = f"Scarf ({sanitized.get('scarf_seam_type')})" if sanitized.get("scarf_seam_type", "none") != "none" else "Aligned on corners (no Scarf)"
     sup_desc = f"Support ({top_z} mm Z gap)" if str(sanitized.get("enable_support", "0")) == "1" else "Disabled (self-supporting)"
@@ -4531,7 +4280,6 @@ class LocalPhysicsOptimizer:
       "per_object_notes": local_notes,
       "per_layer_guidance": layer_guidance,
     }
-
 _models_cache = SimpleTTLCache(3600.0)
 _optimization_cache = SimpleTTLCache(1800.0)
 FREE_TIER_FALLBACK_CHAIN: List[str] = [
@@ -4541,7 +4289,6 @@ FREE_TIER_FALLBACK_CHAIN: List[str] = [
   "gemini-3.1-flash-lite",
   "gemini-2.5-flash",
 ]
-
 def format_friendly_gemini_error(
   http_code: int,
   model_name: str,
@@ -4549,7 +4296,6 @@ def format_friendly_gemini_error(
   context_kind: str = "optimization",
   tried_models: Optional[List[str]] = None,
 ) -> str:
-  """Converte códigos HTTP e payloads brutos da API Gemini em mensagens amigáveis em PT-BR."""
   body_str = str(raw_body or "")
   body_lower = body_str.lower()
   model_str = str(model_name or DEFAULT_GEMINI_MODEL).strip()
@@ -4635,7 +4381,6 @@ def format_friendly_gemini_error(
       return f"🔒 Falha de certificado SSL ao conectar à API Gemini ({detail}). Verifique a data/hora do sistema ou proxy/antivírus."
     return f"📡 Sem resposta do servidor Gemini ({detail or 'tempo limite esgotado ou falha de conexão'}). Verifique sua conexão com a internet."
   return f"⚠️ Não foi possível concluir a consulta na IA no modelo '{model_str}' (Código {http_code}). Tente novamente em instantes ou troque o modelo na Configuração do plugin."
-
 class GeminiOptimizerEngine:
   def __init__(
     self,
@@ -4663,7 +4408,6 @@ class GeminiOptimizerEngine:
     self.last_provider_used: str = self.provider
     self.last_model_used: str = self.model
     self.last_fallback_notice: str = ""
-
   @staticmethod
   def parse_json_object_from_text(raw_text: str) -> Dict[str, Any]:
     cleaned = str(raw_text or "").strip()
@@ -4683,7 +4427,6 @@ class GeminiOptimizerEngine:
     if not isinstance(parsed, dict):
       raise RuntimeError("AI response is not a valid JSON object.")
     return parsed
-
   @staticmethod
   def _normalize_openai_endpoint(raw_url: str, mode: str = "chat") -> str:
     raw = str(raw_url or "").strip().rstrip("/")
@@ -4700,7 +4443,6 @@ class GeminiOptimizerEngine:
     if raw.endswith("/models"):
       return raw[:-7] + "/chat/completions"
     return raw + ("/chat/completions" if raw.endswith("/v1") else "/v1/chat/completions")
-
   @staticmethod
   def _validate_ai_url(url: str, allow_custom_https: bool = False) -> str:
     parsed = urllib.parse.urlparse(url)
@@ -4714,7 +4456,6 @@ class GeminiOptimizerEngine:
     if not (is_cloud_https or is_local_lan):
       raise ValueError(f"Blocked non-allowlisted host: {host}")
     return host
-
   @classmethod
   def _https_json_request(
     cls,
@@ -4724,7 +4465,6 @@ class GeminiOptimizerEngine:
     timeout: int = 65,
     allow_custom_https: bool = False,
   ) -> Dict[str, Any]:
-    """Single allow-listed HTTPS JSON-only client for user-initiated AI API requests."""
     MAX_RESPONSE_BYTES = 8 * 1024 * 1024
     origin_host = cls._validate_ai_url(url, allow_custom_https=allow_custom_https)
     req_headers = dict(headers or {})
@@ -4732,14 +4472,12 @@ class GeminiOptimizerEngine:
     body = _jdumps(payload, ensure_ascii=False).encode("utf-8") if payload is not None else None
     method = "POST" if body is not None else "GET"
     req = urllib.request.Request(url, data=body, headers=req_headers, method=method)
-
     class _StrictRedirectHandler(urllib.request.HTTPRedirectHandler):
       def redirect_request(self, r, fp, code, msg, hdrs, newurl):
         new_host = cls._validate_ai_url(newurl, allow_custom_https=allow_custom_https)
         if new_host != origin_host:
           raise ValueError(f"Blocked cross-host redirect: {origin_host} -> {new_host}")
         return super().redirect_request(r, fp, code, msg, hdrs, newurl)
-
     ssl_ctx = ssl.create_default_context()
     opener = urllib.request.build_opener(_StrictRedirectHandler, urllib.request.HTTPSHandler(context=ssl_ctx))
     with opener.open(req, timeout=timeout) as resp:
@@ -4750,7 +4488,6 @@ class GeminiOptimizerEngine:
     if not isinstance(data, dict):
       raise ValueError("Expected JSON object response from AI endpoint")
     return data
-
   def _call_claude(
     self,
     api_key: str,
@@ -4803,7 +4540,6 @@ class GeminiOptimizerEngine:
       except (urllib.error.HTTPError, urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
         last_err = f"Anthropic Claude ({cur_model}): {exc}"
     raise RuntimeError(last_err or "Anthropic Claude request failed.")
-
   def _call_openai_or_qwen(
     self,
     provider: str,
@@ -4912,7 +4648,6 @@ class GeminiOptimizerEngine:
         except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
           last_err = f"Failed to connect to {prov_label} ({cur_model}): {exc}"
     raise RuntimeError(last_err or f"Could not complete request to {prov_label}.")
-
   def _try_cross_provider_fallback(
     self,
     primary_error: str,
@@ -4959,15 +4694,12 @@ class GeminiOptimizerEngine:
       except Exception:
         continue
     return None
-
   def _headers(self) -> Dict[str, str]:
     return {"Content-Type": "application/json", "Accept": "application/json", "x-goog-api-key": self.api_key}
-
   @staticmethod
   def is_modern_reasoning_model(model_id: str) -> bool:
     m = str(model_id or "").lower()
     return any(prefix in m for prefix in ["gemini-4", "gemini-3", "argon", "deep-research"])
-
   @classmethod
   def fetch_available_models(cls, api_key: str) -> List[Dict[str, str]]:
     api_key = str(api_key or "").strip()
@@ -4999,7 +4731,6 @@ class GeminiOptimizerEngine:
       return discovered
     except Exception:
       return SUPPORTED_GEMINI_MODELS
-
   @staticmethod
   def _extract_json_and_thought(candidates: List[Dict[str, Any]]) -> Tuple[Dict[str, Any], str]:
     if not candidates:
@@ -5035,7 +4766,6 @@ class GeminiOptimizerEngine:
     if not isinstance(parsed, dict):
       raise RuntimeError("AI response is not a valid JSON object.")
     return parsed, "\n".join(thought_chunks).strip()
-
   @staticmethod
   def _response_schema() -> Dict[str, Any]:
     return {
@@ -5054,7 +4784,6 @@ class GeminiOptimizerEngine:
       },
       "required": ["summary", "geometry_diagnosis", "parameters"],
     }
-
   def _generate_content(self, payload: Dict[str, Any], timeout: int = 65, context_kind: str = "optimization") -> Dict[str, Any]:
     candidate_models: List[str] = [self.model]
     if SharedConfigStore._memory_cache.get("auto_fallback_model", True):
@@ -5147,7 +4876,6 @@ class GeminiOptimizerEngine:
     report_code = 429 if primary_quota_body else last_http_code
     report_body = primary_quota_body if primary_quota_body else last_body
     raise RuntimeError(format_friendly_gemini_error(report_code, self.model, report_body, context_kind=context_kind, tried_models=tried_models))
-
   def run_visual_diagnosis(self, image_base64: str, mime_type: str, context_text: str) -> Dict[str, Any]:
     prov_label = AI_PROVIDER_CATALOG.get(self.provider, {}).get("label", self.provider.upper())
     if not self.api_key and self.provider not in ("ollama", "custom"):
@@ -5189,7 +4917,6 @@ class GeminiOptimizerEngine:
     if self.last_fallback_notice:
       parsed["fallback_notice"] = self.last_fallback_notice
     return parsed
-
   def run_optimization(
     self,
     geometry_info: Dict[str, Any],
@@ -5315,7 +5042,6 @@ class GeminiOptimizerEngine:
         break
     if not ortho_b64 and isinstance(geometry_info.get("ortho_preview_b64"), str):
       ortho_b64 = geometry_info["ortho_preview_b64"]
-
     user_parts: List[Dict[str, Any]] = []
     if ortho_b64:
       user_parts.append({"inline_data": {"mime_type": "image/png", "data": ortho_b64}})
@@ -5408,7 +5134,6 @@ class GeminiOptimizerEngine:
       baseline["ai_error"] = str(exc)
       baseline["summary"] = "[Fallback Local] " + baseline["summary"]
       return baseline
-
 class PresetManager:
   BACKUP_SUFFIX = ".gemini_bak"
   STABLE_SUFFIX = "Gemini_Ativo"
@@ -5416,7 +5141,6 @@ class PresetManager:
   _bundle_version_counter = 1
   _repair_last_run = 0.0  # FIX-10: throttle do repair de aceleração
   _last_live_undo_snapshot: Dict[str, Any] = {}
-
   @staticmethod
   def _serialize_live_val(val: Any) -> str:
     if isinstance(val, bool):
@@ -5428,7 +5152,6 @@ class PresetManager:
         return str(int(round(val)))
       return f"{val:.4f}".rstrip("0").rstrip(".")
     return str(val).strip()
-
   @staticmethod
   def _norm_compare_val(val: Any) -> str:
     sv = PresetManager._serialize_live_val(val).strip().lower()
@@ -5444,10 +5167,8 @@ class PresetManager:
       return f"{fv:.4f}".rstrip("0").rstrip(".") + suffix
     except Exception:
       return sv
-
   @classmethod
   def _filter_popup_conflict_keys(cls, sanitized: Dict[str, str], bundle: Any = None) -> Tuple[Dict[str, str], List[str]]:
-    """Evita combinações que disparam janelas modais de confirmação no OrcaSlicer."""
     out = dict(sanitized)
     skipped: List[str] = []
     spiral_on = cls._norm_compare_val(out.get("spiral_mode", "")) == "1"
@@ -5468,14 +5189,12 @@ class PresetManager:
           out.pop(k, None)
           skipped.append(f"{k} (support_off)")
     return out, skipped
-
   @classmethod
   def apply_live_memory(
     cls,
     sanitized: Dict[str, str],
     process_snapshot: Optional[Dict[str, Any]] = None,
   ) -> Tuple[bool, List[str], List[str], str]:
-    """Aplica parâmetros diretamente no perfil de processo ativo em memória via orca.host.preset.process."""
     if not orca or not hasattr(orca, "host") or not hasattr(orca.host, "preset"):
       return False, [], [], ""
     editor = getattr(orca.host.preset, "process", None)
@@ -5510,7 +5229,6 @@ class PresetManager:
           cur_v = None
       if cur_v is not None:
         before_map[k] = cls._serialize_live_val(cur_v)
-
     applied_keys: List[str] = []
     skipped_keys: List[str] = list(popup_skipped)
     target_name = str((process_snapshot or {}).get("preset_name", "") or "")
@@ -5543,10 +5261,8 @@ class PresetManager:
       "applied": applied_map,
     }
     return True, applied_keys, skipped_keys, target_name
-
   @classmethod
   def restore_live_memory_surgical(cls) -> Tuple[bool, str]:
-    """Undo cirúrgico: reverte apenas chaves não editadas manualmente pelo usuário depois da aplicação."""
     snap = cls._last_live_undo_snapshot
     if not snap or not snap.get("applied"):
       return False, ""
@@ -5615,9 +5331,7 @@ class PresetManager:
         f"[OK] Undone {restored_count} parameters live on the active preset."
       )
     return restored_count > 0, msg
-
   FORBIDDEN_USER_PROCESS_KEYS = ("type", "instantiation", "setting_id") + FILAMENT_ONLY_KEYS
-
   @staticmethod
   def _compute_orca_setting_id(vendor: str, ptype: str, name: str) -> str:
     alphabet = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
@@ -5628,18 +5342,15 @@ class PresetManager:
       num, rem = divmod(num, 62)
       chars.append(alphabet[rem])
     return "".join(reversed(chars))
-
   @staticmethod
   def resolve_active_user_roots(process_snapshot: Optional[Dict[str, Any]] = None) -> List[str]:
     roots: List[str] = []
-
     def add_root(candidate: str) -> None:
       if not candidate:
         return
       norm = os.path.normpath(candidate)
       if norm not in roots:
         roots.append(norm)
-
     if process_snapshot and process_snapshot.get("preset_file"):
       pf = os.path.normpath(str(process_snapshot["preset_file"]))
       parts = pf.split(os.sep)
@@ -5705,14 +5416,12 @@ class PresetManager:
     os.makedirs(os.path.join(default_root, "process"), exist_ok=True)
     add_root(default_root)
     return roots
-
   @classmethod
   def resolve_user_process_dir(cls, process_snapshot: Optional[Dict[str, Any]] = None) -> str:
     roots = cls.resolve_active_user_roots(process_snapshot)
     primary_proc_dir = os.path.join(roots[0], "process")
     os.makedirs(primary_proc_dir, exist_ok=True)
     return primary_proc_dir
-
   @staticmethod
   def _is_user_preset_file(path: str) -> bool:
     try:
@@ -5721,14 +5430,12 @@ class PresetManager:
       return is_orca_user_path(str(path)) and os.access(path, os.W_OK)
     except Exception:
       return False
-
   @staticmethod
   def _is_writable_preset_file(path: str) -> bool:
     try:
       return bool(path and os.path.isfile(path) and os.access(path, os.W_OK))
     except Exception:
       return False
-
   @classmethod
   def _format_params_for_target(
     cls,
@@ -5750,7 +5457,6 @@ class PresetManager:
       else:
         formatted[k] = sval
     return formatted
-
   @classmethod
   def _write_info_sidecar(cls, json_file_path: str, base_id: str = "GP004") -> str:
     info_path = os.path.splitext(json_file_path)[0] + ".info"
@@ -5802,7 +5508,6 @@ class PresetManager:
     except Exception:
       pass
     return info_path
-
   @classmethod
   def _find_fallback_system_process_on_disk(cls, printer_name: str = "", printer_model: str = "") -> Tuple[str, str, str]:
     data_dir = SharedConfigStore._get_orca_data_dir()
@@ -5843,9 +5548,7 @@ class PresetManager:
     except Exception:
       pass
     return best_tuple
-
   _base_process_cache = SimpleTTLCache(300.0)
-
   @classmethod
   def _load_full_base_process_dict(cls, base_process_file: str = "") -> Dict[str, Any]:
     ckey = f"base_proc::{base_process_file or 'default'}"
@@ -5916,7 +5619,6 @@ class PresetManager:
       merged["layer_height"] = "0.2"
     cls._base_process_cache.set(ckey, copy.deepcopy(merged))
     return merged
-
   @classmethod
   def _patch_preset_in_place(
     cls,
@@ -5984,7 +5686,6 @@ class PresetManager:
       json.dump(payload, f, indent=4, ensure_ascii=False)
     if is_user_file:
       cls._write_info_sidecar(preset_file, str((process_snapshot or {}).get("base_id") or "GP004"))
-
   @classmethod
   def _write_user_process_preset(
     cls,
@@ -6044,7 +5745,6 @@ class PresetManager:
     with open(file_path, "w", encoding="utf-8") as f:
       json.dump(payload, f, indent=4, ensure_ascii=False)
     cls._write_info_sidecar(file_path, base_id=base_id)
-
   @staticmethod
   def _is_preset_in_dropdown(preset_name: str) -> bool:
     if not (orca and hasattr(orca, "host") and preset_name):
@@ -6061,7 +5761,6 @@ class PresetManager:
     except Exception:
       pass
     return False
-
   @classmethod
   def _reload_bundle(
     cls,
@@ -6258,7 +5957,6 @@ class PresetManager:
         except Exception:
           pass
     return reloaded, cls._is_preset_in_dropdown(clean_name), diag_errors
-
   @staticmethod
   def _current_process_name() -> str:
     try:
@@ -6270,10 +5968,8 @@ class PresetManager:
       return str(bundle.current_process_preset().name)
     except Exception:
       return ""
-
   @classmethod
   def repair_all_saved_presets_acceleration(cls, printer_info: Dict[str, Any], process_snapshot: Optional[Dict[str, Any]] = None, ttl_s: float = 60.0) -> int:
-    """FIX-10: throttle de 60s + backup .gemini_bak no primeiro toque de cada arquivo."""
     now = time.time()
     if now - cls._repair_last_run < ttl_s:
       return 0
@@ -6282,7 +5978,6 @@ class PresetManager:
     try:
       limits = read_machine_limits(printer_info or {})
       ext_limit = safe_float(limits.get("extruding_accel_limit"), 0.0)
-      # Never clamp presets when no explicit hardware limit was read from JSON or manual override
       if ext_limit <= 0:
         return 0
       max_acc_int = int(round(ext_limit))
@@ -6306,7 +6001,6 @@ class PresetManager:
       for sdir in scan_dirs:
         try:
           for fn in os.listdir(sdir):
-            # ONLY touch plugin-owned Gemini_Ativo presets; NEVER overwrite user presets or .gemini_bak backups!
             if not (fn.endswith(".json") and cls.STABLE_SUFFIX.lower() in fn.lower()):
               continue
             fpath = os.path.join(sdir, fn)
@@ -6352,7 +6046,6 @@ class PresetManager:
     except Exception:
       pass
     return repaired_count
-
   @classmethod
   def _verify_applied(cls, params: Dict[str, str], before_snapshot: Optional[Dict[str, Any]] = None) -> Optional[bool]:
     if not (orca and hasattr(orca, "host")):
@@ -6388,7 +6081,6 @@ class PresetManager:
       return True if checked > 0 else False
     except Exception:
       return None
-
   @classmethod
   def restore_backup(cls, process_snapshot: Optional[Dict[str, Any]] = None) -> Tuple[bool, str]:  # IMP-05
     if cls._last_live_undo_snapshot:
@@ -6434,7 +6126,6 @@ class PresetManager:
       return False, _L("Nenhum backup .gemini_bak encontrado para o preset ativo.", "No .gemini_bak backup found for the active preset.")
     cls._reload_bundle(str(process_snapshot.get("bundle_id", "") or ""))
     return True, _L(f"Preset restaurado do backup: {', '.join(restored_files)}.", f"Preset restored from backup: {', '.join(restored_files)}.")
-
   @classmethod
   def apply_direct(
     cls,
@@ -6691,10 +6382,7 @@ class PresetManager:
       "name": raw_base_name if is_user_active else clean_name,
       "applied_params": sanitized,
     }
-
 class RecipeLibrary:
-  """Biblioteca de 'Receitas de 1 Clique' (cenários salvos + 3 padrões)."""
-
   DEFAULT_RECIPES: List[Dict[str, Any]] = [
     {
       "id": "builtin_miniature_fine",
@@ -6736,12 +6424,10 @@ class RecipeLibrary:
       },
     },
   ]
-
   @classmethod
   def _path(cls) -> Optional[str]:
     d = BenchMemory._dir()
     return os.path.join(d, RECIPES_FILE) if d else None
-
   @classmethod
   def load_user_recipes(cls) -> List[Dict[str, Any]]:
     cached = _recipes_ttl_cache.get("user_recipes")
@@ -6759,11 +6445,9 @@ class RecipeLibrary:
       except Exception:
         pass
     return []
-
   @classmethod
   def list_all(cls) -> List[Dict[str, Any]]:
     return list(cls.DEFAULT_RECIPES) + cls.load_user_recipes()
-
   @classmethod
   def save_recipe(cls, name: str, params: Dict[str, Any], description: str = "") -> List[Dict[str, Any]]:
     clean_name = str(name or "").strip()[:60]
@@ -6790,7 +6474,6 @@ class RecipeLibrary:
       except Exception:
         pass
     return cls.list_all()
-
   @classmethod
   def delete_recipe(cls, recipe_id: str) -> List[Dict[str, Any]]:
     rid = str(recipe_id or "").strip()
@@ -6805,10 +6488,7 @@ class RecipeLibrary:
       except Exception:
         pass
     return cls.list_all()
-
 class MemoryBundleManager:
-  """Exportação e importação unificada (com verificação de integridade SHA-256) de BenchMemory + OutcomeMemory + RecipeLibrary + SessionState."""
-
   @classmethod
   def export_bundle(cls) -> Dict[str, Any]:
     payload = {
@@ -6821,7 +6501,6 @@ class MemoryBundleManager:
     }
     canonical = json.dumps(payload, sort_keys=True, ensure_ascii=False)
     return {"bundle": payload, "sha256": hashlib_sha256(canonical)}
-
   @classmethod
   def import_bundle(cls, raw_text: str) -> Tuple[bool, str]:
     try:
@@ -6870,20 +6549,11 @@ class MemoryBundleManager:
     if not counts:
       return False, _L("Nenhum dado válido encontrado no arquivo.", "No valid data (bench_memory, outcomes, or user_recipes) found in file.")
     return True, _L(f"✅ Backup importado: {', '.join(counts)}!", f"✅ Unified backup imported: {', '.join(counts)}!")
-
 SLICING_CONFIG_UI_HTML = r"""<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<style>
-body{background:var(--orca-bg,#f8fafc);color:var(--orca-fg,#0f172a);font-family:var(--orca-font,system-ui,sans-serif);padding:14px;font-size:12.5px;line-height:1.45;}h3{margin:0 0 10px 0;font-size:14.5px;display:flex;align-items:center;justify-content:space-between;}.card{background:#ffffff;border:1px solid #cbd5e1;border-radius:7px;padding:12px;margin-bottom:10px;}.sec-title{font-size:11px;font-weight:800;text-transform:uppercase;letter-spacing:0.4px;color:#059669;margin-bottom:8px;}label{display:block;font-size:11.5px;font-weight:600;margin-bottom:4px;color:#334155;}.chk{display:flex;align-items:center;gap:7px;margin-bottom:8px;cursor:pointer;font-weight:600;}.row-2{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:6px;}input[type="number"]{width:100%;padding:6px 8px;border:1px solid #94a3b8;border-radius:5px;font-size:12px;box-sizing:border-box;}.save-btn{width:100%;background:#059669;color:#ffffff;border:none;border-radius:6px;padding:9px;font-size:12.5px;font-weight:700;cursor:pointer;}.save-btn:hover{background:#047857;}.msg{display:none;margin-top:8px;padding:7px 10px;border-radius:5px;background:#ecfdf5;border:1px solid #10b981;color:#065f46;font-weight:700;font-size:11.5px;}.hint{font-size:11px;color:#64748b;margin-top:4px;}@media (prefers-color-scheme:dark){body{background:#181b20;color:#e5e7eb;}.card{background:#22262f;border-color:#323846;color:#e5e7eb;}.sec-title{color:#34d399;}label{color:#cbd5e1;}input[type="number"]{background:#14171c;border-color:#3a4152;color:#f3f4f6;}.msg{background:#064e3b;color:#d1fae5;border-color:#10b981;}.hint{color:#94a3b8;}}
-*{box-sizing:border-box}
-.row-2>*,.row-3>*,.key-row input,select{min-width:0;max-width:100%}
-label,.hint,.section-title{font-size:12px}
-@media(max-width:540px){.row-3{grid-template-columns:1fr}}
-@media(max-width:520px){.row-2{grid-template-columns:1fr}}
-@media(prefers-color-scheme:dark){html{color-scheme:dark}.chk-label,.toggle-btn{color:#e5e7eb}.toggle-btn{background:#293544}}
-</style>
+<style>body{background:var(--orca-bg,#f8fafc);color:var(--orca-fg,#0f172a);font-family:var(--orca-font,system-ui,sans-serif);padding:14px;font-size:12.5px;line-height:1.45;}h3{margin:0 0 10px 0;font-size:14.5px;display:flex;align-items:center;justify-content:space-between;}.card{background:#ffffff;border:1px solid #cbd5e1;border-radius:7px;padding:12px;margin-bottom:10px;}.sec-title{font-size:11px;font-weight:800;text-transform:uppercase;letter-spacing:0.4px;color:#059669;margin-bottom:8px;}label{display:block;font-size:11.5px;font-weight:600;margin-bottom:4px;color:#334155;}.chk{display:flex;align-items:center;gap:7px;margin-bottom:8px;cursor:pointer;font-weight:600;}.row-2{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:6px;}input[type="number"]{width:100%;padding:6px 8px;border:1px solid #94a3b8;border-radius:5px;font-size:12px;box-sizing:border-box;}.save-btn{width:100%;background:#059669;color:#ffffff;border:none;border-radius:6px;padding:9px;font-size:12.5px;font-weight:700;cursor:pointer;}.save-btn:hover{background:#047857;}.msg{display:none;margin-top:8px;padding:7px 10px;border-radius:5px;background:#ecfdf5;border:1px solid #10b981;color:#065f46;font-weight:700;font-size:11.5px;}.hint{font-size:11px;color:#64748b;margin-top:4px;}@media (prefers-color-scheme:dark){body{background:#181b20;color:#e5e7eb;}.card{background:#22262f;border-color:#323846;color:#e5e7eb;}.sec-title{color:#34d399;}label{color:#cbd5e1;}input[type="number"]{background:#14171c;border-color:#3a4152;color:#f3f4f6;}.msg{background:#064e3b;color:#d1fae5;border-color:#10b981;}.hint{color:#94a3b8;}}*{box-sizing:border-box}.row-2>*,.row-3>*,.key-row input,select{min-width:0;max-width:100%}label,.hint,.section-title{font-size:12px}@media(max-width:540px){.row-3{grid-template-columns:1fr}}@media(max-width:520px){.row-2{grid-template-columns:1fr}}@media(prefers-color-scheme:dark){html{color-scheme:dark}.chk-label,.toggle-btn{color:#e5e7eb}.toggle-btn{background:#293544}}</style>
 </head>
 <body>
 <h3><span>🎯 Orca AI Telemetry &amp; G-code Auditor</span><span style="font-size:11px; font-weight:700; color:#10b981;">v__PLUGIN_VERSION__</span></h3>
@@ -6950,672 +6620,13 @@ loadSpConfig();
 </script>
 </body>
 </html>"""
-
-CONFIG_UI_HTML = r"""<!DOCTYPE html>
-<html lang="pt-BR">
-<head>
-<meta charset="UTF-8">
-<style>
-body { background: var(--orca-bg, #f8fafc); color: var(--orca-fg, #0f172a); font-family: var(--orca-font, system-ui, sans-serif); padding: 14px; font-size: 12.5px; line-height: 1.45; }
-h3 { margin: 0 0 10px 0; font-size: 15px; display: flex; align-items: center; justify-content: space-between; color: #0f172a; }
-.section-card { background: #ffffff; color: #0f172a; border: 1px solid #cbd5e1; border-radius: 7px; padding: 10px 12px; margin-bottom: 10px; box-shadow: 0 1px 2px rgba(15,23,42,0.04); }
-.section-title { font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.5px; color: #047857; margin-bottom: 8px; }
-label { display: block; margin-bottom: 4px; color: #334155; font-weight: 600; font-size: 11px; }
-input[type="password"], input[type="text"], input[type="number"], select, textarea { width: 100%; padding: 7px 9px; margin-bottom: 9px; background: #ffffff; border: 1px solid #94a3b8; color: #0f172a; font-weight: 500; border-radius: 5px; font-size: 12px; box-sizing: border-box; }
-.row-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-.row-3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; }
-.key-row { display: flex; gap: 6px; align-items: stretch; margin-bottom: 9px; }
-.key-row input { margin-bottom: 0; flex: 1; }
-.toggle-btn { background: #f1f5f9; border: 1px solid #94a3b8; color: #0f172a; font-weight: 600; padding: 0 10px; border-radius: 5px; cursor: pointer; font-size: 11px; }
-.chk-label { display: flex; align-items: center; gap: 7px; cursor: pointer; color: #0f172a; font-weight: 500; font-size: 11.5px; margin-bottom: 6px; }
-.chk-label input { width: auto; margin: 0; }
-button.save-btn { width: 100%; background: linear-gradient(135deg, #1d4ed8 0%, #047857 100%); color: #ffffff; border: none; padding: 10px 14px; border-radius: 6px; font-weight: 700; font-size: 13px; cursor: pointer; }
-.msg { margin-top: 8px; padding: 8px 10px; border-radius: 5px; font-size: 12px; font-weight: 600; background: #d1fae5; border: 1.5px solid #059669; color: #064e3b; display: none; }
-.status { margin-bottom: 10px; padding: 8px 10px; border-radius: 6px; font-size: 12px; font-weight: 600; border: 1.5px solid #cbd5e1; line-height: 1.4; }
-.status.ok { color: #064e3b; border-color: #059669; background: #ecfdf5; }
-.status.warn { color: #78350f; border-color: #d97706; background: #fffbeb; }
-.hint { font-size: 10.5px; color: #475569; margin-top: -4px; margin-bottom: 6px; }
-
-@media (prefers-color-scheme: dark) {
-    body { background: #181b20; color: #e5e7eb; }
-    h3 { color: #f3f4f6; }
-    .section-card { background: #22262f; color: #e5e7eb; border-color: #323846; }
-    .section-title { color: #34d399; }
-    label { color: #cbd5e1; }
-    input[type="password"], input[type="text"], input[type="number"], select, textarea {
-        background: #14171c; border-color: #3a4152; color: #f3f4f6;
-    }
-    .status.ok { background: #064e3b; color: #d1fae5; border-color: #10b981; }
-    .status.warn { background: #451a03; color: #fef3c7; border-color: #d97706; }
-    .hint { color: #94a3b8; }
-    .local-ai-box { background: #1a1e26 !important; border-color: #475569 !important; color: #e5e7eb; }
-    .toggle-btn { background: #2d3340; border-color: #475569; color: #e5e7eb; }
-}
-</style>
-</head>
-<body>
-<h3><span id="cfgHdrTitle">⚙️ Configuração Única — Orca AI Optimizer Pro (Multi-IA)</span><span style="font-size:11px; font-weight:700; color:#047857;">v__PLUGIN_VERSION__</span></h3>
-<div id="keyStatus" class="status warn">Status da configuração: carregando...</div>
-<div class="section-card">
-<div class="section-title" id="cfgSec1">1. 🤖 Provedor de Inteligência Artificial & Cofre de Chaves</div>
-<div class="row-2">
-<div>
-<label id="cfgLblProv">Provedor de IA Ativo:</label>
-<select id="cfgProvider">
-<option value="gemini">Google Gemini (Gratuito / Pago)</option>
-<option value="openai">OpenAI — ChatGPT (GPT-4o / o3-mini)</option>
-<option value="qwen">Alibaba Qwen IA (Qwen-Plus / Qwen-Max / VL)</option>
-<option value="claude">Anthropic Claude (Sonnet 4.5 / 3.7 / Haiku)</option>
-<option value="ollama">Local AI: Ollama / llama.cpp / LM Studio (Offline)</option>
-<option value="custom">Custom OpenAI-Compatible / Proxy (Copilot CLI / OpenRouter)</option>
-<option value="grok">xAI Grok (Grok 3 / Grok 4 / Vision)</option>
-            </select>
-</div>
-<div>
-<label id="cfgLblThink">Profundidade de Raciocínio:</label>
-<select id="cfgThinking">
-<option value="high">High (Máximo Raciocínio)</option>
-<option value="medium">Medium (Equilibrado)</option>
-<option value="low">Low (Rápido)</option>
-            </select>
-</div>
-</div>
-<label id="lblProviderKey">Chave de API do Provedor Selecionado:</label>
-<div class="key-row">
-<input type="password" id="cfgKey" placeholder="Cole a chave de API do provedor selecionado">
-<button type="button" class="toggle-btn" id="btnToggleKey" title="Mostrar ou ocultar chave">👁️</button>
-</div>
-<div class="hint" id="vaultHint">Cofre Multi-IA ativo: você pode salvar uma chave para cada provedor (Gemini, ChatGPT e Qwen) sem perder as anteriores ao alternar.</div>
-<div id="localAiUrlBox" class="local-ai-box" style="display:none; margin-top:6px; padding:8px; border:1px dashed #94a3b8; border-radius:6px; background:#f8fafc;">
-<label id="cfgLblLocalUrl" style="margin-bottom:3px;">🔌 OpenAI-Compatible Endpoint (Bare /v1 or full /chat/completions):</label>
-<input type="text" id="cfgLocalUrl" value="http://localhost:3001/v1" placeholder="http://localhost:3001/v1 or https://openrouter.ai/api/v1" style="margin-bottom:5px;">
-<div style="display:flex; gap:5px; flex-wrap:wrap; margin-bottom:4px;">
-<button type="button" class="toggle-btn" id="btnPreCopilot" style="font-size:10.5px; padding:3px 7px;">GitHub Copilot CLI (:3001)</button>
-<button type="button" class="toggle-btn" id="btnPreOllama" style="font-size:10.5px; padding:3px 7px;">Ollama (:11434)</button>
-<button type="button" class="toggle-btn" id="btnPreLlamaCpp" style="font-size:10.5px; padding:3px 7px;">llama.cpp (:8080)</button>
-<button type="button" class="toggle-btn" id="btnPreLmStudio" style="font-size:10.5px; padding:3px 7px;">LM Studio (:1234)</button>
-<button type="button" class="toggle-btn" id="btnTestLocal" style="font-size:10.5px; padding:3px 8px; background:#047857; color:#fff; border-color:#047857;">🔌 Test &amp; Load Models</button>
-</div>
-<div class="hint" id="cfgLocalHint">Supports GitHub Copilot CLI proxy, Ollama, llama.cpp, LM Studio, LiteLLM &amp; HTTPS OpenAI-compatible endpoints. API key is optional.</div>
-<div id="localProbeMsg" style="font-size:11px; font-weight:600; margin-top:3px;"></div>
-</div>
-<div class="row-2">
-<div>
-<label id="cfgLblModel">Modelo Principal do Provedor:</label>
-<select id="cfgModel"></select>
-</div>
-<div>
-<label id="cfgLblCModel">Modelo customizado (opcional):</label>
-<input type="text" id="cfgCustomModel" placeholder="Ex: gemini-3.8-flash, gpt-4o, qwen-max">
-</div>
-</div>
-<label class="chk-label">
-<input type="checkbox" id="cfgAutoFallback" checked>
-<span id="cfgLblFb">Fallback Automático Multi-Modelo e Multi-Provedor se a cota acabar (HTTP 429)</span>
-</label>
-<label class="chk-label" style="margin-top:6px;">
-<input type="checkbox" id="cfgMemoryOnlyKeys">
-<span id="cfgLblMemOnly">🔒 Manter chaves somente nesta sessão (não gravar chaves de API em disco)</span>
-</label>
-</div>
-<div class="section-card">
-<div class="section-title" id="cfgSec2">2. 🖥️ Onde Utilizar o Plugin no OrcaSlicer</div>
-<label id="cfgLblActiveMode">Choose how Optimizer stays active:</label>
-<label id="cfgLblLang">🌐 Idioma / Language:</label>
-<select id="cfgUiLanguage">
-<option value="auto">Auto (Detect from OS / Browser)</option>
-<option value="en">🇺🇸 English</option>
-<option value="pt_BR">🇧🇷 Português (Brasil)</option>
-<option value="es">🇪🇸 Español</option>
-<option value="fr">🇫🇷 Français</option>
-<option value="de">🇩🇪 Deutsch</option>
-<option value="it">🇮🇹 Italiano</option>
-<option value="zh_CN">🇨🇳 简体中文</option>
-<option value="zh_TW">🇹🇼 繁體中文</option>
-<option value="ja">🇯🇵 日本語</option>
-<option value="ko">🇰🇷 한국어</option>
-<option value="ru">🇷🇺 Русский</option>
-<option value="pl">🇵🇱 Polski</option>
-<option value="cs">🇨🇿 Čeština</option>
-<option value="nl">🇳🇱 Nederlands</option>
-<option value="tr">🇹🇷 Türkçe</option>
-<option value="hu">🇭🇺 Magyar</option>
-<option value="uk">🇺🇦 Українська</option>
-<option value="sv">🇸🇪 Svenska</option>
-<option value="ro">🇷🇴 Română</option>
-<option value="vi">🇻🇳 Tiếng Việt</option>
-<option value="th">🇹🇭 ไทย</option>
-<option value="id">🇮🇩 Bahasa Indonesia</option>
-<option value="ca">🇪🇸 Català</option>
-    </select>
-<label id="cfgLblMode">Modo de Abertura no OrcaSlicer:</label>
-<select id="cfgUiAccessMode">
-<option value="dock">Barra Lateral (abre automaticamente na aba Preparar/Visualizar)</option>
-<option value="page">Botão Superior (aba "Orca AI Optimizer Pro" na barra superior)</option>
-    </select>
-<div class="hint">Ao escolher Barra Lateral, ela é aberta automaticamente junto com a aba Preparar e o botão da barra superior é ocultado. Trocar para Botão Superior exige reiniciar o OrcaSlicer (o plugin avisará).</div>
-</div>
-<div class="section-card">
-<div class="section-title" id="cfgSec3">3. 🛠️ Padrões de Engenharia, Gravação e Segurança da Máquina</div>
-<label id="cfgLblGoals">Objetivos de Engenharia pré-selecionados por padrão ao abrir:</label>
-<select id="cfgDefaultGoals">
-<option value="Auto-Adaptativo por Geometria (Sem Viés)">Auto-Adaptativo por Geometria 3D (Sem Viés — Recomendado)</option>
-<option value="Acabamento Impecável + Ultra Resistência + Suportes Cirúrgicos">Acabamento + Resistência + Suportes</option>
-<option value="Acabamento Impecável + Ultra Resistência">Acabamento + Resistência</option>
-<option value="Acabamento Impecável + Ultra Resistência + Suportes Cirúrgicos + Purga AMS">Combo Completo (+ Purga AMS)</option>
-<option value="Acabamento Impecável">Somente Acabamento Impecável</option>
-<option value="Ultra Resistência">Somente Ultra Resistência</option>
-<option value="Balanço Rápido">Balanço Rápido (Produtividade)</option>
-    </select>
-<label id="cfgLblMargin">Margem de Segurança sobre os Limites de Velocidade/Aceleração do JSON da Impressora:</label>
-<select id="cfgSafetyMargin">
-<option value="100">100% — Limite exato do fabricante lido do JSON (Padrão)</option>
-<option value="90">90% — Conservador (menor vibração e desgaste)</option>
-<option value="80">80% — Modo Silencioso / Máxima Estabilidade Mecânica</option>
-    </select>
-<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:6px;">
-<div>
-<label id="cfgLblCustomSpd" style="margin-top:0;">Custom Max XY Speed (mm/s, 0 = Auto JSON):</label>
-<input type="number" id="cfgCustomMaxSpeed" min="0" max="2000" step="10" value="0" placeholder="0 = Auto">
-</div>
-<div>
-<label id="cfgLblCustomAcc" style="margin-top:0;">Custom Max XY Accel (mm/s², 0 = Auto JSON):</label>
-<input type="number" id="cfgCustomMaxAccel" min="0" max="50000" step="250" value="0" placeholder="0 = Auto">
-</div>
-</div>
-<label id="cfgLblApplyMode" style="margin-top:6px;">⚡ Apply Mode (how settings are applied to OrcaSlicer):</label>
-<select id="cfgApplyMode">
-<option value="live_memory">Edit Active Profile Live in Memory (Recommended — 1-click Undo, save via disk icon)</option>
-<option value="new_profile">Create Separate '_Gemini_Ativo' Profile on Disk (Classic v2.0 mode)</option>
-    </select>
-<label class="chk-label" style="margin-top:4px;">
-<input type="checkbox" id="cfgForcePatch" checked>
-<span id="cfgLblForce">Gravar alterações também direto no arquivo do perfil ativo (com backup automático .gemini_bak)</span>
-</label>
-<label class="chk-label">
-<input type="checkbox" id="cfgAutoApplyAi">
-<span id="cfgLblAutoAi">Aplicar automaticamente nas configurações também ao usar o botão "⚡ Somente IA"</span>
-</label>
-</div>
-
-<button class="save-btn" id="btnSave">💾 Salvar Todas as Configurações</button>
-<div class="msg" id="savedMsg">✅ Configuração salva com sucesso!</div>
-<script>
-window.__INITIAL_PLUGIN_CONFIG__ = __INITIAL_CONFIG_JSON_PLACEHOLDER__;
-
-const PROVIDER_CATALOG = {
-    gemini: { label: "Google Gemini", placeholder: "Cole sua chave Google AI Studio (AIza...)", models: [
-        { id: "gemini-3.8-flash", label: "gemini-3.8-flash (Recomendado — Gratuito)" },
-        { id: "gemini-3.6-flash", label: "gemini-3.6-flash (Gratuito no Free Tier)" },
-        { id: "gemini-3.5-flash-lite", label: "gemini-3.5-flash-lite (Gratuito no Free Tier)" },
-        { id: "gemini-3.1-flash-lite", label: "gemini-3.1-flash-lite (Gratuito no Free Tier)" },
-        { id: "gemini-4-argon", label: "gemini-4-argon (Flagship Máximo)" },
-        { id: "gemini-2.5-pro", label: "gemini-2.5-pro" },
-        { id: "gemini-2.5-flash", label: "gemini-2.5-flash" }
-    ]},
-    openai: { label: "OpenAI (ChatGPT)", placeholder: "Cole sua chave OpenAI (sk-...)", models: [
-        { id: "gpt-4o", label: "gpt-4o (Recomendado — Visão + Engenharia)" },
-        { id: "gpt-4o-mini", label: "gpt-4o-mini (Rápido, Econômico e Visão)" },
-        { id: "gpt-4.1", label: "gpt-4.1 (Alta Precisão Técnica)" },
-        { id: "gpt-4.1-mini", label: "gpt-4.1-mini (Equilibrado)" },
-        { id: "o3-mini", label: "o3-mini (Raciocínio Profundo STEM)" }
-    ]},
-    qwen: { label: "Alibaba Qwen IA", placeholder: "Cole sua chave Alibaba DashScope (sk-...)", models: [
-        { id: "qwen-plus", label: "qwen-plus (Recomendado — Equilíbrio Ideal)" },
-        { id: "qwen-max", label: "qwen-max (Máxima Capacidade de Engenharia)" },
-        { id: "qwen-turbo", label: "qwen-turbo (Ultra Rápido)" },
-        { id: "qwen-vl-max", label: "qwen-vl-max (Multimodal / Diagnóstico por Foto)" },
-        { id: "qwen2.5-72b-instruct", label: "qwen2.5-72b-instruct" }
-    ]},
-    grok: { label: "xAI Grok", placeholder: "Paste your xAI Grok API key (xai-...)", models: [
-        { id: "grok-3", label: "grok-3 (Recommended Flagship)" },
-        { id: "grok-3-mini", label: "grok-3-mini (Fast STEM Reasoning)" },
-        { id: "grok-2-vision-1212", label: "grok-2-vision-1212 (Multimodal / Vision)" },
-        { id: "grok-4", label: "grok-4 (Latest Flagship)" }
-    ]},
-    claude: { label: "Anthropic Claude", placeholder: "Paste your Anthropic API key (sk-ant-...)", models: [
-        { id: "claude-sonnet-4-5-20250929", label: "claude-sonnet-4-5 (Recommended / Vision)" },
-        { id: "claude-3-7-sonnet-latest", label: "claude-3-7-sonnet-latest (Engineering)" },
-        { id: "claude-3-5-haiku-latest", label: "claude-3-5-haiku-latest (Fast)" }
-    ]},
-    ollama: { label: "Ollama (Local Offline)", placeholder: "No key needed — runs locally at 127.0.0.1:11434", models: [
-        { id: "llama3.2", label: "llama3.2 (Local / Free)" },
-        { id: "qwen2.5:14b", label: "qwen2.5:14b (Local Engineering)" },
-        { id: "deepseek-r1:8b", label: "deepseek-r1:8b (Local Reasoning)" },
-        { id: "llama3.2-vision", label: "llama3.2-vision (Local Vision)" },
-        { id: "llava", label: "llava (Local Photo Vision)" }
-    ]},
-    custom: { label: "Custom OpenAI / Proxy", placeholder: "Optional API key (leave blank for local proxy)", models: [
-        { id: "auto", label: "auto (Proxy / Router Default)" },
-        { id: "gpt-4o", label: "gpt-4o (OpenAI-Compatible)" },
-        { id: "claude-sonnet-4-5", label: "claude-sonnet-4-5 (Copilot / Proxy)" }
-    ]}
-};
-
-let apiKeysByProvider = { gemini: "", openai: "", qwen: "", grok: "", claude: "", ollama: "local", custom: "" };
-let modelsByProvider = { gemini: "gemini-3.8-flash", openai: "gpt-4o", qwen: "qwen-plus", grok: "grok-3", claude: "claude-sonnet-4-5-20250929", ollama: "llama3.2", custom: "auto" };
-let savedLocalUrl = "http://127.0.0.1:11434/v1/chat/completions";
-let savedCustomUrl = "http://localhost:3001/v1";
-let activeProvider = "gemini";
-
-function normalizeMode(raw) {
-    const m = String(raw || "").trim().toLowerCase();
-    if (m === "page" || m === "page_only" || m === "top") return "page";
-    return "dock";
-}
-function maskKey(k) {
-    const s = String(k || "").trim();
-    if (s.length <= 8) return "";
-    return s.slice(0, 4) + "..." + s.slice(-4);
-}
-function populateModelsDropdown(prov, selectedModel) {
-    const sel = document.getElementById("cfgModel");
-    sel.textContent = "";
-    const meta = PROVIDER_CATALOG[prov] || PROVIDER_CATALOG.gemini;
-    meta.models.forEach(m => {
-        const opt = document.createElement("option");
-        opt.value = m.id;
-        opt.textContent = m.label;
-        sel.appendChild(opt);
-    });
-    const target = selectedModel || modelsByProvider[prov] || meta.models[0].id;
-    const exists = meta.models.some(m => m.id === target);
-    if (exists) {
-        sel.value = target;
-        document.getElementById("cfgCustomModel").value = "";
-    } else {
-        sel.value = meta.models[0].id;
-        document.getElementById("cfgCustomModel").value = target;
-    }
-}
-function syncCurrentProviderInputsToMemory() {
-    const typedKey = document.getElementById("cfgKey").value.trim();
-    if (typedKey && typedKey !== "__KEEP__") apiKeysByProvider[activeProvider] = typedKey;
-    const customM = document.getElementById("cfgCustomModel").value.trim();
-    const selM = document.getElementById("cfgModel").value;
-    if (customM || selM) modelsByProvider[activeProvider] = customM || selM;
-}
-function onProviderSwitch() {
-    syncCurrentProviderInputsToMemory();
-    const newProv = document.getElementById("cfgProvider").value;
-    if (!PROVIDER_CATALOG[newProv]) return;
-    activeProvider = newProv;
-    const meta = PROVIDER_CATALOG[activeProvider];
-    document.getElementById("lblProviderKey").textContent = "Chave de API — " + meta.label + ":";
-    document.getElementById("cfgKey").placeholder = meta.placeholder;
-    document.getElementById("cfgKey").value = apiKeysByProvider[activeProvider] || "";
-    populateModelsDropdown(activeProvider, modelsByProvider[activeProvider]);
-    updateKeyStatus();
-}
-function updateKeyStatus() {
-    const box = document.getElementById("keyStatus");
-    const typedKey = document.getElementById("cfgKey").value.trim();
-    const curKey = (typedKey && typedKey !== "__KEEP__") ? typedKey : (apiKeysByProvider[activeProvider] || "");
-    const meta = PROVIDER_CATALOG[activeProvider] || PROVIDER_CATALOG.gemini;
-    const uiMode = document.getElementById("cfgUiAccessMode").value;
-    const modeLabel = (uiMode === "page") ? "Top Tab" : "Dock Sidebar";
-    const keyInput = document.getElementById("cfgKey");
-    const isKeyOptional = (activeProvider === "ollama" || activeProvider === "custom");
-    if (document.documentElement.lang === "en") {
-        keyInput.placeholder = isKeyOptional ? "Optional API key (leave blank if not needed)" : "Enter your " + meta.label + " API key";
-        box.className = curKey || isKeyOptional ? "status ok" : "status warn";
-        const status = activeProvider === "custom" ? (curKey ? "Custom Proxy · Key " + maskKey(curKey) : "Custom Proxy (No key)") : activeProvider === "ollama" ? "Local model" : curKey ? "Key " + maskKey(curKey) : "Enter an API key below";
-        box.textContent = meta.label + " · " + status + " · " + modeLabel;
-        return;
-    }
-    keyInput.placeholder = meta.placeholder;
-    const savedList = [];
-    Object.keys(PROVIDER_CATALOG).forEach(p => {
-        const k = (p === activeProvider && typedKey && typedKey !== "__KEEP__") ? typedKey : apiKeysByProvider[p];
-        if (k || p === "ollama" || p === "custom") savedList.push(PROVIDER_CATALOG[p].label);
-    });
-    if (isKeyOptional) {
-        box.className = "status ok";
-        box.textContent = "✔ " + meta.label + " ativo (" + (curKey ? "Key " + maskKey(curKey) : "chave opcional") + ") · Modo: " + modeLabel + ".";
-    } else if (curKey) {
-        box.className = "status ok";
-        box.textContent = "✔ " + meta.label + " ativo (" + maskKey(curKey) + ") · Modo: " + modeLabel + (savedList.length > 1 ? (" · Cofre: " + savedList.join(", ")) : "") + ".";
-    } else {
-        box.className = "status warn";
-        box.textContent = "⚠️ Nenhuma chave salva para " + meta.label + ". Cole sua chave acima · Modo: " + modeLabel + ".";
-    }
-}
-function buildConfigPayload() {
-    syncCurrentProviderInputsToMemory();
-    const prov = document.getElementById("cfgProvider").value || "gemini";
-    const activeM = modelsByProvider[prov] || PROVIDER_CATALOG[prov].models[0].id;
-    const activeK = apiKeysByProvider[prov] || "";
-    return {
-        ai_provider: prov,
-        api_key: activeK,
-        api_keys_by_provider: Object.assign({}, apiKeysByProvider),
-        models_by_provider: Object.assign({}, modelsByProvider),
-        model: activeM,
-        thinking_level: document.getElementById("cfgThinking").value,
-        auto_fallback_model: Boolean(document.getElementById("cfgAutoFallback").checked),
-        ui_language: (document.getElementById("cfgUiLanguage") ? document.getElementById("cfgUiLanguage").value : "auto"),
-        local_ai_base_url: (prov === "ollama" && document.getElementById("cfgLocalUrl")) ? (savedLocalUrl = document.getElementById("cfgLocalUrl").value.trim() || savedLocalUrl) : savedLocalUrl,
-        custom_openai_base_url: (prov === "custom" && document.getElementById("cfgLocalUrl")) ? (savedCustomUrl = document.getElementById("cfgLocalUrl").value.trim() || savedCustomUrl) : savedCustomUrl,
-        ui_access_mode: normalizeMode(document.getElementById("cfgUiAccessMode").value),
-        default_goal_modes: document.getElementById("cfgDefaultGoals").value,
-        machine_safety_margin_pct: parseInt(document.getElementById("cfgSafetyMargin").value || "100", 10),
-        custom_max_xy_speed: parseInt((document.getElementById("cfgCustomMaxSpeed") && document.getElementById("cfgCustomMaxSpeed").value) || "0", 10) || 0,
-        custom_max_xy_accel: parseInt((document.getElementById("cfgCustomMaxAccel") && document.getElementById("cfgCustomMaxAccel").value) || "0", 10) || 0,
-        apply_mode: (document.getElementById("cfgApplyMode") ? document.getElementById("cfgApplyMode").value : "live_memory"),
-        force_patch_active_file: Boolean(document.getElementById("cfgForcePatch").checked),
-        auto_apply_ai_only: Boolean(document.getElementById("cfgAutoApplyAi").checked),
-        updated_at: Date.now()
-    };
-}
-function persistConfigNow(showBanner) {
-    const payload = buildConfigPayload();
-    if (window.orca && typeof window.orca.saveConfig === "function") {
-        try { window.orca.saveConfig(payload); } catch (e) {}
-    }
-    if (window.orca && typeof window.orca.postMessage === "function") {
-        try { window.orca.postMessage(Object.assign({ type: "save_config", source: "config_ui" }, payload)); } catch (e) {}
-    }
-    updateKeyStatus();
-    if (showBanner) {
-        const m = document.getElementById("savedMsg");
-        m.style.display = "block";
-        setTimeout(() => { m.style.display = "none"; }, 4000);
-    }
-}
-document.getElementById("btnToggleKey").onclick = () => {
-    const inp = document.getElementById("cfgKey");
-    inp.type = (inp.type === "password") ? "text" : "password";
-};
-function initConfigUI() {
-    try {
-        const preloaded = (window.__INITIAL_PLUGIN_CONFIG__ && typeof window.__INITIAL_PLUGIN_CONFIG__ === "object") ? window.__INITIAL_PLUGIN_CONFIG__ : {};
-        let hostCfg = {};
-        if (window.orca && typeof window.orca.getConfig === "function") {
-            const raw = window.orca.getConfig();
-            hostCfg = (typeof raw === "string") ? JSON.parse(raw || "{}") : (raw || {});
-        }
-        const preUpd = Number(preloaded.updated_at || 0);
-        const hostUpd = Number(hostCfg.updated_at || 0);
-        const cfg = (hostUpd > preUpd) ? Object.assign({}, preloaded, hostCfg) : Object.assign({}, hostCfg, preloaded);
-        if (preloaded.api_keys_by_provider && typeof preloaded.api_keys_by_provider === "object") Object.assign(apiKeysByProvider, preloaded.api_keys_by_provider);
-        if (hostCfg.api_keys_by_provider && typeof hostCfg.api_keys_by_provider === "object") {
-            Object.keys(PROVIDER_CATALOG).forEach(p => {
-                const v = String(hostCfg.api_keys_by_provider[p] || "").trim();
-                if (v && v !== "__KEEP__") apiKeysByProvider[p] = v;
-            });
-        }
-        if (cfg.models_by_provider && typeof cfg.models_by_provider === "object") Object.assign(modelsByProvider, cfg.models_by_provider);
-        const realKey = (hostCfg.api_key && hostCfg.api_key !== "__KEEP__") ? String(hostCfg.api_key).trim() : ((preloaded.api_key && preloaded.api_key !== "__KEEP__") ? String(preloaded.api_key).trim() : "");
-        activeProvider = (cfg.ai_provider && PROVIDER_CATALOG[cfg.ai_provider]) ? cfg.ai_provider : "gemini";
-        if (realKey && !apiKeysByProvider[activeProvider]) apiKeysByProvider[activeProvider] = realKey;
-        if (cfg.model) modelsByProvider[activeProvider] = cfg.model;
-        document.getElementById("cfgProvider").value = activeProvider;
-        const meta = PROVIDER_CATALOG[activeProvider];
-        document.getElementById("lblProviderKey").textContent = "Chave de API — " + meta.label + ":";
-        document.getElementById("cfgKey").placeholder = meta.placeholder;
-        document.getElementById("cfgKey").value = apiKeysByProvider[activeProvider] || "";
-        populateModelsDropdown(activeProvider, modelsByProvider[activeProvider]);
-        if (cfg.thinking_level) document.getElementById("cfgThinking").value = cfg.thinking_level;
-        if (cfg.auto_fallback_model !== undefined) document.getElementById("cfgAutoFallback").checked = Boolean(cfg.auto_fallback_model);
-        if (cfg.ui_access_mode) document.getElementById("cfgUiAccessMode").value = normalizeMode(cfg.ui_access_mode);
-        if (cfg.default_goal_modes) {
-            const gSel = document.getElementById("cfgDefaultGoals");
-            if (Array.from(gSel.options).some(o => o.value === cfg.default_goal_modes)) gSel.value = cfg.default_goal_modes;
-        }
-        if (cfg.machine_safety_margin_pct) {
-            const sSel = document.getElementById("cfgSafetyMargin");
-            const sVal = String(cfg.machine_safety_margin_pct);
-            if (Array.from(sSel.options).some(o => o.value === sVal)) sSel.value = sVal;
-        }
-        if (document.getElementById("cfgCustomMaxSpeed")) document.getElementById("cfgCustomMaxSpeed").value = String(cfg.custom_max_xy_speed || 0);
-        if (document.getElementById("cfgCustomMaxAccel")) document.getElementById("cfgCustomMaxAccel").value = String(cfg.custom_max_xy_accel || 0);
-        if (cfg.apply_mode && document.getElementById("cfgApplyMode")) document.getElementById("cfgApplyMode").value = String(cfg.apply_mode);
-        if (cfg.force_patch_active_file !== undefined) document.getElementById("cfgForcePatch").checked = Boolean(cfg.force_patch_active_file);
-        if (cfg.auto_apply_ai_only !== undefined) document.getElementById("cfgAutoApplyAi").checked = Boolean(cfg.auto_apply_ai_only);
-        if (cfg.ui_language && document.getElementById("cfgUiLanguage")) document.getElementById("cfgUiLanguage").value = cfg.ui_language;
-        if (cfg.local_ai_base_url) savedLocalUrl = cfg.local_ai_base_url;
-        if (cfg.custom_openai_base_url) savedCustomUrl = cfg.custom_openai_base_url;
-        syncLocalUrlVisibility();
-        updateKeyStatus();
-    } catch (e) {
-        updateKeyStatus();
-    }
-}
-
-function syncLocalUrlVisibility() {
-    const box = document.getElementById("localAiUrlBox");
-    const pv = document.getElementById("cfgProvider");
-    const inp = document.getElementById("cfgLocalUrl");
-    if (box && pv) {
-        const show = (pv.value === "ollama" || pv.value === "custom");
-        box.style.display = show ? "block" : "none";
-        if (show && inp) inp.value = (pv.value === "custom") ? savedCustomUrl : savedLocalUrl;
-    }
-}
-["btnPreCopilot", "btnPreOllama", "btnPreLlamaCpp", "btnPreLmStudio"].forEach((bid, idx) => {
-    const b = document.getElementById(bid);
-    const urls = ["http://localhost:3001/v1", "http://127.0.0.1:11434/v1/chat/completions", "http://127.0.0.1:8080/v1/chat/completions", "http://127.0.0.1:1234/v1/chat/completions"];
-    if (b) b.addEventListener("click", () => {
-        const inp = document.getElementById("cfgLocalUrl");
-        if (idx === 0) {
-            const pv = document.getElementById("cfgProvider");
-            if (pv && pv.value !== "custom") { pv.value = "custom"; onProviderSwitch(); }
-            savedCustomUrl = urls[0];
-        } else {
-            savedLocalUrl = urls[idx];
-        }
-        if (inp) { inp.value = urls[idx]; persistConfigNow(true); }
-    });
-});
-const _lUrlInp = document.getElementById("cfgLocalUrl");
-if (_lUrlInp) _lUrlInp.addEventListener("blur", () => {
-    const pv = (document.getElementById("cfgProvider") || {}).value;
-    if (pv === "custom") savedCustomUrl = _lUrlInp.value.trim() || savedCustomUrl;
-    else if (pv === "ollama") savedLocalUrl = _lUrlInp.value.trim() || savedLocalUrl;
-    persistConfigNow(false);
-});
-const _btnTestLocal = document.getElementById("btnTestLocal");
-if (_btnTestLocal) _btnTestLocal.addEventListener("click", async () => {
-    const msg = document.getElementById("localProbeMsg");
-    const raw = ((document.getElementById("cfgLocalUrl") || {}).value || "http://localhost:3001/v1").trim().replace(/\/+$/, "");
-    const mUrl = raw.includes("/chat/completions") ? raw.replace("/chat/completions", "/models") : (raw.endsWith("/models") ? raw : (raw.endsWith("/v1") ? raw + "/models" : raw + "/v1/models"));
-    if (msg) { msg.style.color = "#0284c7"; msg.textContent = "⏳ " + mUrl + "..."; }
-    try {
-        const hdrs = { "Accept": "application/json" };
-        const tk = ((document.getElementById("cfgKey") || {}).value || "").trim();
-        if (tk && tk !== "__KEEP__" && tk !== "local") hdrs["Authorization"] = "Bearer " + tk;
-        const r = await fetch(mUrl, { method: "GET", headers: hdrs });
-        if (!r.ok) throw new Error("HTTP " + r.status);
-        const d = await r.json();
-        const arr = (d && (d.data || d.models)) || [];
-        const names = arr.map(x => (typeof x === "string" ? x : (x.id || x.name || ""))).filter(Boolean);
-        if (names.length) {
-            const mSel = document.getElementById("cfgModel");
-            if (mSel) {
-                names.slice(0, 20).forEach(nm => {
-                    if (!Array.from(mSel.options).some(o => o.value === nm)) {
-                        const opt = document.createElement("option");
-                        opt.value = nm; opt.textContent = nm + " (Detected)";
-                        mSel.appendChild(opt);
-                    }
-                });
-                mSel.value = names[0];
-                persistConfigNow(true);
-            }
-            if (msg) { msg.style.color = "#059669"; msg.textContent = "✅ " + names.length + " model(s): " + names.slice(0, 4).join(", "); }
-        } else {
-            if (msg) { msg.style.color = "#d97706"; msg.textContent = "✅ Connected, 0 models listed. Type model name in Custom model."; }
-        }
-    } catch (e) {
-        if (msg) { msg.style.color = "#f59e0b"; msg.textContent = "⚠️ WebView CORS blocked probe (" + (e.message || e) + "). Normal in OrcaSlicer — Python connects directly! Type your model in Custom model & Save, or set OLLAMA_ORIGINS=* to list models here."; }
-    }
-});
-
-document.getElementById("cfgProvider").addEventListener("change", () => { onProviderSwitch(); syncLocalUrlVisibility(); applyCfgLang((document.getElementById("cfgUiLanguage") || {}).value || "auto"); persistConfigNow(true); });
-["cfgModel", "cfgThinking", "cfgAutoFallback", "cfgUiAccessMode", "cfgDefaultGoals", "cfgSafetyMargin", "cfgCustomMaxSpeed", "cfgCustomMaxAccel", "cfgApplyMode", "cfgForcePatch", "cfgAutoApplyAi"].forEach(id => {
-    const el = document.getElementById(id);
-    if (el) el.addEventListener("change", () => persistConfigNow(true));
-});
-let typingTimer = null;
-["cfgKey", "cfgCustomModel"].forEach(id => {
-    const el = document.getElementById(id);
-    if (el) {
-        el.addEventListener("input", () => {
-            updateKeyStatus();
-            clearTimeout(typingTimer);
-            typingTimer = setTimeout(() => persistConfigNow(false), 450);
-        });
-        el.addEventListener("blur", () => persistConfigNow(false));
-    }
-});
-document.getElementById("btnSave").onclick = () => persistConfigNow(true);
-const CFG_I18N = {"pt_BR":["⚙️ Configuração Única — Orca AI Optimizer Pro (Multi-IA)","1. 🤖 Provedor de Inteligência Artificial & Cofre de Chaves","Provedor de IA Ativo:","Profundidade de Raciocínio:","Chave de API do Provedor Selecionado:","Cofre Multi-IA ativo: você pode salvar uma chave para cada provedor (Gemini, ChatGPT, Qwen e Grok) sem perder as anteriores ao alternar.","Modelo Principal do Provedor:","Modelo customizado (opcional):","Fallback Automático Multi-Modelo e Multi-Provedor se a cota acabar (HTTP 429)","2. 🖥️ Idioma e Onde Utilizar o Plugin no OrcaSlicer","🌐 Idioma da Interface:","Modo de Abertura no OrcaSlicer:","3. 🛠️ Padrões de Engenharia, Gravação e Segurança da Máquina","Objetivos de Engenharia pré-selecionados ao abrir:","Margem de Segurança sobre os Limites de Velocidade/Aceleração:","Gravar alterações também direto no arquivo do perfil ativo (com backup automático .gemini_bak)","Aplicar automaticamente nas configurações também ao usar o botão 'Somente IA'","💾 Salvar Todas as Configurações","✅ Configuração salva com sucesso!"],"en":["⚙️ Unified Settings — Orca AI Optimizer Pro (Multi-AI)","1. 🤖 AI Provider & API Key Vault","Active AI Provider:","Reasoning Depth:","Selected Provider API Key:","Multi-AI Vault active: save a separate key for each provider (Gemini, ChatGPT, Qwen, and Grok) without losing others when switching.","Primary Provider Model:","Custom model (optional):","Automatic Multi-Model & Multi-Provider Fallback on quota limits (HTTP 429)","2. 🖥️ Language & OrcaSlicer Placement","🌐 Interface Language:","Opening Mode in OrcaSlicer:","3. 🛠️ Engineering Defaults, Saving & Machine Safety","Default pre-selected Engineering Goals:","Safety Margin over Printer JSON Speed/Acceleration Limits:","Also write changes directly to the active profile file (with automatic .gemini_bak backup)","Auto-apply settings when using the 'AI Only' button","💾 Save All Settings","✅ Settings saved successfully!"],"es":["⚙️ Configuración Única — Orca AI Optimizer Pro (Multi-IA)","1. 🤖 Proveedor de IA y Bóveda de Claves","Proveedor de IA Activo:","Profundidad de Razonamiento:","Clave API del Proveedor Seleccionado:","Bóveda Multi-IA activa: guarda una clave por proveedor (Gemini, ChatGPT, Qwen y Grok) sin perder las anteriores al cambiar.","Modelo Principal:","Modelo personalizado (opcional):","Respaldo Automático Multi-Modelo y Multi-Proveedor si se agota la cuota (HTTP 429)","2. 🖥️ Idioma y Ubicación en OrcaSlicer","🌐 Idioma de la Interfaz:","Modo de Apertura en OrcaSlicer:","3. 🛠️ Valores de Ingeniería y Seguridad de Máquina","Objetivos de Ingeniería preseleccionados:","Margen de Seguridad sobre Límites JSON de la Impresora:","Guardar cambios también en el archivo de perfil activo (con respaldo .gemini_bak)","Aplicar automáticamente al usar el botón 'Solo IA'","💾 Guardar Toda la Configuración","✅ ¡Configuración guardada!"],"fr":["⚙️ Configuration — Orca AI Optimizer Pro (Multi-IA)","1. 🤖 Fournisseur d'IA & Coffre de Clés","Fournisseur d'IA Actif :","Profondeur de Raisonnement :","Clé API du Fournisseur Sélectionné :","Coffre Multi-IA actif : enregistrez une clé par fournisseur (Gemini, ChatGPT, Qwen et Grok) sans perdre les autres.","Modèle Principal :","Modèle personnalisé (optionnel) :","Bascule Automatique Multi-Modèle / Multi-Fournisseur en cas de quota (HTTP 429)","2. 🖥️ Langue et Emplacement dans OrcaSlicer","🌐 Langue de l'Interface :","Mode d'Ouverture dans OrcaSlicer :","3. 🛠️ Ingénierie par Défaut et Sécurité Machine","Objectifs d'Ingénierie présélectionnés :","Marge de Sécurité sur les Limites JSON de l'Imprimante :","Écrire aussi directement dans le fichier de profil actif (sauvegarde .gemini_bak)","Appliquer automatiquement avec le bouton 'IA Uniquement'","💾 Enregistrer Toute la Configuration","✅ Configuration enregistrée !"],"de":["⚙️ Einstellungen — Orca AI Optimizer Pro (Multi-KI)","1. 🤖 KI-Anbieter & Schlüssel-Tresor","Aktiver KI-Anbieter:","Denktiefe:","API-Schlüssel des gewählten Anbieters:","Multi-KI-Tresor aktiv: Speichere je Anbieter (Gemini, ChatGPT, Qwen und Grok) einen eigenen Schlüssel.","Hauptmodell:","Eigenes Modell (optional):","Automatisches Multi-Modell/Anbieter-Fallback bei Limit (HTTP 429)","2. 🖥️ Sprache & Position in OrcaSlicer","🌐 Oberflächensprache:","Öffnungsmodus in OrcaSlicer:","3. 🛠️ Standard-Engineering & Maschinensicherheit","Vorausgewählte Engineering-Ziele:","Sicherheitsmarge auf Drucker-JSON-Limits:","Änderungen auch direkt in die aktive Profildatei schreiben (.gemini_bak Backup)","Auch bei 'Nur KI' automatisch anwenden","💾 Alle Einstellungen speichern","✅ Einstellungen gespeichert!"],"it":["⚙️ Configurazione — Orca AI Optimizer Pro (Multi-IA)","1. 🤖 Provider IA e Cassaforte Chiavi","Provider IA Attivo:","Profondità di Ragionamento:","Chiave API del Provider Selezionato:","Cassaforte Multi-IA attiva: salva una chiave per ogni provider (Gemini, ChatGPT, Qwen e Grok) senza perderle.","Modello Principale:","Modello personalizzato (opzionale):","Fallback Automatico Multi-Modello/Provider se la quota finisce (HTTP 429)","2. 🖥️ Lingua e Posizione in OrcaSlicer","🌐 Lingua Interfaccia:","Modalità di Apertura in OrcaSlicer:","3. 🛠️ Impostazioni Ingegneria e Sicurezza Macchina","Obiettivi di Ingegneria preselezionati:","Margine di Sicurezza sui Limiti JSON Stampante:","Scrivi le modifiche anche nel file profilo attivo (backup .gemini_bak)","Applica automaticamente anche con 'Solo IA'","💾 Salva Tutte le Impostazioni","✅ Impostazioni salvate!"],"zh_CN":["⚙️ 统一设置 — Orca AI Optimizer Pro (多AI)","1. 🤖 AI 提供商与密钥保险库","当前 AI 提供商:","推理深度:","所选提供商 API 密钥:","多AI密钥库已启用：可为 Gemini、ChatGPT、Qwen 和 Grok 分别保存密钥，切换不丢失。","主模型:","自定义模型（可选）:","配额耗尽 (HTTP 429) 时自动切换多模型/多提供商","2. 🖥️ 界面语言与 OrcaSlicer 位置","🌐 界面语言:","OrcaSlicer 打开方式:","3. 🛠️ 工程默认设置与硬件安全","默认预选工程目标:","打印机 JSON 速度/加速度安全余量:","同时直接写入当前配置文件（自动创建 .gemini_bak 备份）","使用“仅AI”按钮时也自动应用","💾 保存所有设置","✅ 设置已保存！"],"zh_TW":["⚙️ 統一設定 — Orca AI Optimizer Pro (多AI)","1. 🤖 AI 提供商與金鑰保險庫","目前 AI 提供商:","推理深度:","所選提供商 API 金鑰:","多AI金鑰庫已啟用：可為 Gemini、ChatGPT、Qwen 與 Grok 分別儲存金鑰，切換不遺失。","主模型:","自訂模型（選填）:","配額耗盡 (HTTP 429) 時自動切換多模型/多提供商","2. 🖥️ 介面語言與 OrcaSlicer 位置","🌐 介面語言:","OrcaSlicer 開啟方式:","3. 🛠️ 工程預設與硬體安全","預設預選工程目標:","印表機 JSON 速度/加速度安全餘量:","同時直接寫入目前設定檔（自動建立 .gemini_bak 備份）","使用「僅AI」按鈕時也自動套用","💾 儲存所有設定","✅ 設定已儲存！"],"ja":["⚙️ 統合設定 — Orca AI Optimizer Pro (マルチAI)","1. 🤖 AIプロバイダー＆キー保管庫","アクティブなAIプロバイダー:","推論の深さ:","選択したプロバイダーのAPIキー:","マルチAI保管庫：Gemini・ChatGPT・Qwen・Grokのキーを個別に安全保存できます。","メインモデル:","カスタムモデル（任意）:","クォータ上限(HTTP 429)時に自動で他モデル/プロバイダーへ切替","2. 🖥️ 言語とOrcaSlicerでの表示位置","🌐 インターフェース言語:","OrcaSlicerでの開き方:","3. 🛠️ エンジニアリング既定値と安全マージン","起動時の既定目標:","機種JSON上限に対する安全マージン:","アクティブなプロファイルファイルにも直接書き込む（.gemini_bak自動作成）","「AIのみ」ボタン時も自動適用する","💾 すべての設定を保存","✅ 設定を保存しました！"],"ko":["⚙️ 통합 설정 — Orca AI Optimizer Pro (멀티 AI)","1. 🤖 AI 제공업체 및 API 키 보관함","활성 AI 제공업체:","추론 깊이:","선택한 제공업체 API 키:","멀티 AI 보관함 활성: Gemini, ChatGPT, Qwen, Grok 키를 각각 저장할 수 있습니다.","기본 모델:","사용자 지정 모델 (선택):","할당량 초과(HTTP 429) 시 자동 멀티 모델/제공업체 전환","2. 🖥️ 언어 및 OrcaSlicer 표시 위치","🌐 인터페이스 언어:","OrcaSlicer 열기 모드:","3. 🛠️ 엔지니어링 기본값 및 안전 여유","기본 선택 엔지니어링 목표:","프린터 JSON 속도/가속도 안전 여유:","활성 프로필 파일에도 직접 기록 (.gemini_bak 자동 백업)","'AI만' 버튼 사용 시에도 자동 적용","💾 모든 설정 저장","✅ 설정이 저장되었습니다!"],"ru":["⚙️ Единые настройки — Orca AI Optimizer Pro (Мульти-ИИ)","1. 🤖 Провайдер ИИ и хранилище ключей","Активный провайдер ИИ:","Глубина рассуждений:","API-ключ выбранного провайдера:","Хранилище активно: можно сохранить отдельный ключ для Gemini, ChatGPT, Qwen и Grok.","Основная модель:","Своя модель (опционально):","Авто-переключение модели/провайдера при лимите (HTTP 429)","2. 🖥️ Язык и расположение в OrcaSlicer","🌐 Язык интерфейса:","Режим открытия в OrcaSlicer:","3. 🛠️ Настройки инженерии и безопасности","Цели инженерии по умолчанию:","Запас безопасности от лимитов JSON принтера:","Также записывать изменения прямо в файл активного профиля (бэкап .gemini_bak)","Автоматически применять и при нажатии «Только ИИ»","💾 Сохранить все настройки","✅ Настройки сохранены!"],"pl":["⚙️ Ustawienia — Orca AI Optimizer Pro (Multi-AI)","1. 🤖 Dostawca AI i Sejf Kluczy","Aktywny dostawca AI:","Głębia rozumowania:","Klucz API wybranego dostawcy:","Sejf Multi-AI aktywny: zapisz osobny klucz dla Gemini, ChatGPT, Qwen i Grok.","Główny model:","Własny model (opcjonalnie):","Automatyczny fallback modelu/dostawcy przy limicie (HTTP 429)","2. 🖥️ Język i Miejsce w OrcaSlicer","🌐 Język interfejsu:","Tryb otwierania w OrcaSlicer:","3. 🛠️ Domyślne ustawienia i Bezpieczeństwo maszyny","Domyślne cele inżynierskie:","Margines bezpieczeństwa limitów JSON drukarki:","Zapisuj zmiany też w aktywnym pliku profilu (kopia .gemini_bak)","Zastosuj automatycznie także dla 'Tylko AI'","💾 Zapisz wszystkie ustawienia","✅ Ustawienia zapisane!"],"cs":["⚙️ Nastavení — Orca AI Optimizer Pro (Multi-AI)","1. 🤖 Poskytovatel AI a Trezor Klíčů","Aktivní poskytovatel AI:","Hloubka uvažování:","API klíč vybraného poskytovatele:","Multi-AI trezor aktivní: uložte si zvlášť klíč pro Gemini, ChatGPT, Qwen a Grok.","Hlavní model:","Vlastní model (volitelné):","Automatický fallback modelu/poskytovatele při limitu (HTTP 429)","2. 🖥️ Jazyk a Umístění v OrcaSlicer","🌐 Jazyk rozhraní:","Režim otevírání v OrcaSlicer:","3. 🛠️ Výchozí inženýrství a Bezpečnost stroje","Předvybrané inženýrské cíle:","Bezpečnostní rezerva limitů JSON tiskárny:","Zapisovat změny i přímo do aktivního souboru profilu (záloha .gemini_bak)","Automaticky použít i při 'Pouze AI'","💾 Uložit všechna nastavení","✅ Nastavení uloženo!"],"nl":["⚙️ Instellingen — Orca AI Optimizer Pro (Multi-AI)","1. 🤖 AI-provider & Sleutelkluis","Actieve AI-provider:","Redeneerdiepte:","API-sleutel van gekozen provider:","Multi-AI kluis actief: bewaar een aparte sleutel voor Gemini, ChatGPT, Qwen en Grok.","Hoofdmodel:","Aangepast model (optioneel):","Automatische fallback bij quotumlimiet (HTTP 429)","2. 🖥️ Taal & Positie in OrcaSlicer","🌐 Interfacetaal:","Openingsmodus in OrcaSlicer:","3. 🛠️ Standaard Engineering & Machineveiligheid","Standaard geselecteerde doelen:","Veiligheidsmarge op printer JSON-limieten:","Wijzigingen ook direct naar actief profielbestand schrijven (.gemini_bak)","Ook automatisch toepassen bij 'Alleen AI'","💾 Alle instellingen opslaan","✅ Instellingen opgeslagen!"],"tr":["⚙️ Ayarlar — Orca AI Optimizer Pro (Çoklu YZ)","1. 🤖 YZ Sağlayıcı ve Anahtar Kasası","Aktif YZ Sağlayıcı:","Muhakeme Derinliği:","Seçili Sağlayıcı API Anahtarı:","Çoklu YZ Kasası aktif: Gemini, ChatGPT, Qwen ve Grok için ayrı anahtarlar kaydedebilirsiniz.","Ana Model:","Özel model (isteğe bağlı):","Kota dolduğunda (HTTP 429) otomatik model/sağlayıcı geçişi","2. 🖥️ Dil ve OrcaSlicer Yerleşimi","🌐 Arayüz Dili:","OrcaSlicer Açılış Modu:","3. 🛠️ Mühendislik Varsayılanları ve Makine Güvenliği","Varsayılan Mühendislik Hedefleri:","Yazıcı JSON Hız/İvme Güvenlik Payı:","Değişiklikleri aktif profil dosyasına da yaz (.gemini_bak yedekli)","'Sadece YZ' düğmesinde de otomatik uygula","💾 Tüm Ayarları Kaydet","✅ Ayarlar kaydedildi!"],"hu":["⚙️ Beállítások — Orca AI Optimizer Pro (Multi-AI)","1. 🤖 AI Szolgáltató és Kulcsszéf","Aktív AI Szolgáltató:","Elemzési mélység:","Kiválasztott szolgáltató API kulcsa:","Multi-AI széf aktív: külön kulcs menthető Gemini, ChatGPT, Qwen és Grok számára.","Elsődleges modell:","Egyéni modell (opcionális):","Automatikus modell/szolgáltató váltás kvóta esetén (HTTP 429)","2. 🖥️ Nyelv és Hely az OrcaSlicerben","🌐 Felület nyelve:","Megnyitási mód az OrcaSlicerben:","3. 🛠️ Mérnöki alapértékek és Gépbiztonság","Alapértelmezett mérnöki célok:","Biztonsági tartalék a nyomtató JSON korlátaira:","Módosítások írása közvetlenül az aktív profilfájlba (.gemini_bak mentéssel)","Automatikus alkalmazás a 'Csak AI' gombnál is","💾 Összes beállítás mentése","✅ Beállítások mentve!"],"uk":["⚙️ Єдині налаштування — Orca AI Optimizer Pro (Мульти-ШІ)","1. 🤖 Провайдер ШІ та сховище ключів","Активний провайдер ШІ:","Глибина міркувань:","API-ключ обраного провайдера:","Сховище активне: збережіть окремі ключі для Gemini, ChatGPT, Qwen і Grok.","Основна модель:","Власна модель (опціонально):","Авто-перемикання моделі/провайдера при ліміті (HTTP 429)","2. 🖥️ Мова та розташування в OrcaSlicer","🌐 Мова інтерфейсу:","Режим відкриття в OrcaSlicer:","3. 🛠️ Налаштування інженерії та безпеки","Цілі інженерії за замовчуванням:","Запас безпеки від лімітів JSON принтера:","Також записувати зміни в файл активного профілю (бекап .gemini_bak)","Автоматично застосовувати і для «Лише ШІ»","💾 Зберегти всі налаштування","✅ Налаштування збережено!"],"sv":["⚙️ Inställningar — Orca AI Optimizer Pro (Multi-AI)","1. 🤖 AI-leverantör & Nyckelvalv","Aktiv AI-leverantör:","Resonemangsdjup:","API-nyckel för vald leverantör:","Multi-AI-valv aktivt: spara separata nycklar för Gemini, ChatGPT, Qwen och Grok.","Huvudmodell:","Egen modell (valfritt):","Automatisk fallback vid kvotgräns (HTTP 429)","2. 🖥️ Språk & Placering i OrcaSlicer","🌐 Gränssnittsspråk:","Öppningsläge i OrcaSlicer:","3. 🛠️ Standardval & Maskinsäkerhet","Förvalda ingenjörsmål:","Säkerhetsmarginal på skrivarens JSON-gränser:","Skriv även direkt till aktiv profilfil (.gemini_bak backup)","Tillämpa automatiskt även vid 'Endast AI'","💾 Spara alla inställningar","✅ Inställningar sparade!"],"ro":["⚙️ Configurare — Orca AI Optimizer Pro (Multi-AI)","1. 🤖 Furnizor AI și Seif Chei","Furnizor AI Activ:","Adâncime Raționament:","Cheie API Furnizor Selectat:","Seif Multi-AI activ: salvează chei separate pentru Gemini, ChatGPT, Qwen și Grok.","Model Principal:","Model personalizat (opțional):","Fallback automat Multi-Model/Furnizor la limită (HTTP 429)","2. 🖥️ Limbă și Poziție în OrcaSlicer","🌐 Limba Interfeței:","Mod Deschidere în OrcaSlicer:","3. 🛠️ Setări Inginerie și Siguranță Mașină","Obiective Inginerie preselectate:","Marjă Siguranță pe Limitele JSON Imprimantă:","Scrie modificările și direct în fișierul profilului activ (backup .gemini_bak)","Aplică automat și la butonul 'Doar AI'","💾 Salvează Toate Setările","✅ Configurație salvată!"],"vi":["⚙️ Cài đặt — Orca AI Optimizer Pro (Đa AI)","1. 🤖 Nhà cung cấp AI & Két khóa API","Nhà cung cấp AI đang dùng:","Độ sâu suy luận:","Khóa API của nhà cung cấp đã chọn:","Két đa AI đang bật: lưu riêng khóa cho Gemini, ChatGPT, Qwen và Grok.","Mô hình chính:","Mô hình tùy chỉnh (tùy chọn):","Tự chuyển mô hình/nhà cung cấp khi hết hạn mức (HTTP 429)","2. 🖥️ Ngôn ngữ & Vị trí trong OrcaSlicer","🌐 Ngôn ngữ giao diện:","Chế độ mở trong OrcaSlicer:","3. 🛠️ Mặc định Kỹ thuật & An toàn Máy","Mục tiêu kỹ thuật chọn sẵn:","Biên an toàn theo giới hạn JSON máy in:","Ghi trực tiếp vào tệp hồ sơ đang dùng (tự sao lưu .gemini_bak)","Tự áp dụng cả khi bấm 'Chỉ AI'","💾 Lưu Tất Cả Cài Đặt","✅ Đã lưu cài đặt!"],"th":["⚙️ การตั้งค่า — Orca AI Optimizer Pro (Multi-AI)","1. 🤖 ผู้ให้บริการ AI และคลังคีย์ API","ผู้ให้บริการ AI ที่ใช้งาน:","ระดับความลึกการคิด:","API Key ของผู้ให้บริการที่เลือก:","คลัง Multi-AI เปิดใช้งาน: บันทึกคีย์แยกสำหรับ Gemini, ChatGPT, Qwen และ Grok ได้","โมเดลหลัก:","โมเดลกำหนดเอง (ไม่บังคับ):","สลับโมเดล/ผู้ให้บริการอัตโนมัติเมื่อเกินโควต้า (HTTP 429)","2. 🖥️ ภาษาและตำแหน่งใน OrcaSlicer","🌐 ภาษาอินเทอร์เฟซ:","โหมดเปิดใน OrcaSlicer:","3. 🛠️ ค่าเริ่มต้นวิศวกรรมและความปลอดภัยเครื่อง","เป้าหมายวิศวกรรมเริ่มต้น:","เผื่อความปลอดภัยจากขีดจำกัด JSON เครื่องพิมพ์:","เขียนการเปลี่ยนแปลงลงไฟล์โปรไฟล์โดยตรง (สำรอง .gemini_bak)","นำไปใช้อัตโนมัติเมื่อกด 'เฉพาะ AI' ด้วย","💾 บันทึกการตั้งค่าทั้งหมด","✅ บันทึกการตั้งค่าแล้ว!"],"id":["⚙️ Pengaturan — Orca AI Optimizer Pro (Multi-AI)","1. 🤖 Penyedia AI & Brankas Kunci API","Penyedia AI Aktif:","Kedalaman Penalaran:","Kunci API Penyedia Terpilih:","Brankas Multi-AI aktif: simpan kunci terpisah untuk Gemini, ChatGPT, Qwen, dan Grok.","Model Utama:","Model kustom (opsional):","Fallback otomatis Multi-Model/Penyedia saat kuota habis (HTTP 429)","2. 🖥️ Bahasa & Lokasi di OrcaSlicer","🌐 Bahasa Antarmuka:","Mode Buka di OrcaSlicer:","3. 🛠️ Default Rekayasa & Keamanan Mesin","Target Rekayasa bawaan:","Margin Keamanan atas Batas JSON Printer:","Tulis perubahan langsung ke file profil aktif (cadangan .gemini_bak)","Terapkan otomatis juga saat klik 'AI Saja'","💾 Simpan Semua Pengaturan","✅ Pengaturan tersimpan!"],"ca":["⚙️ Configuració — Orca AI Optimizer Pro (Multi-IA)","1. 🤖 Proveïdor d'IA i Caixa de Claus","Proveïdor d'IA Actiu:","Profunditat de Raonament:","Clau API del Proveïdor Seleccionat:","Caixa Multi-IA activa: desa una clau per proveïdor (Gemini, ChatGPT, Qwen i Grok).","Model Principal:","Model personalitzat (opcional):","Canvi Automàtic Multi-Model/Proveïdor si s'esgota la quota (HTTP 429)","2. 🖥️ Idioma i Ubicació a OrcaSlicer","🌐 Idioma de la Interfície:","Mode d'Obertura a OrcaSlicer:","3. 🛠️ Valors d'Enginyeria i Seguretat de Màquina","Objectius d'Enginyeria preseleccionats:","Marge de Seguretat sobre Límits JSON d'Impressora:","Desa els canvis també al fitxer de perfil actiu (còpia .gemini_bak)","Aplica automàticament també amb 'Només IA'","💾 Desar Tota la Configuració","✅ Configuració desada!"]};
-function applyCfgLang(rawL) {
-    let l = String(rawL || "auto").trim();
-    if (l === "auto") l = (window.__INITIAL_PLUGIN_CONFIG__ && window.__INITIAL_PLUGIN_CONFIG__.host_app_language) || navigator.language || "en";
-    const low = l.toLowerCase().replace("-", "_");
-    const norm = CFG_I18N[l] ? l : (low.startsWith("pt") ? "pt_BR" : (low === "zh_tw" || low === "zh_hk" ? "zh_TW" : (low.startsWith("zh") ? "zh_CN" : (CFG_I18N[low.split("_")[0]] ? low.split("_")[0] : "en"))));
-    document.documentElement.lang = norm.replace("_", "-");
-    const a = CFG_I18N[norm] || CFG_I18N.en;
-    ["cfgHdrTitle","cfgSec1","cfgLblProv","cfgLblThink","lblProviderKey","vaultHint","cfgLblModel","cfgLblCModel","cfgLblFb","cfgSec2","cfgLblLang","cfgLblMode","cfgSec3","cfgLblGoals","cfgLblMargin","cfgLblForce","cfgLblAutoAi","btnSave","savedMsg"].forEach((id, idx) => {
-        const el = document.getElementById(id); if (el && a[idx]) el.textContent = a[idx];
-    });
-    const CFG_OPTS_23 = {"en":["Free / Paid","High (Max Reasoning)","Medium (Balanced)","Low (Fast)","📌 Dock Sidebar (auto-opens on Prepare/Preview tab)","🗂️ Top Tab Button (\"✨ Orca AI Optimizer Pro\" in top bar)","When Dock Sidebar is selected, it opens automatically alongside Prepare/Preview and hides the top bar button.","🎯 Auto-Adaptive by 3D Geometry (Zero-Bias — Recommended)","💎 Flawless Finish + 🛡️ Ultra Strong + 🌲 Surgical Supports","💎 Flawless Finish + 🛡️ Ultra Strong","✨ Full Combo (+ AMS Purge)","💎 Flawless Finish Only","🛡️ Ultra Strong Only","⚖️ Fast Balance (Productivity)","100% — Exact manufacturer limit from machine JSON (Default)","90% — Conservative (lower vibration & wear)","80% — Quiet Mode / Maximum Mechanical Stability","Recommended — Free","Free Tier","Recommended — Vision + Engineering","Fast, Low-Cost & Vision","Recommended — Best Balance","Ultra Fast"],"pt_BR":["Gratuito / Pago","High (Máximo Raciocínio)","Medium (Equilibrado)","Low (Rápido)","📌 Barra Lateral (abre automaticamente na aba Preparar/Visualizar)","🗂️ Botão Superior (aba \"✨ Orca AI Optimizer Pro\" na barra superior)","Ao escolher Barra Lateral, ela é aberta automaticamente junto com a aba Preparar e o botão da barra superior é ocultado.","🎯 Auto-Adaptativo por Geometria 3D (Sem Viés — Recomendado)","💎 Acabamento + 🛡️ Resistência + 🌲 Suportes","💎 Acabamento + 🛡️ Resistência","✨ Combo Completo (+ Purga AMS)","💎 Somente Acabamento Impecável","🛡️ Somente Ultra Resistência","⚖️ Balanço Rápido (Produtividade)","100% — Limite exato do fabricante lido do JSON (Padrão)","90% — Conservador (menor vibração e desgaste)","80% — Modo Silencioso / Máxima Estabilidade Mecânica","Recomendado — Gratuito","Gratuito no Free Tier","Recomendado — Visão + Engenharia","Rápido, Econômico e Visão","Recomendado — Equilíbrio Ideal","Ultra Rápido"],"es":["Gratis / Pago","High (Máximo Razonamiento)","Medium (Equilibrado)","Low (Rápido)","📌 Panel Lateral (se abre automáticamente en Preparar/Vista Previa)","🗂️ Botón Superior (pestaña \"✨ Orca AI Optimizer Pro\")","Al elegir Panel Lateral, se abre automáticamente en Preparar y el botón superior se oculta.","🎯 Auto-Adaptativo por Geometría 3D (Sin Sesgo — Recomendado)","💎 Acabado + 🛡️ Resistencia + 🌲 Soportes","💎 Acabado + 🛡️ Resistencia","✨ Combo Completo (+ Purga AMS)","💎 Solo Acabado Impecable","🛡️ Solo Ultra Resistencia","⚖️ Balance Rápido (Productividad)","100% — Límite exacto del fabricante desde JSON (Estándar)","90% — Conservador (menor vibración y desgaste)","80% — Modo Silencioso / Máxima Estabilidad Mecánica","Recomendado — Gratis","Gratis en Free Tier","Recomendado — Visión + Ingeniería","Rápido, Económico y Visión","Recomendado — Equilibrio Ideal","Ultra Rápido"],"fr":["Gratuit / Payant","High (Raisonnement Max)","Medium (Équilibré)","Low (Rapide)","📌 Barre latérale (ouverture auto dans Préparer/Aperçu)","🗂️ Onglet supérieur (\"✨ Orca AI Optimizer Pro\")","En mode Barre latérale, le panneau s'ouvre automatiquement dans Préparer et masque l'onglet supérieur.","🎯 Auto-Adaptatif par Géométrie 3D (Sans Biais — Recommandé)","💎 Finition + 🛡️ Résistance + 🌲 Supports","💎 Finition + 🛡️ Résistance","✨ Combo Complet (+ Purge AMS)","💎 Finition Impeccable uniquement","🛡️ Ultra Résistant uniquement","⚖️ Équilibre Rapide (Productivité)","100% — Limite exacte du fabricant JSON (Défaut)","90% — Conservateur (moins de vibrations)","80% — Mode Silencieux / Stabilité Maximale","Recommandé — Gratuit","Gratuit (Free Tier)","Recommandé — Vision + Ingénierie","Rapide, Économique & Vision","Recommandé — Meilleur Équilibre","Ultra Rapide"],"de":["Kostenlos / Bezahlt","High (Max. Denktiefe)","Medium (Ausgewogen)","Low (Schnell)","📌 Seitenleiste (öffnet automatisch bei Vorbereiten/Vorschau)","🗂️ Oberer Tab (\"✨ Orca AI Optimizer Pro\")","Bei Seitenleiste öffnet sich das Panel automatisch neben Vorbereiten und blendet den oberen Tab aus.","🎯 Auto-Adaptiv nach 3D-Geometrie (Neutral — Empfohlen)","💎 Finish + 🛡️ Festigkeit + 🌲 Stützen","💎 Finish + 🛡️ Festigkeit","✨ Komplett-Kombi (+ AMS-Spülung)","💎 Nur Makelloses Finish","🛡️ Nur Ultrastark","⚖️ Schnelle Balance (Produktivität)","100% — Exaktes Herstellerlimit aus JSON (Standard)","90% — Konservativ (weniger Vibration & Verschleiß)","80% — Leisemodus / Maximale mechanische Stabilität","Empfohlen — Kostenlos","Kostenlos (Free Tier)","Empfohlen — Vision + Engineering","Schnell, Günstig & Vision","Empfohlen — Beste Balance","Ultra Schnell"],"it":["Gratis / A pagamento","High (Ragionamento Max)","Medium (Bilanciato)","Low (Veloce)","📌 Pannello Laterale (si apre in Prepara/Anteprima)","🗂️ Scheda Superiore (\"✨ Orca AI Optimizer Pro\")","Con Pannello Laterale si apre automaticamente accanto a Prepara e nasconde il pulsante superiore.","🎯 Auto-Adattivo per Geometria 3D (Neutro — Consigliato)","💎 Finitura + 🛡️ Resistenza + 🌲 Supporti","💎 Finitura + 🛡️ Resistenza","✨ Combo Completo (+ Spurgo AMS)","💎 Solo Finitura Impeccabile","🛡️ Solo Ultra Resistente","⚖️ Bilanciamento Rapido (Produttività)","100% — Limite esatto del produttore da JSON (Predefinito)","90% — Conservativo (meno vibrazioni e usura)","80% — Modalità Silenziosa / Massima Stabilità","Consigliato — Gratis","Gratuito (Free Tier)","Consigliato — Visione + Ingegneria","Veloce, Economico & Visione","Consigliato — Miglior Equilibrio","Ultra Veloce"],"zh_CN":["免费 / 付费","High（深度推理）","Medium（均衡）","Low（快速）","📌 侧边栏（在准备/预览页自动打开）","🗂️ 顶部标签按钮（顶部栏显示 \"✨ Orca AI Optimizer Pro\"）","选择侧边栏时会自动随准备页打开并隐藏顶部按钮。","🎯 基于3D几何自适应（无偏 — 推荐）","💎 极致表面 + 🛡️ 超高强度 + 🌲 精准支撑","💎 极致表面 + 🛡️ 超高强度","✨ 全能组合（+ AMS换料优化）","💎 仅极致表面质量","🛡️ 仅超高强度","⚖️ 速度质量平衡（高效）","100% — 严格按机型JSON出厂上限（默认）","90% — 保守模式（更低振动与磨损）","80% — 静音模式 / 最高机械稳定性","推荐 — 免费","免费额度","推荐 — 视觉 + 工程","快速、经济且支持视觉","推荐 — 最佳平衡","极速"],"zh_TW":["免費 / 付費","High（深度推理）","Medium（均衡）","Low（快速）","📌 側邊欄（在準備/預覽頁自動開啟）","🗂️ 頂部標籤按鈕（頂部欄顯示 \"✨ Orca AI Optimizer Pro\"）","選擇側邊欄時會自動隨準備頁開啟並隱藏頂部按鈕。","🎯 依3D幾何自適應（無偏 — 推薦）","💎 極致表面 + 🛡️ 超高強度 + 🌲 精準支撐","💎 極致表面 + 🛡️ 超高強度","✨ 全能組合（+ AMS換料最佳化）","💎 僅極致表面品質","🛡️ 僅超高強度","⚖️ 速度品質平衡（高效）","100% — 嚴格依機型JSON出廠上限（預設）","90% — 保守模式（更低振動與磨損）","80% — 靜音模式 / 最高機械穩定性","推薦 — 免費","免費額度","推薦 — 視覺 + 工程","快速、經濟且支援視覺","推薦 — 最佳平衡","極速"],"ja":["無料 / 有料","High（最大推論）","Medium（バランス）","Low（高速）","📌 サイドバー（準備/プレビューで自動表示）","🗂️ 上部タブボタン（上部バーに \"✨ Orca AI Optimizer Pro\"）","サイドバーを選ぶと準備タブと一緒に自動で開き、上部ボタンは非表示になります。","🎯 3D形状ベース自動適応（バイアスなし — 推奨）","💎 最高仕上げ + 🛡️ 超高強度 + 🌲 精密サポート","💎 最高仕上げ + 🛡️ 超高強度","✨ フルコンボ（+ AMSパージ節約）","💎 最高仕上げのみ","🛡️ 超高強度のみ","⚖️ 高速バランス（生産性重視）","100% — 機種JSONのメーカー上限そのまま（既定）","90% — 保守的（振動と摩耗を低減）","80% — 静音モード / 最大の機械的安定性","推奨 — 無料","無料枠","推奨 — 画像認識 + エンジニアリング","高速・低コスト・画像対応","推奨 — 最適バランス","超高速"],"ko":["무료 / 유료","High (최대 추론)","Medium (균형)","Low (빠름)","📌 사이드 패널 (준비/미리보기에서 자동 열림)","🗂️ 상단 탭 버튼 (상단 바 \"✨ Orca AI Optimizer Pro\")","사이드 패널 선택 시 준비 탭과 함께 자동으로 열리며 상단 버튼은 숨겨집니다.","🎯 3D 형상 기반 자동 적응 (무편향 — 권장)","💎 완벽한 표면 + 🛡️ 초고강도 + 🌲 정밀 서포트","💎 완벽한 표면 + 🛡️ 초고강도","✨ 풀 콤보 (+ AMS 퍼지)","💎 완벽한 표면만","🛡️ 초고강도만","⚖️ 빠른 균형 (생산성)","100% — 기기 JSON 제조사 한계 그대로 (기본값)","90% — 보수적 (진동 및 마모 감소)","80% — 저소음 모드 / 최대 기계적 안정성","권장 — 무료","무료 티어","권장 — 비전 + 엔지니어링","빠름, 저비용 및 비전","권장 — 최적 균형","초고속"],"ru":["Бесплатно / Платно","High (Макс. глубина)","Medium (Баланс)","Low (Быстро)","📌 Боковая панель (автооткрытие в Подготовке)","🗂️ Верхняя вкладка (\"✨ Orca AI Optimizer Pro\")","При выборе боковой панели она открывается автоматически рядом с Подготовкой.","🎯 Автоадаптация по 3D-геометрии (Без смещения — Реком.)","💎 Качество + 🛡️ Прочность + 🌲 Поддержки","💎 Качество + 🛡️ Прочность","✨ Полный набор (+ Продувка AMS)","💎 Только идеальная поверхность","🛡️ Только сверхпрочность","⚖️ Быстрый баланс (Скорость)","100% — Точный предел из JSON принтера (По умолч.)","90% — Щадящий (меньше вибраций и износа)","80% — Тихий режим / Макс. стабильность","Рекомендуется — Бесплатно","Бесплатный тариф","Рекомендуется — Зрение + Инженерия","Быстрый, экономный и со зрением","Рекомендуется — Лучший баланс","Сверхбыстрый"],"pl":["Darmowy / Płatny","High (Maks. rozumowanie)","Medium (Zrównoważony)","Low (Szybki)","📌 Panel boczny (auto-otwieranie w Przygotuj)","🗂️ Górna zakładka (\"✨ Orca AI Optimizer Pro\")","Panel boczny otwiera się automatycznie obok zakładki Przygotuj i ukrywa górny przycisk.","🎯 Auto-adaptacja wg geometrii 3D (Bez uprzedzeń — Zalecane)","💎 Wykończenie + 🛡️ Wytrzymałość + 🌲 Podpory","💎 Wykończenie + 🛡️ Wytrzymałość","✨ Pełny pakiet (+ Czyszczenie AMS)","💎 Tylko idealne wykończenie","🛡️ Tylko ultra wytrzymałość","⚖️ Szybki balans (Wydajność)","100% — Dokładny limit z JSON drukarki (Domyślny)","90% — Oszczędny (mniej wibracji i zużycia)","80% — Tryb cichy / Maks. stabilność","Zalecany — Darmowy","Darmowy plan","Zalecany — Wizja + Inżynieria","Szybki, tani i z wizją","Zalecany — Najlepszy balans","Ultraszybki"],"cs":["Zdarma / Placené","High (Max. uvažování)","Medium (Vyvážené)","Low (Rychlé)","📌 Boční panel (auto-otevření v Přípravě)","🗂️ Horní záložka (\"✨ Orca AI Optimizer Pro\")","Při volbě bočního panelu se otevírá automaticky vedle Přípravy a skryje horní tlačítko.","🎯 Auto-adaptivní podle 3D geometrie (Neutrální — Doporučeno)","💎 Povrch + 🛡️ Pevnost + 🌲 Podpory","💎 Povrch + 🛡️ Pevnost","✨ Kompletní sada (+ Proplach AMS)","💎 Pouze dokonalý povrch","🛡️ Pouze extra pevnost","⚖️ Rychlá rovnováha (Produktivita)","100% — Přesný limit z JSON tiskárny (Výchozí)","90% — Konzervativní (méně vibrací)","80% — Tichý režim / Max. stabilita","Doporučeno — Zdarma","Zdarma (Free Tier)","Doporučeno — Vidění + Inženýrství","Rychlý, úsporný a s viděním","Doporučeno — Nejlepší rovnováha","Ultrarychlý"],"nl":["Gratis / Betaald","High (Max. redenering)","Medium (Gebalanceerd)","Low (Snel)","📌 Zijpaneel (opent automatisch bij Voorbereiden)","🗂️ Bovenste tab (\"✨ Orca AI Optimizer Pro\")","Bij Zijpaneel opent het paneel automatisch naast Voorbereiden en verbergt de bovenste knop.","🎯 Auto-adaptief via 3D-geometrie (Neutraal — Aanbevolen)","💎 Afwerking + 🛡️ Sterkte + 🌲 Steunen","💎 Afwerking + 🛡️ Sterkte","✨ Volledige combo (+ AMS-spoeling)","💎 Alleen perfecte afwerking","🛡️ Alleen extra sterk","⚖️ Snelle balans (Productiviteit)","100% — Exacte fabriekslimiet uit JSON (Standaard)","90% — Conservatief (minder trilling & slijtage)","80% — Stille modus / Maximale stabiliteit","Aanbevolen — Gratis","Gratis laag","Aanbevolen — Visie + Engineering","Snel, voordelig & visie","Aanbevolen — Beste balans","Ultrasnel"],"tr":["Ücretsiz / Ücretli","High (Maks. Muhakeme)","Medium (Dengeli)","Low (Hızlı)","📌 Yan Panel (Hazırla/Önizleme sekmesinde otomatik açılır)","🗂️ Üst Sekme Düğmesi (\"✨ Orca AI Optimizer Pro\")","Yan Panel seçildiğinde Hazırla sekmesiyle birlikte otomatik açılır ve üst düğme gizlenir.","🎯 3D Geometriye Göre Otomatik (Tarafsız — Önerilen)","💎 Kusursuz Yüzey + 🛡️ Ultra Dayanım + 🌲 Hassas Destek","💎 Kusursuz Yüzey + 🛡️ Ultra Dayanım","✨ Tam Paket (+ AMS Temizleme)","💎 Sadece Kusursuz Yüzey","🛡️ Sadece Ultra Dayanım","⚖️ Hızlı Denge (Verimlilik)","100% — Yazıcı JSON tam fabrika limiti (Varsayılan)","90% — Korumacı (daha az titreşim ve aşınma)","80% — Sessiz Mod / Maksimum Mekanik Kararlılık","Önerilen — Ücretsiz","Ücretsiz Katman","Önerilen — Görüş + Mühendislik","Hızlı, Ekonomik ve Görüş","Önerilen — En İyi Denge","Ultra Hızlı"],"hu":["Ingyenes / Fizetős","High (Max. elemzés)","Medium (Kiegyensúlyozott)","Low (Gyors)","📌 Oldalsáv (automatikusan megnyílik Előkészítésnél)","🗂️ Felső fül gomb (\"✨ Orca AI Optimizer Pro\")","Oldalsáv esetén automatikusan megnyílik az Előkészítés mellett és elrejti a felső gombot.","🎯 3D geometria alapú automatikus (Semleges — Ajánlott)","💎 Tökéletes felület + 🛡️ Extra szilárd + 🌲 Precíz támasz","💎 Tökéletes felület + 🛡️ Extra szilárd","✨ Teljes csomag (+ AMS öblítés)","💎 Csak tökéletes felület","🛡️ Csak extra szilárdság","⚖️ Gyors egyensúly (Hatékonyság)","100% — Pontos gyári JSON határérték (Alapértelmezett)","90% — Kímélő (kevesebb rezgés és kopás)","80% — Csendes mód / Maximális mechanikai stabilitás","Ajánlott — Ingyenes","Ingyenes csomag","Ajánlott — Látás + Mérnöki","Gyors, gazdaságos és látás","Ajánlott — Legjobb egyensúly","Ultragyors"],"uk":["Безкоштовно / Платно","High (Макс. глибина)","Medium (Баланс)","Low (Швидко)","📌 Бічна панель (автовідкриття у Підготовці)","🗂️ Верхня вкладка (\"✨ Orca AI Optimizer Pro\")","При виборі бічної панелі вона відкривається автоматично поруч із Підготовкою.","🎯 Автоадаптація за 3D-геометрією (Без упередження — Реком.)","💎 Якість + 🛡️ Міцність + 🌲 Підтримки","💎 Якість + 🛡️ Міцність","✨ Повний набір (+ Продувка AMS)","💎 Лише ідеальна поверхня","🛡️ Лише надміцність","⚖️ Швидкий баланс (Продуктивність)","100% — Точна межа з JSON принтера (За замовч.)","90% — Ощадний (менше вібрацій і зносу)","80% — Тихий режим / Макс. стабільність","Рекомендовано — Безкоштовно","Безкоштовний тариф","Рекомендовано — Зір + Інженерія","Швидкий, економний і із зором","Рекомендовано — Найкращий баланс","Надшвидкий"],"sv":["Gratis / Betald","High (Max resonemang)","Medium (Balanserad)","Low (Snabb)","📌 Sidopanel (öppnas automatiskt i Förbered)","🗂️ Övre flikknapp (\"✨ Orca AI Optimizer Pro\")","Med Sidopanel öppnas panelen automatiskt bredvid Förbered och döljer toppknappen.","🎯 Auto-adaptiv efter 3D-geometri (Neutral — Rekommenderad)","💎 Finish + 🛡️ Ultrastark + 🌲 Precisionsstöd","💎 Finish + 🛡️ Ultrastark","✨ Komplett kombo (+ AMS-rensning)","💎 Endast perfekt finish","🛡️ Endast ultrastark","⚖️ Snabb balans (Produktivitet)","100% — Exakt tillverkargräns från JSON (Standard)","90% — Försiktig (mindre vibration & slitage)","80% — Tyst läge / Maximal mekanisk stabilitet","Rekommenderad — Gratis","Gratisnivå","Rekommenderad — Vision + Teknik","Snabb, prisvärd & vision","Rekommenderad — Bäst balans","Ultrasnabb"],"ro":["Gratuit / Plătit","High (Raționament Max)","Medium (Echilibrat)","Low (Rapid)","📌 Bară laterală (deschidere auto în Pregătire)","🗂️ Filă superioară (\"✨ Orca AI Optimizer Pro\")","Cu Bara laterală, panoul se deschide automat lângă Pregătire și ascunde butonul de sus.","🎯 Auto-adaptiv după geometria 3D (Fără bias — Recomandat)","💎 Finisaj + 🛡️ Rezistență + 🌲 Suporturi","💎 Finisaj + 🛡️ Rezistență","✨ Combo complet (+ Purjare AMS)","💎 Doar finisaj impecabil","🛡️ Doar ultra rezistență","⚖️ Echilibru rapid (Productivitate)","100% — Limită exactă din JSON imprimantă (Implicit)","90% — Conservator (vibrații și uzură reduse)","80% — Mod silențios / Stabilitate maximă","Recomandat — Gratuit","Nivel gratuit","Recomandat — Viziune + Inginerie","Rapid, economic și viziune","Recomandat — Cel mai bun echilibru","Ultra rapid"],"vi":["Miễn phí / Trả phí","High (Suy luận tối đa)","Medium (Cân bằng)","Low (Nhanh)","📌 Thanh bên (tự mở ở tab Chuẩn bị/Xem trước)","🗂️ Nút tab trên (\"✨ Orca AI Optimizer Pro\")","Khi chọn Thanh bên, bảng sẽ tự mở cạnh tab Chuẩn bị và ẩn nút trên thanh công cụ.","🎯 Tự thích ứng theo hình học 3D (Khuyên dùng)","💎 Bề mặt mịn + 🛡️ Siêu bền + 🌲 Hỗ trợ chuẩn","💎 Bề mặt mịn + 🛡️ Siêu bền","✨ Trọn bộ (+ Xả nhựa AMS)","💎 Chỉ bề mặt mịn","🛡️ Chỉ siêu bền","⚖️ Cân bằng nhanh (Hiệu suất)","100% — Đúng giới hạn JSON nhà sản xuất (Mặc định)","90% — An toàn (giảm rung và mài mòn)","80% — Chế độ êm / Ổn định cơ khí tối đa","Khuyên dùng — Miễn phí","Gói miễn phí","Khuyên dùng — Thị giác + Kỹ thuật","Nhanh, tiết kiệm & thị giác","Khuyên dùng — Cân bằng tốt nhất","Siêu nhanh"],"th":["ฟรี / เสียเงิน","High (วิเคราะห์สูงสุด)","Medium (สมดุล)","Low (เร็ว)","📌 แถบด้านข้าง (เปิดอัตโนมัติในหน้าเตรียมพิมพ์)","🗂️ ปุ่มแท็บด้านบน (\"✨ Orca AI Optimizer Pro\")","เมื่อเลือกแถบด้านข้าง จะเปิดอัตโนมัติพร้อมหน้าเตรียมพิมพ์และซ่อนปุ่มด้านบน","🎯 ปรับอัตโนมัติตามรูปทรง 3D (แนะนำ)","💎 ผิวเนียน + 🛡️ แข็งแรงพิเศษ + 🌲 ซัพพอร์ตแม่นยำ","💎 ผิวเนียน + 🛡️ แข็งแรงพิเศษ","✨ ครบชุด (+ ลดการไล่เส้น AMS)","💎 เฉพาะผิวเนียน","🛡️ เฉพาะแข็งแรงพิเศษ","⚖️ สมดุลความเร็ว (เน้นงานไว)","100% — ตามขีดจำกัด JSON โรงงาน (ค่าเริ่มต้น)","90% — ถนอมเครื่อง (ลดแรงสั่นและการสึกหรอ)","80% — โหมดเงียบ / เสถียรภาพสูงสุด","แนะนำ — ฟรี","ฟรีเทียร์","แนะนำ — ภาพ + วิศวกรรม","เร็ว ประหยัด และรองรับภาพ","แนะนำ — สมดุลที่สุด","เร็วมาก"],"id":["Gratis / Berbayar","High (Penalaran Maks)","Medium (Seimbang)","Low (Cepat)","📌 Sidebar (buka otomatis di tab Siapkan/Pratinjau)","🗂️ Tombol Tab Atas (\"✨ Orca AI Optimizer Pro\")","Saat Sidebar dipilih, panel terbuka otomatis di samping Siapkan dan menyembunyikan tombol atas.","🎯 Auto-Adaptif Geometri 3D (Netral — Disarankan)","💎 Halus + 🛡️ Ekstra Kuat + 🌲 Penopang Presisi","💎 Halus + 🛡️ Ekstra Kuat","✨ Paket Lengkap (+ Purge AMS)","💎 Hanya Permukaan Halus","🛡️ Hanya Ekstra Kuat","⚖️ Keseimbangan Cepat (Produktivitas)","100% — Batas tepat pabrikan dari JSON (Default)","90% — Konservatif (getaran & keausan lebih rendah)","80% — Mode Senyap / Stabilitas Mekanik Maksimal","Disarankan — Gratis","Tingkat Gratis","Disarankan — Visi + Rekayasa","Cepat, Hemat & Visi","Disarankan — Keseimbangan Terbaik","Ultra Cepat"],"ca":["Gratuït / De pagament","High (Raonament Màx)","Medium (Equilibrat)","Low (Ràpid)","📌 Barra lateral (s'obre automàticament a Preparar)","🗂️ Pestanya superior (\"✨ Orca AI Optimizer Pro\")","En triar Barra lateral, s'obre automàticament amb Preparar i amaga el botó superior.","🎯 Auto-Adaptatiu per Geometria 3D (Sense biaix — Recomanat)","💎 Acabat + 🛡️ Resistència + 🌲 Suports","💎 Acabat + 🛡️ Resistència","✨ Combo complet (+ Purga AMS)","💎 Només acabat impecable","🛡️ Només ultra resistència","⚖️ Equilibri ràpid (Productivitat)","100% — Límit exacte del fabricant des de JSON (Per defecte)","90% — Conservador (menys vibració i desgast)","80% — Mode silenciós / Màxima estabilitat mecànica","Recomanat — Gratuït","Nivell gratuït","Recomanat — Visió + Enginyeria","Ràpid, econòmic i visió","Recomanat — Millor equilibri","Ultra ràpid"]};
-    const o = CFG_OPTS_23[norm] || CFG_OPTS_23.en;
-    const optMap = {
-        cfgProvider: { gemini: "✨ Google Gemini (" + o[0] + ")" },
-        cfgThinking: { high: o[1], medium: o[2], low: o[3] },
-        cfgUiAccessMode: { dock: o[4], page: o[5] },
-        cfgDefaultGoals: {
-            "Auto-Adaptativo por Geometria (Sem Viés)": o[7],
-            "Acabamento Impecável + Ultra Resistência + Suportes Cirúrgicos": o[8],
-            "Acabamento Impecável + Ultra Resistência": o[9],
-            "Acabamento Impecável + Ultra Resistência + Suportes Cirúrgicos + Purga AMS": o[10],
-            "Acabamento Impecável": o[11],
-            "Ultra Resistência": o[12],
-            "Balanço Rápido": o[13]
-        },
-        cfgSafetyMargin: { "100": o[14], "90": o[15], "80": o[16] }
-    };
-    Object.keys(optMap).forEach(selId => {
-        const sel = document.getElementById(selId);
-        if (!sel) return;
-        Array.from(sel.options).forEach(opt => {
-            if (optMap[selId][opt.value]) opt.textContent = optMap[selId][opt.value];
-        });
-    });
-    const mSel = document.getElementById("cfgModel");
-    if (mSel) {
-        Array.from(mSel.options).forEach(opt => {
-            const raw = opt.dataset.origLabel || (opt.dataset.origLabel = opt.textContent || "");
-            opt.textContent = raw
-                .replace(/Recomendado — Gratuito/g, o[17])
-                .replace(/Gratuito no Free Tier/g, o[18])
-                .replace(/Recomendado — Visão \+ Engenharia/g, o[19])
-                .replace(/Rápido, Econômico e Visão/g, o[20])
-                .replace(/Recomendado — Equilíbrio Ideal/g, o[21])
-                .replace(/Ultra Rápido/g, o[22]);
-        });
-    }
-    const modeSel = document.getElementById("cfgUiAccessMode");
-    if (modeSel && modeSel.nextElementSibling && modeSel.nextElementSibling.classList.contains("hint")) {
-        modeSel.nextElementSibling.textContent = o[6];
-    }
-    const CFG_EX_23 = {"en":["🔒 Keep API keys for this session only (do not save keys to disk)","Choose how Optimizer stays active:"],"pt_BR":["🔒 Manter chaves somente nesta sessão (não gravar chaves de API em disco)","Escolha como o Optimizer deve ficar ativo:"],"es":["🔒 Mantener claves solo en esta sesión (no guardar claves API en disco)","Elige cómo mantener activo el Optimizer:"],"fr":["🔒 Garder les clés pour cette session uniquement (ne pas enregistrer sur disque)","Choisissez comment Optimizer reste actif :"],"de":["🔒 API-Schlüssel nur für diese Sitzung behalten (nicht auf Festplatte speichern)","Wähle, wie der Optimizer aktiv bleibt:"],"it":["🔒 Mantieni le chiavi solo per questa sessione (non salvare su disco)","Scegli come mantenere attivo l'Optimizer:"],"zh_CN":["🔒 仅在本次会话保留 API 密钥（不写入硬盘）","选择 Optimizer 的启用方式："],"zh_TW":["🔒 僅在本次工作階段保留 API 金鑰（不寫入硬碟）","選擇 Optimizer 的啟用方式："],"ja":["🔒 APIキーをこのセッションのみ保持（ディスクに保存しない）","Optimizerの表示・有効化方法を選択："],"ko":["🔒 이번 세션 동안만 API 키 유지 (디스크에 저장 안 함)","Optimizer 활성화 방식 선택:"],"ru":["🔒 Хранить API-ключи только в этой сессии (не сохранять на диск)","Выберите режим работы Optimizer:"],"pl":["🔒 Zachowaj klucze API tylko w tej sesji (nie zapisuj na dysku)","Wybierz sposób działania Optimizer:"],"cs":["🔒 Uchovat API klíče pouze pro tuto relaci (neukládat na disk)","Zvolte, jak má Optimizer zůstat aktivní:"],"nl":["🔒 API-sleutels alleen voor deze sessie bewaren (niet op schijf opslaan)","Kies hoe Optimizer actief blijft:"],"tr":["🔒 API anahtarlarını yalnızca bu oturumda tut (diske kaydetme)","Optimizer'ın nasıl aktif kalacağını seçin:"],"hu":["🔒 API-kulcsok megőrzése csak ebben a munkamenetben (nincs lemezre mentés)","Válassza ki, hogyan maradjon aktív az Optimizer:"],"uk":["🔒 Зберігати API-ключі лише в цій сесії (не записувати на диск)","Виберіть режим роботи Optimizer:"],"sv":["🔒 Behåll API-nycklar endast denna session (spara ej på disk)","Välj hur Optimizer ska vara aktiv:"],"ro":["🔒 Păstrează cheile API doar în această sesiune (nu salva pe disc)","Alege cum rămâne activ Optimizer:"],"vi":["🔒 Chỉ giữ khóa API trong phiên này (không lưu vào ổ đĩa)","Chọn cách Optimizer hoạt động:"],"th":["🔒 เก็บคีย์ API เฉพาะเซสชันนี้เท่านั้น (ไม่บันทึกลงดิสก์)","เลือกวิธีเปิดใช้งาน Optimizer:"],"id":["🔒 Simpan kunci API hanya untuk sesi ini (jangan simpan ke disk)","Pilih cara Optimizer tetap aktif:"],"ca":["🔒 Mantén les claus API només aquesta sessió (no desis al disc)","Tria com ha d'estar actiu l'Optimizer:"]};
-    const ex = CFG_EX_23[norm] || CFG_EX_23.en;
-    const elMem = document.getElementById("cfgLblMemOnly"); if (elMem) elMem.textContent = ex[0];
-    const elAct = document.getElementById("cfgLblActiveMode"); if (elAct) elAct.textContent = ex[1];
-    const TIP_KEY_23 = {"en": "Show or hide API key", "pt_BR": "Mostrar ou ocultar chave", "es": "Mostrar u ocultar clave", "fr": "Afficher ou masquer la clé", "de": "Schlüssel anzeigen/verbergen", "it": "Mostra o nascondi chiave", "zh_CN": "显示或隐藏密钥", "zh_TW": "顯示或隱藏金鑰", "ja": "キーを表示/非表示", "ko": "키 표시/숨기기", "ru": "Показать или скрыть ключ", "pl": "Pokaż lub ukryj klucz", "cs": "Zobrazit nebo skrýt klíč", "nl": "Sleutel tonen of verbergen", "tr": "Anahtarı göster veya gizle", "hu": "Kulcs megjelenítése/elrejtése", "uk": "Показати або приховати ключ", "sv": "Visa eller dölj nyckel", "ro": "Arată sau ascunde cheia", "vi": "Hiện hoặc ẩn khóa", "th": "แสดงหรือซ่อนคีย์", "id": "Tampilkan atau sembunyikan kunci", "ca": "Mostra o amaga la clau"};
-    const elEye = document.getElementById("toggleKeyBtn"); if (elEye) elEye.setAttribute("title", TIP_KEY_23[norm] || TIP_KEY_23.en);
-    if (typeof updateKeyStatus === 'function') updateKeyStatus();
-}
-const cfgLangSel = document.getElementById("cfgUiLanguage");
-if (cfgLangSel) cfgLangSel.addEventListener("change", () => applyCfgLang(cfgLangSel.value));
-if (document.readyState === "loading") window.addEventListener("DOMContentLoaded", () => { initConfigUI(); applyCfgLang((document.getElementById("cfgUiLanguage") || {}).value || "auto"); });
-else { initConfigUI(); applyCfgLang((document.getElementById("cfgUiLanguage") || {}).value || "auto"); }
-</script>
-</body>
-</html>"""
-
+CONFIG_UI_HTML = zlib.decompress(base64.b64decode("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")).decode("utf-8")
 PANEL_HTML_TEMPLATE = r"""<!DOCTYPE html>
 <html lang="pt-BR">
 <head>
 <meta charset="UTF-8">
 <title>Orca AI Optimizer Pro v__PLUGIN_VERSION__</title>
-<style>:root{--bg:var(--orca-bg,#f8fafc);--fg:var(--orca-fg,#0f172a);--text:var(--orca-fg,#0f172a);--muted:#475569;--border:#cbd5e1;--card-bg:#ffffff;--card:#ffffff;--primary:#059669;--primary-hover:#047857;--success:#059669;--warn:#d97706;--danger:#dc2626;}*{box-sizing:border-box;margin:0;padding:0;font-family:var(--orca-font,system-ui,sans-serif);}body{background:var(--bg);color:var(--fg);padding:14px;font-size:12.5px;line-height:1.45;max-width:1120px;margin:0 auto;}.header{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:12px;padding-bottom:8px;border-bottom:1px solid var(--border);flex-wrap:wrap;}.header h2{font-size:15px;font-weight:700;color:var(--fg);}.header-right{display:flex;align-items:center;gap:6px;}.badge{font-size:10px;background:linear-gradient(135deg,#1d4ed8,#047857);color:#ffffff;padding:3px 9px;border-radius:12px;font-weight:700;}.step{background:var(--card-bg);color:#0f172a;border:1px solid var(--border);border-radius:8px;padding:10px 12px;margin-bottom:10px;box-shadow:0 1px 2px rgba(15,23,42,0.04);}.step-title{font-size:10.5px;text-transform:uppercase;letter-spacing:0.5px;color:#334155;margin-bottom:8px;font-weight:800;display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;}.sync-row{display:flex;gap:8px;align-items:center;margin-bottom:8px;flex-wrap:wrap;}button.secondary-btn{background:#f1f5f9;border:1px solid #94a3b8;color:#0f172a;font-weight:600;padding:6px 10px;border-radius:6px;font-size:11px;cursor:pointer;}button.secondary-btn:hover{background:#e2e8f0;}button.secondary-btn:disabled{opacity:0.6;cursor:not-allowed;}.sync-status{font-size:11.5px;color:#334155;font-weight:600;}.sync-status.loading{color:#b45309;font-weight:700;}.sync-status.done{color:#047857;font-weight:700;}.sync-status.error{color:#b91c1c;font-weight:700;}.score-banner{display:flex;align-items:center;gap:10px;margin-bottom:8px;padding:8px 10px;background:#f1f5f9;color:#0f172a;border-radius:6px;border:1px solid #cbd5e1;}.score-circle{width:42px;height:42px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-weight:800;background:#ffffff;border:2.5px solid #059669;color:#065f46;flex-shrink:0;}.score-list{font-size:11.5px;color:#0f172a;font-weight:500;list-style:none;width:100%;}.conn-card{padding:8px 10px;border-radius:6px;font-size:11.5px;margin-bottom:8px;border:1.5px solid var(--border);font-weight:500;}.conn-card.ok{background:#ecfdf5;border-color:#059669;color:#064e3b;}.conn-card.warn{background:#fffbeb;border-color:#d97706;color:#78350f;}.diff-table{width:100%;border-collapse:collapse;margin-top:6px;font-size:11px;color:#0f172a;}.diff-table th,.diff-table td{padding:5px 4px;text-align:left;border-bottom:1px solid #cbd5e1;vertical-align:top;color:#0f172a;}.diff-table th{color:#334155;font-size:10.5px;font-weight:700;}.val-old{color:#64748b;text-decoration:line-through;}.val-new{color:#047857;font-weight:700;}.telemetry-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(165px,1fr));gap:6px;font-size:11.5px;}.tele-card{background:#f8fafc;border:1px solid #cbd5e1;border-radius:5px;padding:6px 8px;color:#0f172a;}.tele-label{font-size:9.5px;color:#475569;font-weight:600;display:block;}.tele-val{font-weight:700;font-size:11px;color:#0f172a;}.modes-flex{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px;}.mode-pill{background:#f1f5f9;border:1px solid #94a3b8;color:#0f172a;font-size:11px;font-weight:500;padding:5px 10px;border-radius:14px;cursor:pointer;user-select:none;}.mode-pill.active{background:linear-gradient(135deg,#1d4ed8,#047857);color:#ffffff;border-color:#047857;font-weight:700;}textarea,input[type="number"],input[type="password"],input[type="text"],input[type="file"],select{width:100%;background:#ffffff;border:1px solid #94a3b8;color:#0f172a;font-weight:500;padding:7px 8px;border-radius:5px;font-size:11.5px;}.actions-vertical{display:flex;flex-direction:column;gap:8px;}button.hero-btn,button.local-btn{width:100%;border:none;border-radius:8px;padding:11px 14px;font-weight:700;cursor:pointer;display:flex;flex-direction:column;gap:2px;align-items:center;justify-content:center;}button.hero-btn{background:linear-gradient(135deg,#1d4ed8 0%,#047857 100%);color:#ffffff;}button.hero-btn:disabled,button.local-btn:disabled{opacity:0.6;cursor:not-allowed;}button.local-btn{background:#f1f5f9;color:#0f172a;border:1px solid #94a3b8;}button.local-btn:hover{background:#e2e8f0;}.hero-sub{font-size:10px;font-weight:400;opacity:0.92;}.status-msg{margin-bottom:10px;padding:8px 10px;border-radius:5px;font-size:11.5px;font-weight:600;display:none;}.status-msg.success{background:#d1fae5;border:1.5px solid #059669;color:#064e3b;}.status-msg.error{background:#fee2e2;border:1.5px solid #dc2626;color:#7f1d1d;}.highlight-card{background:#ecfdf5;border-left:4px solid #059669;color:#064e3b;font-weight:500;padding:8px 10px;border-radius:0 4px 4px 0;font-size:11.5px;margin-bottom:8px;}.cat-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:5px;margin-bottom:8px;font-size:11px;}.cat-item{background:#f8fafc;color:#0f172a;padding:6px 8px;border-radius:4px;border:1px solid #cbd5e1;}.tips-box{margin-top:8px;padding:8px 10px;background:#fffbeb;border:1.5px solid #d97706;color:#78350f;border-radius:5px;font-size:11px;list-style-position:inside;}.grid-2{display:grid;grid-template-columns:1fr 1fr;gap:6px;}.action-row{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:5px 0;border-bottom:1px dashed #cbd5e1;flex-wrap:wrap;}.action-row:last-child{border-bottom:none;}.action-text{flex:1;min-width:170px;font-size:11.5px;line-height:1.38;color:inherit;font-weight:600;}button.quick-action-btn{background:linear-gradient(135deg,#1d4ed8,#047857);color:#ffffff;border:1px solid #065f46;border-radius:5px;padding:5px 10px;font-size:10.5px;font-weight:700;cursor:pointer;white-space:nowrap;flex-shrink:0;transition:opacity 0.15s;}button.quick-action-btn:hover{opacity:0.92;}button.quick-action-btn:disabled{opacity:0.6;cursor:not-allowed;}.action-done-badge{display:inline-flex;align-items:center;gap:5px;background:#d1fae5;border:1.5px solid #059669;color:#064e3b;padding:4px 9px;border-radius:5px;font-size:11px;font-weight:700;}.dirty-badge{display:none;align-items:center;gap:4px;background:#fef3c7;border:1px solid #d97706;color:#92400e;padding:2px 8px;border-radius:10px;font-size:10px;font-weight:700;}.spark-wrap{display:flex;align-items:flex-end;gap:4px;height:34px;padding:4px 6px;background:#ffffff;border:1px solid #cbd5e1;border-radius:5px;margin-top:5px;}.spark-bar{flex:1;max-width:22px;border-radius:3px 3px 0 0;min-height:5px;position:relative;transition:height 0.2s;}@keyframes aiPulseGlow{0%{box-shadow:0 0 0 0 rgba(79,70,229,0.45);}70%{box-shadow:0 0 0 8px rgba(79,70,229,0);}100%{box-shadow:0 0 0 0 rgba(79,70,229,0);}}@keyframes aiProgressSlide{0%{background-position:0% 50%;}100%{background-position:200% 50%;}}.ai-cert-card{border-radius:8px;padding:10px 12px;margin-bottom:10px;border:2px solid #4f46e5;background:linear-gradient(135deg,#eef2ff 0%,#ecfdf5 100%);color:#0f172a;animation:aiPulseGlow 1.8s ease-out 2;}.ai-cert-card.physics-only{border-color:#0284c7;background:linear-gradient(135deg,#f0f9ff 0%,#f8fafc 100%);}.ai-cert-header{display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:8px;padding-bottom:6px;border-bottom:1px solid rgba(79,70,229,0.2);}.ai-cert-badge{display:inline-flex;align-items:center;gap:5px;background:linear-gradient(135deg,#4f46e5,#059669);color:#ffffff;font-size:10.5px;font-weight:800;padding:4px 10px;border-radius:14px;letter-spacing:0.3px;}.ai-cert-badge.physics{background:linear-gradient(135deg,#0284c7,#0f766e);}.ai-cert-meta{font-size:10.5px;font-weight:700;color:#312e81;}.ai-stage2-wait-bar{display:none;margin-bottom:8px;padding:8px 10px;border-radius:6px;background:#eff6ff;border:1.5px solid #3b82f6;color:#1e3a8a;font-size:11px;font-weight:700;}.ai-progress-track{height:5px;width:100%;border-radius:3px;margin-top:5px;background:linear-gradient(90deg,#3b82f6,#10b981,#6366f1,#3b82f6);background-size:200% 100%;animation:aiProgressSlide 1.6s linear infinite;}.kpi-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(125px,1fr));gap:6px;margin-bottom:8px;}.kpi-box{background:#ffffff;border:1px solid #cbd5e1;border-radius:6px;padding:6px 8px;text-align:center;}.kpi-lbl{font-size:9.5px;color:#475569;font-weight:700;text-transform:uppercase;display:block;}.kpi-val{font-size:13px;font-weight:800;color:#0f172a;margin-top:2px;display:block;}.kpi-val.up{color:#047857;}.kpi-val.ai{color:#4338ca;}.deltas-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(185px,1fr));gap:6px;margin-top:6px;}.delta-chip{background:#ffffff;border:1px solid #cbd5e1;border-left:3.5px solid #059669;border-radius:5px;padding:5px 8px;font-size:10.5px;display:flex;flex-direction:column;gap:2px;}.delta-chip.ai-origin{border-left-color:#4f46e5;background:#fafaf9;}.delta-chip-top{display:flex;justify-content:space-between;align-items:center;gap:4px;font-weight:700;color:#0f172a;}.delta-chip-vals{font-size:11px;display:flex;align-items:center;gap:5px;flex-wrap:wrap;}.origin-badge{display:inline-block;padding:1px 6px;border-radius:9px;font-size:9px;font-weight:800;letter-spacing:0.2px;vertical-align:middle;}.origin-badge.ai{background:#e0e7ff;color:#3730a3;border:1px solid #818cf8;}.origin-badge.physics{background:#e0f2fe;color:#075985;border:1px solid #7dd3fc;}.origin-badge.locked{background:#fef3c7;color:#92400e;border:1px solid #fcd34d;}.applied-pill{display:inline-block;background:#d1fae5;color:#065f46;border:1px solid #10b981;font-size:9px;font-weight:800;padding:1px 5px;border-radius:8px;margin-left:4px;}.row-changed{background:#f0fdf4;}.row-ai-refined{background:#eef2ff;}[data-theme="dark"]{--bg:#181b20;--fg:#e5e7eb;--card:#22262f;--card-bg:#22262f;--border:#323846;--text:#e5e7eb;--muted:#9ca3af;--primary:#10b981;--primary-hover:#059669;--surface-soft:#1d2129;}[data-theme="dark"] details{background:#1e2430 !important;color:#e5e7eb !important;border-color:#323846 !important;}[data-theme="dark"] .action-done-badge{background:#064e3b !important;border-color:#10b981 !important;color:#d1fae5 !important;}[data-theme="dark"] .dirty-badge{background:#451a03 !important;border-color:#d97706 !important;color:#fef3c7 !important;}[data-theme="dark"] .applied-pill{background:#064e3b !important;color:#a7f3d0 !important;border-color:#10b981 !important;}[data-theme="dark"] .origin-badge.ai{background:#312e81 !important;color:#e0e7ff !important;border-color:#6366f1 !important;}[data-theme="dark"] .origin-badge.physics{background:#0c4a6e !important;color:#e0f2fe !important;border-color:#38bdf8 !important;}[data-theme="dark"] .origin-badge.locked{background:#451a03 !important;color:#fef3c7 !important;border-color:#d97706 !important;}[data-theme="dark"] body{background:var(--bg);color:var(--text);}[data-theme="dark"] .step,[data-theme="dark"] .tele-card,[data-theme="dark"] .cat-card,[data-theme="dark"] .kpi-box,[data-theme="dark"] .delta-chip,[data-theme="dark"] .scenario-card{background:var(--card) !important;border-color:var(--border) !important;color:var(--text) !important;}[data-theme="dark"] .step-title{color:#34d399;border-bottom-color:var(--border);}[data-theme="dark"] input,[data-theme="dark"] select,[data-theme="dark"] textarea{background:#14171c !important;color:#f3f4f6 !important;border-color:#3a4152 !important;}[data-theme="dark"] .secondary-btn{background:#2a303c;color:#e5e7eb;border-color:#3f4759;}[data-theme="dark"] .secondary-btn:hover{background:#343b4a;}[data-theme="dark"] .mode-pill{background:#262b36;color:#d1d5db;border-color:#3c4456;}[data-theme="dark"] .mode-pill.active{background:#065f46;color:#ecfdf5;border-color:#10b981;}[data-theme="dark"] .conn-card.ok{background:#064e3b;border-color:#10b981;color:#d1fae5;}[data-theme="dark"] .conn-card.warn{background:#451a03;border-color:#d97706;color:#fef3c7;}[data-theme="dark"] .highlight-card{background:#1c2430;border-color:#334155;color:#e2e8f0;}[data-theme="dark"] .ai-cert-card{background:linear-gradient(135deg,#0b2922 0%,#172033 100%);border-color:#10b981;color:#e5e7eb;}[data-theme="dark"] .diff-table th{background:#1b1f27;color:#9ca3af;border-color:var(--border);}[data-theme="dark"] .diff-table td{border-color:var(--border);color:#e5e7eb;}[data-theme="dark"] .sticky-tabs{background:rgba(24,27,32,0.96);border-color:var(--border);}[data-theme="dark"] .sticky-footer{background:rgba(24,27,32,0.97);border-top-color:#10b981;color:#e5e7eb;}[data-theme="dark"] .mp-table th{background:#1b1f27;color:#9ca3af;}[data-theme="dark"] .mp-table td{border-color:var(--border);}.sticky-tabs{position:sticky;top:0;z-index:40;display:flex;gap:4px;background:rgba(248,250,252,0.96);backdrop-filter:blur(6px);padding:5px 4px;margin:4px 0 8px 0;border-bottom:1.5px solid var(--border);}.nav-tab-btn{flex:1;border:1px solid var(--border,#cbd5e1);background:var(--card,#ffffff);color:var(--fg,#0f172a);border-radius:7px;padding:6px 6px;font-size:11px;font-weight:700;cursor:pointer;transition:all 0.15s ease;text-align:center;}.nav-tab-btn:hover{border-color:#059669;color:#047857;}[data-theme="dark"] .nav-tab-btn{background:#22262f;color:#d1d5db;border-color:#323846;}[data-theme="dark"] .nav-tab-btn:hover{border-color:#10b981;color:#34d399;}[data-theme="dark"] .tele-val{color:#f1f5f9 !important;}[data-theme="dark"] .tele-label{color:#94a3b8 !important;}[data-theme="dark"] .score-banner{background:#1e2430 !important;color:#f1f5f9 !important;border:1px solid #334155 !important;}[data-theme="dark"] .score-circle{background:#0f172a !important;color:#f1f5f9 !important;}[data-theme="dark"] .score-list{color:#e2e8f0 !important;}[data-theme="dark"] .cat-item{background:#1e2430 !important;color:#f1f5f9 !important;border-color:#334155 !important;}[data-theme="dark"] .kpi-lbl{color:#94a3b8 !important;}[data-theme="dark"] .kpi-val{color:#f1f5f9 !important;}[data-theme="dark"] .kpi-val.up{color:#34d399 !important;}[data-theme="dark"] .kpi-val.ai{color:#a5b4fc !important;}[data-theme="dark"] .delta-chip-top{color:#f1f5f9 !important;}[data-theme="dark"] .val-old{color:#94a3b8 !important;}[data-theme="dark"] .val-new{color:#34d399 !important;}[data-theme="dark"] .ai-cert-meta{color:#cbd5e1 !important;}[data-theme="dark"] .sync-status{color:#cbd5e1 !important;}[data-theme="dark"] .sync-status.done{color:#34d399 !important;}[data-theme="dark"] .sync-status.loading{color:#fbbf24 !important;}[data-theme="dark"] .sync-status.error{color:#f87171 !important;}[data-theme="dark"] .row-changed{background:rgba(16,185,129,0.12) !important;}[data-theme="dark"] .row-ai-refined{background:rgba(99,102,241,0.15) !important;}[data-theme="dark"] .spark-wrap{background:#1e2430 !important;border-color:#334155 !important;}[data-theme="dark"] button.local-btn{background:#262b36 !important;color:#f1f5f9 !important;border-color:#3f4759 !important;}[data-theme="dark"] button.local-btn:hover{background:#323947 !important;}[data-theme="dark"] .tips-box{background:#451a03 !important;border-color:#d97706 !important;color:#fef3c7 !important;}[data-theme="dark"] .status-msg.success{background:#064e3b !important;color:#d1fae5 !important;border-color:#10b981 !important;}[data-theme="dark"] .status-msg.error{background:#450a0a !important;color:#fecaca !important;border-color:#ef4444 !important;}[data-theme="dark"] .conn-card{background:#1e2430;color:#e2e8f0;border-color:#334155;}.nav-tab-btn.active{background:#059669 !important;color:#ffffff !important;border-color:#047857 !important;box-shadow:0 2px 6px rgba(5,150,105,0.32);}.tab-pane{display:none;}.tab-pane.active{display:block;}.scenario-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-bottom:8px;}.scenario-card{border:1.5px solid var(--border);border-radius:7px;padding:7px 6px;background:var(--card);cursor:pointer;transition:border-color 0.15s,transform 0.1s;text-align:center;}.scenario-card:hover{border-color:var(--primary);transform:translateY(-1px);}.scenario-card.recommended{border-color:var(--primary);box-shadow:0 0 0 1px rgba(16,185,129,0.25);}.scenario-title{font-size:11px;font-weight:800;color:var(--primary);margin-bottom:2px;}.scenario-meta{font-size:10px;font-weight:700;line-height:1.35;}.scenario-sub{font-size:9px;color:var(--muted);margin-top:2px;}.tol-row{display:flex;gap:5px;flex-wrap:wrap;align-items:center;margin-top:7px;padding-top:7px;border-top:1px dashed var(--border);}.tol-pill{font-size:10px;font-weight:700;padding:3px 8px;border-radius:999px;border:1px solid var(--border);background:var(--card);color:var(--muted);cursor:pointer;}.tol-pill.active{background:#0f766e;color:#fff;border-color:#0f766e;}.mp-table{width:100%;border-collapse:collapse;font-size:10.5px;margin-top:6px;}.mp-table th,.mp-table td{border:1px solid var(--border);padding:4px 5px;text-align:left;}.mp-table th{background:#f1f5f9;font-weight:700;font-size:9.5px;}.supply-item-row{display:flex;gap:4px;align-items:center;margin-bottom:4px;}.sticky-footer{position:sticky;bottom:0;z-index:45;display:none;align-items:center;justify-content:space-between;gap:6px;background:rgba(255,255,255,0.97);backdrop-filter:blur(6px);border-top:2px solid var(--primary);padding:7px 8px;margin-top:8px;box-shadow:0 -4px 12px rgba(0,0,0,0.08);border-radius:8px 8px 0 0;}@media(prefers-color-scheme:dark){:root{--bg:var(--orca-bg,#0f172a);--fg:var(--orca-fg,#f1f5f9);--text:var(--orca-fg,#f1f5f9);--card:var(--orca-panel,#1e293b);--surface:#1e293b;--border:#334155;--muted:#94a3b8;}body{background:var(--bg);color:var(--fg);}.sticky-bar,.footer-bar{background:rgba(15,23,42,0.97) !important;color:var(--fg) !important;}input,select,textarea{background:#0f172a !important;color:#f1f5f9 !important;border-color:#334155 !important;}}
-/* Responsive layout for the dock and the full page (PR #1 by @tazhis). */
-:root[data-theme="light"]{color-scheme:light;--bg:#f3f6f8;--fg:#162939;--border:#cedae1;--muted:#475e70}
-:root[data-theme="dark"]{color-scheme:dark;--fg:#eef5fa;--bg:#12191f;--card:#1c262f;--card-bg:var(--card);--border:#394955;--muted:#b7c6d2}
-html{scroll-padding:64px 0 85px}
-body{padding:14px;overflow-wrap:anywhere;font-size:13px}
-.header{margin-bottom:4px;border:0;padding-bottom:4px}
-.header h2{font-size:17px;letter-spacing:-.3px}
-.header-right,.step-title>div,.sticky-footer,.sticky-footer>div{flex-wrap:wrap;max-width:100%}
-.header-right{flex:1 1 auto;justify-content:flex-end}
-#modelBadge{font-size:11px;background:var(--card);border:1px solid var(--border);color:var(--muted);padding:5px 9px}
-#btnThemeToggle,#langQuickSelect{font-size:12px!important;min-height:32px}
-#mainNavTabs{padding:7px 0;background:var(--bg);gap:5px;margin:0 0 6px}
-.nav-tab-btn{padding:8px 4px;font-size:12px;white-space:normal;min-width:0}
-.nav-tab-btn.active,.mode-pill.active,button.hero-btn{background:#087561!important;border-color:#087561!important;color:white!important;box-shadow:none}
-.step{padding:14px;border-radius:12px;margin-bottom:12px;background:var(--card);color:var(--fg)}
-.step-title{font-size:14px;text-transform:none;letter-spacing:0;font-weight:650;line-height:1.4;color:var(--fg);margin-bottom:12px}
-.step-title>span:first-child{flex:1 1 270px}
-.step-title>div{gap:6px!important}
-.grid-2{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
-.grid-2>div,.tele-card,.header-right,.score-list,.scenario-grid>*{min-width:0}
-button.secondary-btn,.mode-pill,.tol-pill,.quick-action-btn{font-size:12px!important;min-height:32px;line-height:1.35;white-space:normal}
-button.secondary-btn,.mode-pill,.tol-pill{border-radius:8px;border-color:var(--border)}
-.mode-pill,.tol-pill{display:inline-flex;align-items:center;padding:6px 9px}
-:is(button,.mode-pill,.tol-pill):hover:not(:disabled){filter:brightness(.95);border-color:#11957e}
-:focus-visible{outline:3px solid #308fe5;outline-offset:2px}
-label,.tele-label,.kpi-lbl,.hero-sub,.diff-table th,.mp-table th,#stickyFooterMeta{font-size:11.5px!important}
-.tele-val,.diff-table td,.mp-table td,.sync-status,.score-list,.conn-card,#tab-optimize>details{font-size:12.5px!important}
-.tele-card{padding:9px;border-radius:8px}
-.tele-label{margin-bottom:4px}
-input:not([type=checkbox],[type=radio],[type=range]),select,textarea{min-width:0;max-width:100%;font-size:13px;min-height:34px;border-radius:7px}
-input[type=checkbox]{accent-color:#087561}
-#objTable:not(:has(tbody tr)),#tab-optimize:not(.active)~#stickyActionBar{display:none!important}
-.table-scroll{overflow-x:auto;max-width:100%}
-.table-scroll table{min-width:465px}
-.diff-table :is(th,td),.mp-table :is(th,td){border-color:var(--border);color:var(--fg)}
-[data-theme=dark] :is(.diff-table,.diff-table td,.diff-table th,.mp-table td,.header h2){color:var(--fg)!important}
-[data-theme=dark] :is(.tele-card,.step){background:var(--card)!important;color:var(--fg)!important}
-[data-theme=dark] :is(.tele-card,.score-banner,.mode-pill:not(.active)){background:#24323e!important}
-[data-theme=dark] :is([style*="color:#475569"],[style*="color:#334155"],[style*="color:#64748b"]){color:var(--muted)!important}
-[data-theme=dark] :is(.mode-pill,.tol-pill,button.secondary-btn):hover{border-color:#36c5a1}
-@media(max-width:660px){
- .header-right{justify-content:flex-start}
- #modelBadge{margin-left:auto}
- #objTable,#objTable tbody{display:block}
- #objTable thead{display:none}
- #objTable tr{display:grid;grid-template-columns:1fr 1fr;gap:6px 10px;padding:10px 0;border-bottom:1px solid var(--border)}
- #objTable td{border:0;padding:0;display:block}
- #objTable td:nth-child(-n+2){grid-column:1/-1}
- #objTable td:first-child{font-weight:700}
- #objTable td:before{content:attr(data-caption);display:block;color:var(--muted);font-size:11px}
-}
-@media(max-width:405px){
- body{padding:8px}
- .step{padding:10px}
- .nav-tab-btn{font-size:11.5px;padding:6px 2px}
- .scenario-grid,.telemetry-grid{grid-template-columns:1fr}
- .step div[style*="display:flex"]{flex-wrap:wrap}
- .step div[style*="display:flex"]>*{max-width:100%}
-}
-@media(min-width:850px){
- body{padding:20px 24px}
- .actions-vertical{display:grid;grid-template-columns:repeat(3,1fr)}
- .step{padding:18px}
- .telemetry-grid{grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
-}
-@media(max-width:460px){div:has(>#filDocSymptom){flex-wrap:wrap}#filDocSymptom{flex:1 1 100%!important}#btnFilDocApply{width:100%}}
-[data-theme=dark] div[style*="background:#f8fafc"]{background:#24323e!important;border-color:var(--border)!important}
-@media(max-width:520px){
- .supply-item-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(72px,1.3fr) auto;margin-bottom:10px}
- .supply-item-row input:first-child{grid-column:1/-1;width:100%!important}
- .supply-item-row :is(select,input){width:100%!important}
-}
-</style>
+<style>:root{--bg:var(--orca-bg,#f8fafc);--fg:var(--orca-fg,#0f172a);--text:var(--orca-fg,#0f172a);--muted:#475569;--border:#cbd5e1;--card-bg:#ffffff;--card:#ffffff;--primary:#059669;--primary-hover:#047857;--success:#059669;--warn:#d97706;--danger:#dc2626;}*{box-sizing:border-box;margin:0;padding:0;font-family:var(--orca-font,system-ui,sans-serif);}body{background:var(--bg);color:var(--fg);padding:14px;font-size:12.5px;line-height:1.45;max-width:1120px;margin:0 auto;}.header{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:12px;padding-bottom:8px;border-bottom:1px solid var(--border);flex-wrap:wrap;}.header h2{font-size:15px;font-weight:700;color:var(--fg);}.header-right{display:flex;align-items:center;gap:6px;}.badge{font-size:10px;background:linear-gradient(135deg,#1d4ed8,#047857);color:#ffffff;padding:3px 9px;border-radius:12px;font-weight:700;}.step{background:var(--card-bg);color:#0f172a;border:1px solid var(--border);border-radius:8px;padding:10px 12px;margin-bottom:10px;box-shadow:0 1px 2px rgba(15,23,42,0.04);}.step-title{font-size:10.5px;text-transform:uppercase;letter-spacing:0.5px;color:#334155;margin-bottom:8px;font-weight:800;display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;}.sync-row{display:flex;gap:8px;align-items:center;margin-bottom:8px;flex-wrap:wrap;}button.secondary-btn{background:#f1f5f9;border:1px solid #94a3b8;color:#0f172a;font-weight:600;padding:6px 10px;border-radius:6px;font-size:11px;cursor:pointer;}button.secondary-btn:hover{background:#e2e8f0;}button.secondary-btn:disabled{opacity:0.6;cursor:not-allowed;}.sync-status{font-size:11.5px;color:#334155;font-weight:600;}.sync-status.loading{color:#b45309;font-weight:700;}.sync-status.done{color:#047857;font-weight:700;}.sync-status.error{color:#b91c1c;font-weight:700;}.score-banner{display:flex;align-items:center;gap:10px;margin-bottom:8px;padding:8px 10px;background:#f1f5f9;color:#0f172a;border-radius:6px;border:1px solid #cbd5e1;}.score-circle{width:42px;height:42px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-weight:800;background:#ffffff;border:2.5px solid #059669;color:#065f46;flex-shrink:0;}.score-list{font-size:11.5px;color:#0f172a;font-weight:500;list-style:none;width:100%;}.conn-card{padding:8px 10px;border-radius:6px;font-size:11.5px;margin-bottom:8px;border:1.5px solid var(--border);font-weight:500;}.conn-card.ok{background:#ecfdf5;border-color:#059669;color:#064e3b;}.conn-card.warn{background:#fffbeb;border-color:#d97706;color:#78350f;}.diff-table{width:100%;border-collapse:collapse;margin-top:6px;font-size:11px;color:#0f172a;}.diff-table th,.diff-table td{padding:5px 4px;text-align:left;border-bottom:1px solid #cbd5e1;vertical-align:top;color:#0f172a;}.diff-table th{color:#334155;font-size:10.5px;font-weight:700;}.val-old{color:#64748b;text-decoration:line-through;}.val-new{color:#047857;font-weight:700;}.telemetry-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(165px,1fr));gap:6px;font-size:11.5px;}.tele-card{background:#f8fafc;border:1px solid #cbd5e1;border-radius:5px;padding:6px 8px;color:#0f172a;}.tele-label{font-size:9.5px;color:#475569;font-weight:600;display:block;}.tele-val{font-weight:700;font-size:11px;color:#0f172a;}.modes-flex{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px;}.mode-pill{background:#f1f5f9;border:1px solid #94a3b8;color:#0f172a;font-size:11px;font-weight:500;padding:5px 10px;border-radius:14px;cursor:pointer;user-select:none;}.mode-pill.active{background:linear-gradient(135deg,#1d4ed8,#047857);color:#ffffff;border-color:#047857;font-weight:700;}textarea,input[type="number"],input[type="password"],input[type="text"],input[type="file"],select{width:100%;background:#ffffff;border:1px solid #94a3b8;color:#0f172a;font-weight:500;padding:7px 8px;border-radius:5px;font-size:11.5px;}.actions-vertical{display:flex;flex-direction:column;gap:8px;}button.hero-btn,button.local-btn{width:100%;border:none;border-radius:8px;padding:11px 14px;font-weight:700;cursor:pointer;display:flex;flex-direction:column;gap:2px;align-items:center;justify-content:center;}button.hero-btn{background:linear-gradient(135deg,#1d4ed8 0%,#047857 100%);color:#ffffff;}button.hero-btn:disabled,button.local-btn:disabled{opacity:0.6;cursor:not-allowed;}button.local-btn{background:#f1f5f9;color:#0f172a;border:1px solid #94a3b8;}button.local-btn:hover{background:#e2e8f0;}.hero-sub{font-size:10px;font-weight:400;opacity:0.92;}.status-msg{margin-bottom:10px;padding:8px 10px;border-radius:5px;font-size:11.5px;font-weight:600;display:none;}.status-msg.success{background:#d1fae5;border:1.5px solid #059669;color:#064e3b;}.status-msg.error{background:#fee2e2;border:1.5px solid #dc2626;color:#7f1d1d;}.highlight-card{background:#ecfdf5;border-left:4px solid #059669;color:#064e3b;font-weight:500;padding:8px 10px;border-radius:0 4px 4px 0;font-size:11.5px;margin-bottom:8px;}.cat-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:5px;margin-bottom:8px;font-size:11px;}.cat-item{background:#f8fafc;color:#0f172a;padding:6px 8px;border-radius:4px;border:1px solid #cbd5e1;}.tips-box{margin-top:8px;padding:8px 10px;background:#fffbeb;border:1.5px solid #d97706;color:#78350f;border-radius:5px;font-size:11px;list-style-position:inside;}.grid-2{display:grid;grid-template-columns:1fr 1fr;gap:6px;}.action-row{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:5px 0;border-bottom:1px dashed #cbd5e1;flex-wrap:wrap;}.action-row:last-child{border-bottom:none;}.action-text{flex:1;min-width:170px;font-size:11.5px;line-height:1.38;color:inherit;font-weight:600;}button.quick-action-btn{background:linear-gradient(135deg,#1d4ed8,#047857);color:#ffffff;border:1px solid #065f46;border-radius:5px;padding:5px 10px;font-size:10.5px;font-weight:700;cursor:pointer;white-space:nowrap;flex-shrink:0;transition:opacity 0.15s;}button.quick-action-btn:hover{opacity:0.92;}button.quick-action-btn:disabled{opacity:0.6;cursor:not-allowed;}.action-done-badge{display:inline-flex;align-items:center;gap:5px;background:#d1fae5;border:1.5px solid #059669;color:#064e3b;padding:4px 9px;border-radius:5px;font-size:11px;font-weight:700;}.dirty-badge{display:none;align-items:center;gap:4px;background:#fef3c7;border:1px solid #d97706;color:#92400e;padding:2px 8px;border-radius:10px;font-size:10px;font-weight:700;}.spark-wrap{display:flex;align-items:flex-end;gap:4px;height:34px;padding:4px 6px;background:#ffffff;border:1px solid #cbd5e1;border-radius:5px;margin-top:5px;}.spark-bar{flex:1;max-width:22px;border-radius:3px 3px 0 0;min-height:5px;position:relative;transition:height 0.2s;}@keyframes aiPulseGlow{0%{box-shadow:0 0 0 0 rgba(79,70,229,0.45);}70%{box-shadow:0 0 0 8px rgba(79,70,229,0);}100%{box-shadow:0 0 0 0 rgba(79,70,229,0);}}@keyframes aiProgressSlide{0%{background-position:0% 50%;}100%{background-position:200% 50%;}}.ai-cert-card{border-radius:8px;padding:10px 12px;margin-bottom:10px;border:2px solid #4f46e5;background:linear-gradient(135deg,#eef2ff 0%,#ecfdf5 100%);color:#0f172a;animation:aiPulseGlow 1.8s ease-out 2;}.ai-cert-card.physics-only{border-color:#0284c7;background:linear-gradient(135deg,#f0f9ff 0%,#f8fafc 100%);}.ai-cert-header{display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:8px;padding-bottom:6px;border-bottom:1px solid rgba(79,70,229,0.2);}.ai-cert-badge{display:inline-flex;align-items:center;gap:5px;background:linear-gradient(135deg,#4f46e5,#059669);color:#ffffff;font-size:10.5px;font-weight:800;padding:4px 10px;border-radius:14px;letter-spacing:0.3px;}.ai-cert-badge.physics{background:linear-gradient(135deg,#0284c7,#0f766e);}.ai-cert-meta{font-size:10.5px;font-weight:700;color:#312e81;}.ai-stage2-wait-bar{display:none;margin-bottom:8px;padding:8px 10px;border-radius:6px;background:#eff6ff;border:1.5px solid #3b82f6;color:#1e3a8a;font-size:11px;font-weight:700;}.ai-progress-track{height:5px;width:100%;border-radius:3px;margin-top:5px;background:linear-gradient(90deg,#3b82f6,#10b981,#6366f1,#3b82f6);background-size:200% 100%;animation:aiProgressSlide 1.6s linear infinite;}.kpi-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(125px,1fr));gap:6px;margin-bottom:8px;}.kpi-box{background:#ffffff;border:1px solid #cbd5e1;border-radius:6px;padding:6px 8px;text-align:center;}.kpi-lbl{font-size:9.5px;color:#475569;font-weight:700;text-transform:uppercase;display:block;}.kpi-val{font-size:13px;font-weight:800;color:#0f172a;margin-top:2px;display:block;}.kpi-val.up{color:#047857;}.kpi-val.ai{color:#4338ca;}.deltas-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(185px,1fr));gap:6px;margin-top:6px;}.delta-chip{background:#ffffff;border:1px solid #cbd5e1;border-left:3.5px solid #059669;border-radius:5px;padding:5px 8px;font-size:10.5px;display:flex;flex-direction:column;gap:2px;}.delta-chip.ai-origin{border-left-color:#4f46e5;background:#fafaf9;}.delta-chip-top{display:flex;justify-content:space-between;align-items:center;gap:4px;font-weight:700;color:#0f172a;}.delta-chip-vals{font-size:11px;display:flex;align-items:center;gap:5px;flex-wrap:wrap;}.origin-badge{display:inline-block;padding:1px 6px;border-radius:9px;font-size:9px;font-weight:800;letter-spacing:0.2px;vertical-align:middle;}.origin-badge.ai{background:#e0e7ff;color:#3730a3;border:1px solid #818cf8;}.origin-badge.physics{background:#e0f2fe;color:#075985;border:1px solid #7dd3fc;}.origin-badge.locked{background:#fef3c7;color:#92400e;border:1px solid #fcd34d;}.applied-pill{display:inline-block;background:#d1fae5;color:#065f46;border:1px solid #10b981;font-size:9px;font-weight:800;padding:1px 5px;border-radius:8px;margin-left:4px;}.row-changed{background:#f0fdf4;}.row-ai-refined{background:#eef2ff;}[data-theme="dark"]{--bg:#181b20;--fg:#e5e7eb;--card:#22262f;--card-bg:#22262f;--border:#323846;--text:#e5e7eb;--muted:#9ca3af;--primary:#10b981;--primary-hover:#059669;--surface-soft:#1d2129;}[data-theme="dark"] details{background:#1e2430 !important;color:#e5e7eb !important;border-color:#323846 !important;}[data-theme="dark"] .action-done-badge{background:#064e3b !important;border-color:#10b981 !important;color:#d1fae5 !important;}[data-theme="dark"] .dirty-badge{background:#451a03 !important;border-color:#d97706 !important;color:#fef3c7 !important;}[data-theme="dark"] .applied-pill{background:#064e3b !important;color:#a7f3d0 !important;border-color:#10b981 !important;}[data-theme="dark"] .origin-badge.ai{background:#312e81 !important;color:#e0e7ff !important;border-color:#6366f1 !important;}[data-theme="dark"] .origin-badge.physics{background:#0c4a6e !important;color:#e0f2fe !important;border-color:#38bdf8 !important;}[data-theme="dark"] .origin-badge.locked{background:#451a03 !important;color:#fef3c7 !important;border-color:#d97706 !important;}[data-theme="dark"] body{background:var(--bg);color:var(--text);}[data-theme="dark"] .step,[data-theme="dark"] .tele-card,[data-theme="dark"] .cat-card,[data-theme="dark"] .kpi-box,[data-theme="dark"] .delta-chip,[data-theme="dark"] .scenario-card{background:var(--card) !important;border-color:var(--border) !important;color:var(--text) !important;}[data-theme="dark"] .step-title{color:#34d399;border-bottom-color:var(--border);}[data-theme="dark"] input,[data-theme="dark"] select,[data-theme="dark"] textarea{background:#14171c !important;color:#f3f4f6 !important;border-color:#3a4152 !important;}[data-theme="dark"] .secondary-btn{background:#2a303c;color:#e5e7eb;border-color:#3f4759;}[data-theme="dark"] .secondary-btn:hover{background:#343b4a;}[data-theme="dark"] .mode-pill{background:#262b36;color:#d1d5db;border-color:#3c4456;}[data-theme="dark"] .mode-pill.active{background:#065f46;color:#ecfdf5;border-color:#10b981;}[data-theme="dark"] .conn-card.ok{background:#064e3b;border-color:#10b981;color:#d1fae5;}[data-theme="dark"] .conn-card.warn{background:#451a03;border-color:#d97706;color:#fef3c7;}[data-theme="dark"] .highlight-card{background:#1c2430;border-color:#334155;color:#e2e8f0;}[data-theme="dark"] .ai-cert-card{background:linear-gradient(135deg,#0b2922 0%,#172033 100%);border-color:#10b981;color:#e5e7eb;}[data-theme="dark"] .diff-table th{background:#1b1f27;color:#9ca3af;border-color:var(--border);}[data-theme="dark"] .diff-table td{border-color:var(--border);color:#e5e7eb;}[data-theme="dark"] .sticky-tabs{background:rgba(24,27,32,0.96);border-color:var(--border);}[data-theme="dark"] .sticky-footer{background:rgba(24,27,32,0.97);border-top-color:#10b981;color:#e5e7eb;}[data-theme="dark"] .mp-table th{background:#1b1f27;color:#9ca3af;}[data-theme="dark"] .mp-table td{border-color:var(--border);}.sticky-tabs{position:sticky;top:0;z-index:40;display:flex;gap:4px;background:rgba(248,250,252,0.96);backdrop-filter:blur(6px);padding:5px 4px;margin:4px 0 8px 0;border-bottom:1.5px solid var(--border);}.nav-tab-btn{flex:1;border:1px solid var(--border,#cbd5e1);background:var(--card,#ffffff);color:var(--fg,#0f172a);border-radius:7px;padding:6px 6px;font-size:11px;font-weight:700;cursor:pointer;transition:all 0.15s ease;text-align:center;}.nav-tab-btn:hover{border-color:#059669;color:#047857;}[data-theme="dark"] .nav-tab-btn{background:#22262f;color:#d1d5db;border-color:#323846;}[data-theme="dark"] .nav-tab-btn:hover{border-color:#10b981;color:#34d399;}[data-theme="dark"] .tele-val{color:#f1f5f9 !important;}[data-theme="dark"] .tele-label{color:#94a3b8 !important;}[data-theme="dark"] .score-banner{background:#1e2430 !important;color:#f1f5f9 !important;border:1px solid #334155 !important;}[data-theme="dark"] .score-circle{background:#0f172a !important;color:#f1f5f9 !important;}[data-theme="dark"] .score-list{color:#e2e8f0 !important;}[data-theme="dark"] .cat-item{background:#1e2430 !important;color:#f1f5f9 !important;border-color:#334155 !important;}[data-theme="dark"] .kpi-lbl{color:#94a3b8 !important;}[data-theme="dark"] .kpi-val{color:#f1f5f9 !important;}[data-theme="dark"] .kpi-val.up{color:#34d399 !important;}[data-theme="dark"] .kpi-val.ai{color:#a5b4fc !important;}[data-theme="dark"] .delta-chip-top{color:#f1f5f9 !important;}[data-theme="dark"] .val-old{color:#94a3b8 !important;}[data-theme="dark"] .val-new{color:#34d399 !important;}[data-theme="dark"] .ai-cert-meta{color:#cbd5e1 !important;}[data-theme="dark"] .sync-status{color:#cbd5e1 !important;}[data-theme="dark"] .sync-status.done{color:#34d399 !important;}[data-theme="dark"] .sync-status.loading{color:#fbbf24 !important;}[data-theme="dark"] .sync-status.error{color:#f87171 !important;}[data-theme="dark"] .row-changed{background:rgba(16,185,129,0.12) !important;}[data-theme="dark"] .row-ai-refined{background:rgba(99,102,241,0.15) !important;}[data-theme="dark"] .spark-wrap{background:#1e2430 !important;border-color:#334155 !important;}[data-theme="dark"] button.local-btn{background:#262b36 !important;color:#f1f5f9 !important;border-color:#3f4759 !important;}[data-theme="dark"] button.local-btn:hover{background:#323947 !important;}[data-theme="dark"] .tips-box{background:#451a03 !important;border-color:#d97706 !important;color:#fef3c7 !important;}[data-theme="dark"] .status-msg.success{background:#064e3b !important;color:#d1fae5 !important;border-color:#10b981 !important;}[data-theme="dark"] .status-msg.error{background:#450a0a !important;color:#fecaca !important;border-color:#ef4444 !important;}[data-theme="dark"] .conn-card{background:#1e2430;color:#e2e8f0;border-color:#334155;}.nav-tab-btn.active{background:#059669 !important;color:#ffffff !important;border-color:#047857 !important;box-shadow:0 2px 6px rgba(5,150,105,0.32);}.tab-pane{display:none;}.tab-pane.active{display:block;}.scenario-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-bottom:8px;}.scenario-card{border:1.5px solid var(--border);border-radius:7px;padding:7px 6px;background:var(--card);cursor:pointer;transition:border-color 0.15s,transform 0.1s;text-align:center;}.scenario-card:hover{border-color:var(--primary);transform:translateY(-1px);}.scenario-card.recommended{border-color:var(--primary);box-shadow:0 0 0 1px rgba(16,185,129,0.25);}.scenario-title{font-size:11px;font-weight:800;color:var(--primary);margin-bottom:2px;}.scenario-meta{font-size:10px;font-weight:700;line-height:1.35;}.scenario-sub{font-size:9px;color:var(--muted);margin-top:2px;}.tol-row{display:flex;gap:5px;flex-wrap:wrap;align-items:center;margin-top:7px;padding-top:7px;border-top:1px dashed var(--border);}.tol-pill{font-size:10px;font-weight:700;padding:3px 8px;border-radius:999px;border:1px solid var(--border);background:var(--card);color:var(--muted);cursor:pointer;}.tol-pill.active{background:#0f766e;color:#fff;border-color:#0f766e;}.mp-table{width:100%;border-collapse:collapse;font-size:10.5px;margin-top:6px;}.mp-table th,.mp-table td{border:1px solid var(--border);padding:4px 5px;text-align:left;}.mp-table th{background:#f1f5f9;font-weight:700;font-size:9.5px;}.supply-item-row{display:flex;gap:4px;align-items:center;margin-bottom:4px;}.sticky-footer{position:sticky;bottom:0;z-index:45;display:none;align-items:center;justify-content:space-between;gap:6px;background:rgba(255,255,255,0.97);backdrop-filter:blur(6px);border-top:2px solid var(--primary);padding:7px 8px;margin-top:8px;box-shadow:0 -4px 12px rgba(0,0,0,0.08);border-radius:8px 8px 0 0;}@media(prefers-color-scheme:dark){:root{--bg:var(--orca-bg,#0f172a);--fg:var(--orca-fg,#f1f5f9);--text:var(--orca-fg,#f1f5f9);--card:var(--orca-panel,#1e293b);--surface:#1e293b;--border:#334155;--muted:#94a3b8;}body{background:var(--bg);color:var(--fg);}.sticky-bar,.footer-bar{background:rgba(15,23,42,0.97) !important;color:var(--fg) !important;}input,select,textarea{background:#0f172a !important;color:#f1f5f9 !important;border-color:#334155 !important;}}:root[data-theme="light"]{color-scheme:light;--bg:#f3f6f8;--fg:#162939;--border:#cedae1;--muted:#475e70}:root[data-theme="dark"]{color-scheme:dark;--fg:#eef5fa;--bg:#12191f;--card:#1c262f;--card-bg:var(--card);--border:#394955;--muted:#b7c6d2}html{scroll-padding:64px 0 85px}body{padding:14px;overflow-wrap:anywhere;font-size:13px}.header{margin-bottom:4px;border:0;padding-bottom:4px}.header h2{font-size:17px;letter-spacing:-.3px}.header-right,.step-title>div,.sticky-footer,.sticky-footer>div{flex-wrap:wrap;max-width:100%}.header-right{flex:1 1 auto;justify-content:flex-end}#modelBadge{font-size:11px;background:var(--card);border:1px solid var(--border);color:var(--muted);padding:5px 9px}#btnThemeToggle,#langQuickSelect{font-size:12px!important;min-height:32px}#mainNavTabs{padding:7px 0;background:var(--bg);gap:5px;margin:0 0 6px}.nav-tab-btn{padding:8px 4px;font-size:12px;white-space:normal;min-width:0}.nav-tab-btn.active,.mode-pill.active,button.hero-btn{background:#087561!important;border-color:#087561!important;color:white!important;box-shadow:none}.step{padding:14px;border-radius:12px;margin-bottom:12px;background:var(--card);color:var(--fg)}.step-title{font-size:14px;text-transform:none;letter-spacing:0;font-weight:650;line-height:1.4;color:var(--fg);margin-bottom:12px}.step-title>span:first-child{flex:1 1 270px}.step-title>div{gap:6px!important}.grid-2{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.grid-2>div,.tele-card,.header-right,.score-list,.scenario-grid>*{min-width:0}button.secondary-btn,.mode-pill,.tol-pill,.quick-action-btn{font-size:12px!important;min-height:32px;line-height:1.35;white-space:normal}button.secondary-btn,.mode-pill,.tol-pill{border-radius:8px;border-color:var(--border)}.mode-pill,.tol-pill{display:inline-flex;align-items:center;padding:6px 9px}:is(button,.mode-pill,.tol-pill):hover:not(:disabled){filter:brightness(.95);border-color:#11957e}:focus-visible{outline:3px solid #308fe5;outline-offset:2px}label,.tele-label,.kpi-lbl,.hero-sub,.diff-table th,.mp-table th,#stickyFooterMeta{font-size:11.5px!important}.tele-val,.diff-table td,.mp-table td,.sync-status,.score-list,.conn-card,#tab-optimize>details{font-size:12.5px!important}.tele-card{padding:9px;border-radius:8px}.tele-label{margin-bottom:4px}input:not([type=checkbox],[type=radio],[type=range]),select,textarea{min-width:0;max-width:100%;font-size:13px;min-height:34px;border-radius:7px}input[type=checkbox]{accent-color:#087561}#objTable:not(:has(tbody tr)),#tab-optimize:not(.active)~#stickyActionBar{display:none!important}.table-scroll{overflow-x:auto;max-width:100%}.table-scroll table{min-width:465px}.diff-table:is(th,td),.mp-table:is(th,td){border-color:var(--border);color:var(--fg)}[data-theme=dark]:is(.diff-table,.diff-table td,.diff-table th,.mp-table td,.header h2){color:var(--fg)!important}[data-theme=dark]:is(.tele-card,.step){background:var(--card)!important;color:var(--fg)!important}[data-theme=dark]:is(.tele-card,.score-banner,.mode-pill:not(.active)){background:#24323e!important}[data-theme=dark]:is([style*="color:#475569"],[style*="color:#334155"],[style*="color:#64748b"]){color:var(--muted)!important}[data-theme=dark]:is(.mode-pill,.tol-pill,button.secondary-btn):hover{border-color:#36c5a1}@media(max-width:660px){.header-right{justify-content:flex-start}#modelBadge{margin-left:auto}#objTable,#objTable tbody{display:block}#objTable thead{display:none}#objTable tr{display:grid;grid-template-columns:1fr 1fr;gap:6px 10px;padding:10px 0;border-bottom:1px solid var(--border)}#objTable td{border:0;padding:0;display:block}#objTable td:nth-child(-n+2){grid-column:1/-1}#objTable td:first-child{font-weight:700}#objTable td:before{content:attr(data-caption);display:block;color:var(--muted);font-size:11px}}@media(max-width:405px){body{padding:8px}.step{padding:10px}.nav-tab-btn{font-size:11.5px;padding:6px 2px}.scenario-grid,.telemetry-grid{grid-template-columns:1fr}.step div[style*="display:flex"]{flex-wrap:wrap}.step div[style*="display:flex"]>*{max-width:100%}}@media(min-width:850px){body{padding:20px 24px}.actions-vertical{display:grid;grid-template-columns:repeat(3,1fr)}.step{padding:18px}.telemetry-grid{grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}}@media(max-width:460px){div:has(>#filDocSymptom){flex-wrap:wrap}#filDocSymptom{flex:1 1 100%!important}#btnFilDocApply{width:100%}}[data-theme=dark] div[style*="background:#f8fafc"]{background:#24323e!important;border-color:var(--border)!important}@media(max-width:520px){.supply-item-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(72px,1.3fr) auto;margin-bottom:10px}.supply-item-row input:first-child{grid-column:1/-1;width:100%!important}.supply-item-row:is(select,input){width:100%!important}}.ux-hero{background:var(--card-bg);border:1.5px solid rgba(5,150,105,.45);border-radius:10px;padding:12px 13px;margin-bottom:10px;box-shadow:0 2px 8px rgba(5,150,105,.08)}.ux-hero-top{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:8px}.ux-hero-title{font-size:12.5px;font-weight:800;color:var(--fg);display:flex;align-items:center;gap:6px}.ux-hero-sub{font-size:10.5px;color:var(--muted);font-weight:500}.ux-plate-strip{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:9px}.ux-pill{display:inline-flex;align-items:center;gap:4px;padding:3px 8px;border-radius:999px;font-size:10.5px;font-weight:700;background:#f1f5f9;border:1px solid var(--border);color:var(--fg);max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.ux-pill.nozzle{background:#ecfdf5;border-color:#10b981;color:#065f46}.ux-pill.iqs{cursor:pointer}.ux-alt-actions{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:6px}.ux-alt-actions .local-btn{padding:7px 9px;font-size:11px}details.ux-acc{padding:0;overflow:hidden}details.ux-acc>summary.ux-acc-sum{list-style:none;cursor:pointer;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 12px;font-size:11px;font-weight:800;text-transform:uppercase;letter-spacing:.4px;color:var(--fg);user-select:none}details.ux-acc>summary.ux-acc-sum::-webkit-details-marker{display:none}details.ux-acc>summary.ux-acc-sum::after{content:'▸';font-size:12px;color:var(--muted);transition:transform .15s ease;flex-shrink:0}details.ux-acc[open]>summary.ux-acc-sum::after{transform:rotate(90deg)}details.ux-acc[open]>summary.ux-acc-sum{border-bottom:1px solid var(--border)}.ux-acc-body{padding:10px 12px}.ux-acc-badge{margin-left:auto;margin-right:4px;padding:2px 7px;border-radius:999px;font-size:10px;font-weight:700;text-transform:none;letter-spacing:0;background:#f1f5f9;border:1px solid var(--border);color:var(--muted)}.ux-acc-badge.ok{background:#ecfdf5;border-color:#10b981;color:#065f46}.ux-acc-badge.warn{background:#fffbeb;border-color:#d97706;color:#92400e}[data-theme=dark] .ux-hero{background:var(--card)!important;border-color:rgba(16,185,129,.55)}[data-theme=dark] .ux-pill,[data-theme=dark] .ux-acc-badge{background:#24323e!important;color:var(--fg)!important;border-color:var(--border)!important}[data-theme=dark] .ux-pill.nozzle,[data-theme=dark] .ux-acc-badge.ok{background:#064e3b!important;border-color:#10b981!important;color:#d1fae5!important}[data-theme=dark] .ux-acc-badge.warn{background:#451a03!important;border-color:#f59e0b!important;color:#fef3c7!important}@media(max-width:520px){.ux-alt-actions{grid-template-columns:1fr}}</style>
 </head>
 <body>
 <div class="header">
@@ -7658,69 +6669,117 @@ input[type=checkbox]{accent-color:#087561}
 </div>
 <div id="statusAlert" class="status-msg"></div>
 <div id="tab-optimize" class="tab-pane active">
-<details style="margin:0 0 8px 0; padding:6px 9px; border:1px solid var(--border); border-radius:7px; background:var(--card, #1e293b); font-size:11px; color:var(--fg);">
-<summary id="quickStartSummary" style="cursor:pointer; font-weight:700;">❓ Quick Start — How to Apply Settings (3 Steps)</summary>
-<ol style="margin:6px 0 2px 16px; padding:0; line-height:1.5;">
-<li>Drop a 3D model (<code>.stl</code> / <code>.3mf</code>) onto the build plate.</li>
-<li>Click <b>Run Optimization</b> below (works 100% offline — no paid AI account required).</li>
-<li>Click <b>Apply to Orca</b> — your open Process profile updates <b>live in memory</b> (click the disk icon only if you want to save it, or <b>Undo</b> to revert).</li>
-</ol>
-</details>
-<div class="step">
-<div class="step-title">
-<span>1. Diagnóstico da mesa & Limites Reais da Impressora</span>
-<div style="display:flex; gap:5px;">
-<button type="button" class="secondary-btn" id="btnProfileXray">🩺 Raio-X</button>
-<button class="secondary-btn" id="btnFocusMode" title="Recolher blocos saudáveis sem alertas">👁️ Modo Foco</button>
+<div class="ux-hero" id="fullAutoHero">
+<div class="ux-hero-top">
+<div>
+<div class="ux-hero-title"><span id="uxHeroTitle">✨ Full Auto Mode</span><span class="ux-pill nozzle" id="heroNozzlePill">Ø 0.40 mm</span></div>
+<div class="ux-hero-sub" id="uxHeroSub">Reads live OrcaSlicer printer, nozzle, filament &amp; 3D mesh automatically.</div>
+</div>
+<div style="display:flex;gap:5px;align-items:center;flex-wrap:wrap">
 <button class="secondary-btn" id="btnRefresh">🔄 Sincronizar</button>
+<button type="button" class="secondary-btn" id="btnToggleAllSections" title="Expand or collapse all sections">📂 Expand All</button>
 </div>
 </div>
-<div class="sync-row"><div id="syncStatus" class="sync-status">Pronto.</div>
-<div id="profileXrayBox" class="conn-card" style="display:none; font-size:11px; line-height:1.45; margin:6px 0;"></div><span id="dirtyProfileBadge" class="dirty-badge" title="O perfil ativo no OrcaSlicer possui edições manuais não salvas. O plugin preservará suas edições manuais ao aplicar.">✏️ Perfil com edições não salvas</span></div>
-<div class="score-banner">
-<div class="score-circle" id="iqsScore">--</div>
-<ul class="score-list" id="iqsWarnings"><li>Aguardando sincronização.</li></ul>
+<div class="ux-plate-strip" id="heroPlateStrip">
+<span class="ux-pill" id="heroPrinterPill">🖨️ --</span>
+<span class="ux-pill" id="heroFilamentPill">🧵 --</span>
+<span class="ux-pill" id="heroGeomPill">📐 --</span>
+<span class="ux-pill iqs" id="heroIqsPill" title="Open Plate Diagnostics">IQS --</span>
 </div>
-<div id="specialistBar" style="display:none; gap:6px; flex-wrap:wrap; margin-bottom:8px;">
-<button type="button" class="quick-action-btn" id="btnFirstLayerGuard" style="flex:1;">🛡️ Salva-1ª-Camada (Ancoragem Cirúrgica)</button>
-<button type="button" class="quick-action-btn" id="btnCoolingGuard" style="flex:1;">❄️ Proteger Pontas/Topo (Resfriamento)</button>
+<button class="hero-btn" id="btnFullFlow" style="width:100%"><span>🚀 Fluxo Completo: Motor Físico → Refino IA</span><span class="hero-sub">Aplica baseline respeitando limites da máquina e refina com Gemini</span></button>
+<div class="ux-alt-actions">
+<button class="local-btn" id="btnOptimizeLocal"><span>🛠️ Somente Motor Físico</span><span class="hero-sub">Instantâneo / Offline / Baseado no JSON da Impressora</span></button>
+<button class="local-btn" id="btnOptimizeAI"><span>⚡ Somente Gemini</span><span class="hero-sub">Analisa com IA antes de aplicar</span></button>
 </div>
-<div id="learnedMemoryBox" class="conn-card ok" style="display:none;"></div>
-<div id="focusSummaryBox" class="conn-card ok" style="display:none;"></div>
-<div id="conflictBox" class="conn-card warn" style="display:none;"></div>
-<div id="perObjectOverrideBox" class="conn-card warn" style="display:none; font-size:11px; line-height:1.4;"></div>
-<div id="mixedPlateBox" class="conn-card" style="display:none;"></div>
-<div id="splitBox" class="conn-card ok" style="display:none;"></div>
-<div id="orientationBox" class="conn-card ok" style="display:none;"></div>
-<div id="riskBox" class="conn-card warn" style="display:none;"></div>
-<div id="safetyBox" class="conn-card warn" style="display:none;"></div>
-<div id="estimateRow" class="conn-card ok" style="display:none;"></div>
-<div id="gcodeAuditBox" class="conn-card warn" style="display:none;"></div>
-<div id="gcodeDiffBox" class="conn-card ok" style="display:none;"></div>
-<div id="purgeOptimizerBox" class="conn-card" style="display:none;"></div>
-<div id="quickActionStatusBox" class="conn-card ok" style="display:none;"></div>
-<table class="diff-table" id="objTable">
-<thead><tr><th>Peça</th><th>🔬 Arquétipo & Morfologia 3D</th><th>Camada ideal</th><th>Suporte</th><th>Brim</th><th>Esbeltez</th></tr></thead>
-<tbody id="objBody"></tbody>
-</table>
-<div class="telemetry-grid" style="margin-top:8px;">
+<div id="connectionStatus" class="conn-card warn" style="margin-top:8px;margin-bottom:0">Verificando configuração...</div>
+<div id="inlineFlowStatus" class="conn-card ok" style="display:none;margin-top:8px;margin-bottom:0;line-height:1.45"></div>
+</div>
+<div id="resultsCard" class="step" style="display:none">
+<div class="step-title"><span>Resultado da Otimização & Certificado de Auditoria</span><span id="resultsAppliedBadge" class="action-done-badge" style="display:none">✅ Perfil Ativo</span></div>
+<div id="stage2WaitBanner" class="ai-stage2-wait-bar"><div id="stage2WaitText">⏳ Etapa 1 (Motor Físico) já aplicada! Agora a IA está analisando a malha 3D e refinando os parâmetros...</div><div class="ai-progress-track"></div></div>
+<div id="aiAuditCertificateBox" class="ai-cert-card" style="display:none"></div>
+<div id="summaryText" class="highlight-card"></div>
+<div id="aiThoughtBox" class="conn-card ok" style="display:none;background:#eef2ff;border-color:#6366f1;color:#1e1b4b"></div>
+<div id="layerStrategyBox" class="conn-card ok" style="display:none"></div>
+<div id="estimateBox" class="conn-card ok" style="display:none"></div>
+<div style="background:#f8fafc;border:1px solid #cbd5e1;border-radius:6px;padding:8px 10px;margin-bottom:8px">
+<div style="display:flex;justify-content:space-between;align-items:center;font-size:10.5px;font-weight:700;color:#0f172a;margin-bottom:4px"><span>🎚️ Simulador em Tempo Real: Economia ↔ Resistência</span><span id="sliderModeLabel" style="color:#10b981">⚖️ Balanced Default (50%)</span></div>
+<input type="range" id="ecoStrengthSlider" min="0" max="100" step="5" value="50" style="width:100%;cursor:pointer">
+<div style="display:flex;justify-content:space-between;font-size:9.5px;color:#475569"><span>💸 Máx. Economia (Menos tempo/filamento)</span><span>⚖️ Padrão IA/Físico</span><span>🔩 Resistência Brutal (+Paredes/Infill)</span></div>
+</div>
+<div id="catHighlights" class="cat-grid"></div>
+<div style="display:flex;gap:5px;flex-wrap:wrap;align-items:center;margin-bottom:6px">
+<span class="mode-pill active param-filter-pill" data-cat="all" id="pillFilterAll" style="font-size:10px;padding:3px 8px">Todos</span>
+<span class="mode-pill param-filter-pill" data-cat="changed" id="pillFilterChanged" style="font-size:10px;padding:3px 8px">🔀 Só Alterados</span>
+<span class="mode-pill param-filter-pill" data-cat="ai_only" id="pillFilterAi" style="font-size:10px;padding:3px 8px">🧠 Auditados pela IA</span>
+<span class="mode-pill param-filter-pill" data-cat="quality" id="pillFilterQuality" style="font-size:10px;padding:3px 8px">✨ Qualidade & Costura</span>
+<span class="mode-pill param-filter-pill" data-cat="speed" id="pillFilterSpeed" style="font-size:10px;padding:3px 8px">⚡ Velocidades & Acel.</span>
+<span class="mode-pill param-filter-pill" data-cat="structure" id="pillFilterStructure" style="font-size:10px;padding:3px 8px">🛡️ Estrutura & Infill</span>
+<span class="mode-pill param-filter-pill" data-cat="support" id="pillFilterSupport" style="font-size:10px;padding:3px 8px">🌲 Suportes & Brim</span>
+<button type="button" class="secondary-btn" id="btnToggleVisibleCat" style="font-size:10px;padding:3px 7px;margin-left:auto">☑️ Marcar/Desmarcar Visíveis</button>
+</div>
+<table class="diff-table"><thead><tr><th style="width:22px"><input type="checkbox" id="chkAll" checked></th><th>Parâmetro & Origem</th><th>Antes (Original)</th><th>Novo (Otimizado)</th><th>Justificativa de Engenharia</th></tr></thead><tbody id="diffBody"></tbody></table>
+<ul id="perObjectNotes" class="tips-box" style="display:none"></ul>
+<ul id="expertTipsList" class="tips-box" style="display:none"></ul>
+<div style="margin-top:8px;padding:7px 9px;background:var(--card,#1e293b);border:1px solid var(--border);border-radius:6px;display:flex;gap:6px;align-items:center;flex-wrap:wrap">
+<input type="text" id="newRecipeName" placeholder="Salvar este perfil como Receita (ex: Miniaturas PLA Matte)" style="flex:2;min-width:160px;margin:0">
+<button type="button" class="secondary-btn" id="btnSaveAsRecipe" style="white-space:nowrap">💾 Salvar na Biblioteca</button>
+</div>
+<div style="margin-top:8px;padding:6px 8px;background:var(--card,#1e293b);border:1px solid var(--border);border-radius:6px;font-size:11px">
+<label style="display:flex;align-items:center;gap:6px;cursor:pointer;color:var(--fg)"><input type="checkbox" id="chkForceActiveFile" style="width:auto;margin:0"><span id="lblForceActiveFile">Save as separate <code>_Gemini_Ativo</code> disk profile (unchecked = edit open profile live in memory)</span></label>
+</div>
+<div style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap">
+<button class="hero-btn" id="btnApplyPreset" style="flex:2;padding:9px;font-size:12px">⚡ Apply to OrcaSlicer</button>
+<button class="secondary-btn" id="btnCopyJson" style="flex:1">📋 JSON</button>
+<button class="secondary-btn" id="btnUndo" style="flex:1">↩️ Desfazer</button>
+</div>
+<div id="applyStatusBox" class="conn-card ok" style="display:none;margin-top:8px;line-height:1.45"></div>
+<div id="applyFileRow" style="display:none;margin-top:6px;gap:6px"><button class="secondary-btn" id="btnCopyPresetPath" style="flex:1;font-size:11px">📂 Copiar Caminho do Arquivo (.json)</button></div>
+<div style="margin-top:6px;display:flex;gap:6px"><button class="secondary-btn" id="btnExportReport" style="flex:1">📄 Exportar relatório (.md)</button><button class="secondary-btn" id="btnCopyRecipe" style="flex:1">🧬 Copiar receita (base64)</button></div>
+</div>
+<details class="step ux-acc" id="accDiagnostics">
+<summary class="ux-acc-sum"><span>1. Diagnóstico da mesa & Limites Reais da Impressora</span><span class="ux-acc-badge" id="accDiagBadge">IQS --</span></summary>
+<div class="ux-acc-body">
+<div style="display:flex;gap:5px;justify-content:flex-end;margin-bottom:8px;flex-wrap:wrap"><button type="button" class="secondary-btn" id="btnProfileXray">🩺 Raio-X</button><button class="secondary-btn" id="btnFocusMode" title="Recolher blocos saudáveis sem alertas">👁️ Modo Foco</button></div>
+<div class="sync-row"><div id="syncStatus" class="sync-status">Pronto.</div><div id="profileXrayBox" class="conn-card" style="display:none;font-size:11px;line-height:1.45;margin:6px 0"></div><span id="dirtyProfileBadge" class="dirty-badge" title="O perfil ativo no OrcaSlicer possui edições manuais não salvas. O plugin preservará suas edições manuais ao aplicar.">✏️ Perfil com edições não salvas</span></div>
+<div class="score-banner"><div class="score-circle" id="iqsScore">--</div><ul class="score-list" id="iqsWarnings"><li>Aguardando sincronização.</li></ul></div>
+<div id="specialistBar" style="display:none;gap:6px;flex-wrap:wrap;margin-bottom:8px"><button type="button" class="quick-action-btn" id="btnFirstLayerGuard" style="flex:1">🛡️ Salva-1ª-Camada (Ancoragem Cirúrgica)</button><button type="button" class="quick-action-btn" id="btnCoolingGuard" style="flex:1">❄️ Proteger Pontas/Topo (Resfriamento)</button></div>
+<div id="learnedMemoryBox" class="conn-card ok" style="display:none"></div>
+<div id="focusSummaryBox" class="conn-card ok" style="display:none"></div>
+<div id="conflictBox" class="conn-card warn" style="display:none"></div>
+<div id="perObjectOverrideBox" class="conn-card warn" style="display:none;font-size:11px;line-height:1.4"></div>
+<div id="mixedPlateBox" class="conn-card" style="display:none"></div>
+<div id="splitBox" class="conn-card ok" style="display:none"></div>
+<div id="orientationBox" class="conn-card ok" style="display:none"></div>
+<div id="riskBox" class="conn-card warn" style="display:none"></div>
+<div id="safetyBox" class="conn-card warn" style="display:none"></div>
+<div id="estimateRow" class="conn-card ok" style="display:none"></div>
+<div id="gcodeAuditBox" class="conn-card warn" style="display:none"></div>
+<div id="gcodeDiffBox" class="conn-card ok" style="display:none"></div>
+<div id="purgeOptimizerBox" class="conn-card" style="display:none"></div>
+<div id="quickActionStatusBox" class="conn-card ok" style="display:none"></div>
+<table class="diff-table" id="objTable"><thead><tr><th>Peça</th><th>🔬 Arquétipo & Morfologia 3D</th><th>Camada ideal</th><th>Suporte</th><th>Brim</th><th>Esbeltez</th></tr></thead><tbody id="objBody"></tbody></table>
+<div class="telemetry-grid" style="margin-top:8px">
 <div class="tele-card"><span class="tele-label">🖨️ Impressora & Cinemática</span><span class="tele-val" id="telePrinter">-</span></div>
 <div class="tele-card"><span class="tele-label">⚙️ Limites Lidos do JSON da Máquina</span><span class="tele-val" id="teleLimits">-</span></div>
 <div class="tele-card"><span class="tele-label">🧵 Filamento & Vazão Máx (MVS)</span><span class="tele-val" id="teleFilament">-</span></div>
 <div class="tele-card"><span class="tele-label">📐 Geometria & Overhangs</span><span class="tele-val" id="teleGeom">-</span></div>
 </div>
 </div>
-<div class="step">
-<div class="step-title"><span>2. Modo de Engenharia (Dedução por Geometria vs. Foco Específico)</span><button class="secondary-btn" id="btnSelectCombo">🎯 Modo Sem Viés (Auto)</button></div>
-<div id="quickIntentsWrap" style="margin-bottom:8px;">
-<div style="font-size:10px; font-weight:700; color:var(--muted); margin-bottom:4px;">⚡ Quick Intents (1-Click — combines intent + live 3D mesh analysis):</div>
-<div class="modes-flex" id="quickIntentsBar" style="gap:5px;">
-<button type="button" class="secondary-btn quick-intent-btn" data-intent="miniature" style="font-size:10.5px; padding:4px 8px;">🔍 Miniature / Fine</button>
-<button type="button" class="secondary-btn quick-intent-btn" data-intent="figure" style="font-size:10.5px; padding:4px 8px;">🗿 Everyday Figure</button>
-<button type="button" class="secondary-btn quick-intent-btn" data-intent="mechanical" style="font-size:10.5px; padding:4px 8px;">⚙️ Mechanical Part</button>
-<button type="button" class="secondary-btn quick-intent-btn" data-intent="heavyduty" style="font-size:10.5px; padding:4px 8px;">🛡️ Heavy Duty</button>
-<button type="button" class="secondary-btn quick-intent-btn" data-intent="keychain" style="font-size:10.5px; padding:4px 8px;">🏷️ Keychain / Sign</button>
-<button type="button" class="secondary-btn quick-intent-btn" data-intent="fast" style="font-size:10.5px; padding:4px 8px;">⚡ Fast Draft</button>
+</details>
+<details class="step ux-acc" id="accEngineering">
+<summary class="ux-acc-sum"><span>2. Modo de Engenharia (Dedução por Geometria vs. Foco Específico)</span><span class="ux-acc-badge ok" id="accModeBadge">Auto</span></summary>
+<div class="ux-acc-body">
+<div style="display:flex;justify-content:flex-end;margin-bottom:6px"><button class="secondary-btn" id="btnSelectCombo">🎯 Modo Sem Viés (Auto)</button></div>
+<div id="quickIntentsWrap" style="margin-bottom:8px">
+<div id="quickIntentsLabel" style="font-size:10px;font-weight:700;color:var(--muted);margin-bottom:4px">⚡ Quick Intents (1-Click — combines intent + live 3D mesh analysis):</div>
+<div class="modes-flex" id="quickIntentsBar" style="gap:5px">
+<button type="button" class="secondary-btn quick-intent-btn" data-intent="miniature" style="font-size:10.5px;padding:4px 8px">🔍 Miniature / Fine</button>
+<button type="button" class="secondary-btn quick-intent-btn" data-intent="figure" style="font-size:10.5px;padding:4px 8px">🗿 Everyday Figure</button>
+<button type="button" class="secondary-btn quick-intent-btn" data-intent="mechanical" style="font-size:10.5px;padding:4px 8px">⚙️ Mechanical Part</button>
+<button type="button" class="secondary-btn quick-intent-btn" data-intent="heavyduty" style="font-size:10.5px;padding:4px 8px">🛡️ Heavy Duty</button>
+<button type="button" class="secondary-btn quick-intent-btn" data-intent="keychain" style="font-size:10.5px;padding:4px 8px">🏷️ Keychain / Sign</button>
+<button type="button" class="secondary-btn quick-intent-btn" data-intent="fast" style="font-size:10.5px;padding:4px 8px">⚡ Fast Draft</button>
 </div>
 </div>
 <div class="modes-flex">
@@ -7733,109 +6792,31 @@ input[type=checkbox]{accent-color:#087561}
 <span class="mode-pill" data-mode="TPU Flexível">🧵 TPU Flexível</span>
 </div>
 <div class="tol-row">
-<span style="font-size:10px; font-weight:700; color:var(--muted);">🔩 Encaixes / Furos XY:</span>
+<span style="font-size:10px;font-weight:700;color:var(--muted)">🔩 Encaixes / Furos XY:</span>
 <span class="tol-pill active" data-tol="none">Livre (Sem ajuste)</span>
 <span class="tol-pill" data-tol="tight">Justo (+0.08mm)</span>
 <span class="tol-pill" data-tol="standard">Padrão (+0.15mm)</span>
 <span class="tol-pill" data-tol="loose">Folgado (+0.25mm)</span>
 </div>
 </div>
-<div class="step">
-<div class="step-title">3. Instruções opcionais</div>
+</details>
+<details class="step ux-acc" id="accPromptRecipes">
+<summary class="ux-acc-sum"><span>3. Instruções opcionais</span><span class="ux-acc-badge" id="accPromptBadge">Optional</span></summary>
+<div class="ux-acc-body">
 <textarea id="customPrompt" rows="2" placeholder="Ex: peça decorativa com detalhes finos, priorizar topo liso e suportes fáceis de remover."></textarea>
+<div id="scenariosBox" style="display:none;margin:8px 0"><div style="font-size:10px;font-weight:700;color:var(--muted);margin-bottom:4px">⚡ Comparador Instantâneo de 3 Cenários (clique para aplicar em 1 clique):</div><div id="scenariosGrid" class="scenario-grid"></div></div>
+<div style="background:#f8fafc;border:1px solid #cbd5e1;border-radius:6px;padding:8px;margin:8px 0">
+<div style="font-size:10.5px;font-weight:700;color:#047857;margin-bottom:5px">📚 Biblioteca de Receitas de 1 Clique (Cenários Prontos & Salvos)</div>
+<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap"><select id="recipeSelect" style="flex:2;min-width:170px;margin:0"></select><button type="button" class="quick-action-btn" id="btnApplyRecipeNow">⚡ Aplicar Receita</button><button type="button" class="secondary-btn" id="btnDeleteRecipe" title="Excluir receita personalizada" style="padding:5px 8px">🗑️</button></div>
+<div id="recipeDescText" style="font-size:10px;color:#475569;margin-top:4px"></div>
 </div>
-<div class="step">
-<div class="step-title">4. Executar otimização, 3 Cenários &amp; Receitas</div>
-<div id="connectionStatus" class="conn-card warn">Verificando configuração...</div>
-<div id="scenariosBox" style="display:none; margin-bottom:8px;">
-<div style="font-size:10px; font-weight:700; color:var(--muted); margin-bottom:4px;">⚡ Comparador Instantâneo de 3 Cenários (clique para aplicar em 1 clique):</div>
-<div id="scenariosGrid" class="scenario-grid"></div>
+<div class="grid-2"><div><label style="font-size:10px;color:var(--muted)">Tempo máx. (min, 0 = livre)</label><input type="number" id="budgetMinutes" min="0" value="0"></div><div><label style="font-size:10px;color:var(--muted)">Filamento máx. (g, 0 = livre)</label><input type="number" id="budgetGrams" min="0" value="0"></div></div>
 </div>
-<div style="background:#f8fafc; border:1px solid #cbd5e1; border-radius:6px; padding:8px; margin-bottom:8px;">
-<div style="font-size:10.5px; font-weight:700; color:#047857; margin-bottom:5px;">📚 Biblioteca de Receitas de 1 Clique (Cenários Prontos & Salvos)</div>
-<div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
-<select id="recipeSelect" style="flex:2; min-width:170px; margin:0;"></select>
-<button type="button" class="quick-action-btn" id="btnApplyRecipeNow">⚡ Aplicar Receita</button>
-<button type="button" class="secondary-btn" id="btnDeleteRecipe" title="Excluir receita personalizada" style="padding:5px 8px;">🗑️</button>
-</div>
-<div id="recipeDescText" style="font-size:10px; color:#475569; margin-top:4px;"></div>
-</div>
-<div class="grid-2" style="margin-bottom:8px;">
-<div><label style="font-size:10px; color:var(--muted);">Tempo máx. (min, 0 = livre)</label><input type="number" id="budgetMinutes" min="0" value="0"></div>
-<div><label style="font-size:10px; color:var(--muted);">Filamento máx. (g, 0 = livre)</label><input type="number" id="budgetGrams" min="0" value="0"></div>
-</div>
-<div class="actions-vertical">
-<button class="hero-btn" id="btnFullFlow"><span>🚀 Fluxo Completo: Motor Físico → Refino IA</span><span class="hero-sub">Aplica baseline respeitando limites da máquina e refina com Gemini</span></button>
-<button class="local-btn" id="btnOptimizeLocal"><span>🛠️ Somente Motor Físico</span><span class="hero-sub">Instantâneo / Offline / Baseado no JSON da Impressora</span></button>
-<button class="local-btn" id="btnOptimizeAI"><span>⚡ Somente Gemini</span><span class="hero-sub">Analisa com IA antes de aplicar</span></button>
-</div>
-<div id="inlineFlowStatus" class="conn-card ok" style="display:none; margin-top:8px; line-height:1.45;"></div>
-</div>
-<div id="resultsCard" class="step" style="display:none;">
-<div class="step-title">
-<span>Resultado da Otimização & Certificado de Auditoria</span>
-<span id="resultsAppliedBadge" class="action-done-badge" style="display:none;">✅ Perfil Ativo</span>
-</div>
-<div id="stage2WaitBanner" class="ai-stage2-wait-bar">
-<div id="stage2WaitText">⏳ Etapa 1 (Motor Físico) já aplicada! Agora a IA está analisando a malha 3D e refinando os parâmetros...</div>
-<div class="ai-progress-track"></div>
-</div>
-<div id="aiAuditCertificateBox" class="ai-cert-card" style="display:none;"></div>
-<div id="summaryText" class="highlight-card"></div>
-<div id="aiThoughtBox" class="conn-card ok" style="display:none; background:#eef2ff; border-color:#6366f1; color:#1e1b4b;"></div>
-<div id="layerStrategyBox" class="conn-card ok" style="display:none;"></div>
-<div id="estimateBox" class="conn-card ok" style="display:none;"></div>
-<div style="background:#f8fafc; border:1px solid #cbd5e1; border-radius:6px; padding:8px 10px; margin-bottom:8px;">
-<div style="display:flex; justify-content:space-between; align-items:center; font-size:10.5px; font-weight:700; color:#0f172a; margin-bottom:4px;">
-<span>🎚️ Simulador em Tempo Real: Economia ↔ Resistência</span>
-<span id="sliderModeLabel" style="color:#10b981;">⚖️ Balanced Default (50%)</span>
-</div>
-<input type="range" id="ecoStrengthSlider" min="0" max="100" step="5" value="50" style="width:100%; cursor:pointer;">
-<div style="display:flex; justify-content:space-between; font-size:9.5px; color:#475569;">
-<span>💸 Máx. Economia (Menos tempo/filamento)</span><span>⚖️ Padrão IA/Físico</span><span>🔩 Resistência Brutal (+Paredes/Infill)</span>
-</div>
-</div>
-<div id="catHighlights" class="cat-grid"></div>
-<div style="display:flex; gap:5px; flex-wrap:wrap; align-items:center; margin-bottom:6px;">
-<span class="mode-pill active param-filter-pill" data-cat="all" id="pillFilterAll" style="font-size:10px; padding:3px 8px;">Todos</span>
-<span class="mode-pill param-filter-pill" data-cat="changed" id="pillFilterChanged" style="font-size:10px; padding:3px 8px;">🔀 Só Alterados</span>
-<span class="mode-pill param-filter-pill" data-cat="ai_only" id="pillFilterAi" style="font-size:10px; padding:3px 8px;">🧠 Auditados pela IA</span>
-<span class="mode-pill param-filter-pill" data-cat="quality" style="font-size:10px; padding:3px 8px;">✨ Qualidade & Costura</span>
-<span class="mode-pill param-filter-pill" data-cat="speed" style="font-size:10px; padding:3px 8px;">⚡ Velocidades & Acel.</span>
-<span class="mode-pill param-filter-pill" data-cat="structure" style="font-size:10px; padding:3px 8px;">🛡️ Estrutura & Infill</span>
-<span class="mode-pill param-filter-pill" data-cat="support" style="font-size:10px; padding:3px 8px;">🌲 Suportes & Brim</span>
-<button type="button" class="secondary-btn" id="btnToggleVisibleCat" style="font-size:10px; padding:3px 7px; margin-left:auto;">☑️ Marcar/Desmarcar Visíveis</button>
-</div>
-<table class="diff-table">
-<thead><tr><th style="width:22px;"><input type="checkbox" id="chkAll" checked></th><th>Parâmetro & Origem</th><th>Antes (Original)</th><th>Novo (Otimizado)</th><th>Justificativa de Engenharia</th></tr></thead>
-<tbody id="diffBody"></tbody>
-</table>
-<ul id="perObjectNotes" class="tips-box" style="display:none;"></ul>
-<ul id="expertTipsList" class="tips-box" style="display:none;"></ul>
-<div style="margin-top:8px; padding:7px 9px; background:var(--card, #1e293b); border:1px solid var(--border); border-radius:6px; display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
-<input type="text" id="newRecipeName" placeholder="Salvar este perfil como Receita (ex: Miniaturas PLA Matte)" style="flex:2; min-width:160px; margin:0;">
-<button type="button" class="secondary-btn" id="btnSaveAsRecipe" style="white-space:nowrap;">💾 Salvar na Biblioteca</button>
-</div>
-<div style="margin-top:8px; padding:6px 8px; background:var(--card, #1e293b); border:1px solid var(--border); border-radius:6px; font-size:11px;">
-<label style="display:flex; align-items:center; gap:6px; cursor:pointer; color:var(--fg);">
-<input type="checkbox" id="chkForceActiveFile" style="width:auto; margin:0;">
-<span id="lblForceActiveFile">Save as separate <code>_Gemini_Ativo</code> disk profile (unchecked = edit open profile live in memory)</span>
-</label>
-</div>
-<div style="margin-top:8px; display:flex; gap:6px; flex-wrap:wrap;">
-<button class="hero-btn" id="btnApplyPreset" style="flex:2; padding:9px; font-size:12px;">⚡ Apply to OrcaSlicer</button>
-<button class="secondary-btn" id="btnCopyJson" style="flex:1;">📋 JSON</button>
-<button class="secondary-btn" id="btnUndo" style="flex:1;">↩️ Desfazer</button>
-</div>
-<div id="applyStatusBox" class="conn-card ok" style="display:none; margin-top:8px; line-height:1.45;"></div>
-<div id="applyFileRow" style="display:none; margin-top:6px; gap:6px;">
-<button class="secondary-btn" id="btnCopyPresetPath" style="flex:1; font-size:11px;">📂 Copiar Caminho do Arquivo (.json)</button>
-</div>
-<div style="margin-top:6px; display:flex; gap:6px;">
-<button class="secondary-btn" id="btnExportReport" style="flex:1;">📄 Exportar relatório (.md)</button>
-<button class="secondary-btn" id="btnCopyRecipe" style="flex:1;">🧬 Copiar receita (base64)</button>
-</div>
-</div>
+</details>
+<details style="margin:4px 0 8px 0;padding:6px 9px;border:1px solid var(--border);border-radius:7px;background:var(--card,#1e293b);font-size:11px;color:var(--fg)">
+<summary id="quickStartSummary" style="cursor:pointer;font-weight:700">❓ Quick Start — How to Apply Settings (3 Steps)</summary>
+<ol style="margin:6px 0 2px 16px;padding:0;line-height:1.5"><li id="qsStep1">Drop a 3D model (.stl / .3mf) onto the build plate.</li><li id="qsStep2">Click Full Auto above (Physics Engine works 100% offline — no paid AI account required).</li><li id="qsStep3">Click Apply to OrcaSlicer — your open Process profile updates live in memory (save with disk icon or click Undo to revert).</li></ol>
+</details>
 </div><!-- end tab-optimize -->
 <div id="tab-pricing" class="tab-pane">
 <div class="step" id="pricingCalcCard">
@@ -8970,6 +7951,7 @@ warnList.textContent = "";
 const li = document.createElement("li");
 li.textContent = tDyn("empty_notice");
 warnList.appendChild(li);
+if(window.updateMinimalUxHero)window.updateMinimalUxHero(data);
 } else {
 const specBar = document.getElementById("specialistBar");
 if (specBar) specBar.style.display = "flex";
@@ -9109,6 +8091,7 @@ showBox("estimateRow", "");
 const audit = data.audit || { score: 80, warnings: [], strengths: [], action_items: [] };
 const scoreEl = document.getElementById("iqsScore");
 scoreEl.textContent = (audit.score !== null && audit.score !== undefined) ? audit.score : "--";
+if(window.updateMinimalUxHero)window.updateMinimalUxHero(data);
 const _dk2 = document.documentElement.getAttribute("data-theme") === "dark";
 if (audit.score >= 85) { scoreEl.style.borderColor = _dk2 ? "#10b981" : "#059669"; scoreEl.style.color = _dk2 ? "#d1fae5" : "#064e3b"; scoreEl.style.background = _dk2 ? "#064e3b" : "#ecfdf5"; }
 else if (audit.score >= 65) { scoreEl.style.borderColor = "#d97706"; scoreEl.style.color = _dk2 ? "#fef3c7" : "#78350f"; scoreEl.style.background = _dk2 ? "#451a03" : "#fffbeb"; }
@@ -10950,26 +9933,7 @@ const tds = tr.querySelectorAll("td");
 return "<tr><td>" + escHtml(tds[0].textContent) + "</td><td>" + escHtml(tds[1].textContent) + "</td><td style='color:#059669;font-weight:800;'>" + escHtml(tds[2].textContent) + "</td><td>" + escHtml(tds[3].textContent) + "</td></tr>";
 }).join("");
 const htmlDoc = "<!DOCTYPE html><html><head><meta charset='utf-8'><title>" + escHtml(titleTxt) + "</title>"
-+ "<style>body{font-family:system-ui,-apple-system,Segoe UI,sans-serif;max-width:780px;margin:24px auto;color:#0f172a;padding:28px;background:#fff;}"
-+ ".hdr{display:flex;justify-content:space-between;align-items:center;gap:16px;border-bottom:3px solid #059669;padding-bottom:16px;margin-bottom:20px;}"
-+ ".kicker{font-size:11px;font-weight:800;letter-spacing:0.8px;text-transform:uppercase;color:#059669;margin-bottom:4px;}"
-+ "h1{font-size:24px;margin:0 0 6px 0;color:#0f172a;}.meta{color:#475569;font-size:12.5px;}"
-+ ".contacts{display:flex;flex-wrap:wrap;gap:12px;margin-top:8px;font-size:12px;color:#334155;}"
-+ ".hero{display:flex;gap:20px;align-items:stretch;margin-bottom:20px;}"
-+ ".prod-card{flex:0 0 220px;border:1px solid #e2e8f0;border-radius:12px;padding:10px;background:#f8fafc;display:flex;align-items:center;justify-content:center;}"
-+ ".prod-card img{max-width:100%;max-height:200px;object-fit:contain;border-radius:8px;}"
-+ ".spec-card{flex:1;background:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;padding:16px 18px;display:flex;flex-direction:column;justify-content:space-between;}"
-+ ".spec-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:12px;}"
-+ ".spec-item .slbl{font-size:10.5px;text-transform:uppercase;letter-spacing:0.4px;color:#64748b;font-weight:700;}"
-+ ".spec-item .sval{font-size:14px;font-weight:700;color:#0f172a;margin-top:2px;}"
-+ ".price-hero{background:linear-gradient(135deg,#059669,#047857);color:#fff;border-radius:10px;padding:12px 16px;display:flex;justify-content:space-between;align-items:center;}"
-+ ".price-hero .plbl{font-size:11.5px;opacity:0.9;font-weight:600;}.price-hero .pval{font-size:22px;font-weight:800;}"
-+ "table{width:100%;border-collapse:collapse;margin-top:6px;}th,td{border-bottom:1px solid #e2e8f0;padding:11px 10px;text-align:left;font-size:13px;}th{background:#f1f5f9;font-weight:700;color:#334155;font-size:11.5px;text-transform:uppercase;letter-spacing:0.4px;}"
-+ ".tot-row td{background:#ecfdf5;border-top:2px solid #059669;border-bottom:2px solid #059669;font-size:15px;font-weight:800;color:#065f46;}"
-+ ".note{margin-top:18px;padding:12px 14px;background:#f8fafc;border-left:4px solid #059669;border-radius:6px;font-size:12.5px;color:#334155;}"
-+ ".internal-box{display:none;margin-top:20px;padding:14px;border:1.5px dashed #d97706;border-radius:10px;background:#fffbeb;}"
-+ ".foot{margin-top:26px;padding-top:12px;border-top:1px solid #e2e8f0;font-size:11.5px;color:#64748b;display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;}"
-+ "@media print{.noprint{display:none;}body{margin:0;padding:12px;}}</style></head><body>"
++ "<style>body{font-family:system-ui,-apple-system,Segoe UI,sans-serif;max-width:780px;margin:24px auto;color:#0f172a;padding:28px;background:#fff;}" + ".hdr{display:flex;justify-content:space-between;align-items:center;gap:16px;border-bottom:3px solid #059669;padding-bottom:16px;margin-bottom:20px;}" + ".kicker{font-size:11px;font-weight:800;letter-spacing:0.8px;text-transform:uppercase;color:#059669;margin-bottom:4px;}" + "h1{font-size:24px;margin:0 0 6px 0;color:#0f172a;}.meta{color:#475569;font-size:12.5px;}" + ".contacts{display:flex;flex-wrap:wrap;gap:12px;margin-top:8px;font-size:12px;color:#334155;}" + ".hero{display:flex;gap:20px;align-items:stretch;margin-bottom:20px;}" + ".prod-card{flex:0 0 220px;border:1px solid #e2e8f0;border-radius:12px;padding:10px;background:#f8fafc;display:flex;align-items:center;justify-content:center;}" + ".prod-card img{max-width:100%;max-height:200px;object-fit:contain;border-radius:8px;}" + ".spec-card{flex:1;background:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;padding:16px 18px;display:flex;flex-direction:column;justify-content:space-between;}" + ".spec-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:12px;}" + ".spec-item .slbl{font-size:10.5px;text-transform:uppercase;letter-spacing:0.4px;color:#64748b;font-weight:700;}" + ".spec-item .sval{font-size:14px;font-weight:700;color:#0f172a;margin-top:2px;}" + ".price-hero{background:linear-gradient(135deg,#059669,#047857);color:#fff;border-radius:10px;padding:12px 16px;display:flex;justify-content:space-between;align-items:center;}" + ".price-hero .plbl{font-size:11.5px;opacity:0.9;font-weight:600;}.price-hero .pval{font-size:22px;font-weight:800;}" + "table{width:100%;border-collapse:collapse;margin-top:6px;}th,td{border-bottom:1px solid #e2e8f0;padding:11px 10px;text-align:left;font-size:13px;}th{background:#f1f5f9;font-weight:700;color:#334155;font-size:11.5px;text-transform:uppercase;letter-spacing:0.4px;}" + ".tot-row td{background:#ecfdf5;border-top:2px solid #059669;border-bottom:2px solid #059669;font-size:15px;font-weight:800;color:#065f46;}" + ".note{margin-top:18px;padding:12px 14px;background:#f8fafc;border-left:4px solid #059669;border-radius:6px;font-size:12.5px;color:#334155;}" + ".internal-box{display:none;margin-top:20px;padding:14px;border:1.5px dashed #d97706;border-radius:10px;background:#fffbeb;}" + ".foot{margin-top:26px;padding-top:12px;border-top:1px solid #e2e8f0;font-size:11.5px;color:#64748b;display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;}" + "@media print{.noprint{display:none;}body{margin:0;padding:12px;}}</style></head><body>"
 + "<div class='noprint' style='margin-bottom:16px;display:flex;gap:8px;flex-wrap:wrap;'>"
 + "<button onclick='window.print()' style='padding:9px 16px;background:#059669;color:#fff;border:none;border-radius:6px;font-weight:700;cursor:pointer;'>🖨️ " + (isPt ? "Imprimir / Salvar PDF (Cliente)" : "Print / Save Client PDF") + "</button>"
 + "<button onclick='var b=document.getElementById(&quot;intBox&quot;);b.style.display=(b.style.display===&quot;block&quot;?&quot;none&quot;:&quot;block&quot;);' style='padding:9px 14px;background:#f1f5f9;color:#334155;border:1px solid #cbd5e1;border-radius:6px;font-weight:600;cursor:pointer;'>📊 " + (isPt ? "Exibir Custos Internos (Uso Privado)" : "Toggle Internal Costs (Private)") + "</button>"
@@ -11228,8 +10192,8 @@ document.documentElement.lang = l.replace('_', '-');
 try { localStorage.setItem('orca_ai_ui_lang', l); } catch (e) {}
 const sel = document.getElementById('langQuickSelect');
 if (sel && sel.value !== l) sel.value = l;
-const I18N_KEYS = ["📌 Abrir Barra Lateral", "🎯 Otimizar", "💰 Precificação", "🧪 Lab & Sistema", "1. Diagnóstico da mesa & Limites Reais da Impressora", "👁️ Modo Foco", "🔄 Sincronizar", "Pronto.", "✏️ Perfil com edições não salvas", "Aguardando sincronização.", "🛡️ Salva-1ª-Camada (Ancoragem Cirúrgica)", "❄️ Proteger Pontas/Topo (Resfriamento)", "Peça", "🔬 Arquétipo & Morfologia 3D", "Camada ideal", "Suporte", "Esbeltez", "🖨️ Impressora & Cinemática", "⚙️ Limites Lidos do JSON da Máquina", "🧵 Filamento & Vazão Máx (MVS)", "📐 Geometria & Overhangs", "2. Modo de Engenharia (Dedução por Geometria vs. Foco Específico)", "🎯 Modo Sem Viés (Auto)", "🎯 Auto-Adaptativo por Geometria (Sem Viés)", "💎 Acabamento Impecável", "🛡️ Ultra Resistente", "🌲 Suportes Cirúrgicos", "🌈 Purga AMS", "⚖️ Balanço Rápido", "🧵 TPU Flexível", "🔩 Encaixes / Furos XY:", "Livre (Sem ajuste)", "Justo (+0.08mm)", "Padrão (+0.15mm)", "Folgado (+0.25mm)", "3. Instruções opcionais", "4. Executar otimização, 3 Cenários & Receitas", "Verificando configuração...", "⚡ Comparador Instantâneo de 3 Cenários (clique para aplicar em 1 clique):", "📚 Biblioteca de Receitas de 1 Clique (Cenários Prontos & Salvos)", "⚡ Aplicar Receita", "Tempo máx. (min, 0 = livre)", "Filamento máx. (g, 0 = livre)", "🚀 Fluxo Completo: Motor Físico → Refino IA", "Aplica baseline respeitando limites da máquina e refina com Gemini", "🛠️ Somente Motor Físico", "Instantâneo / Offline / Baseado no JSON da Impressora", "⚡ Somente Gemini", "Analisa com IA antes de aplicar", "Resultado da Otimização & Certificado de Auditoria", "✅ Perfil Ativo", "⏳ Etapa 1 (Motor Físico) já aplicada! Agora a IA está analisando a malha 3D e refinando os parâmetros...", "🎚️ Simulador em Tempo Real: Economia ↔ Resistência", tDyn2("bal_50"), "💸 Máx. Economia (Menos tempo/filamento)", "⚖️ Padrão IA/Físico", "🔩 Resistência Brutal (+Paredes/Infill)", "Todos", "🔀 Só Alterados", "🧠 Auditados pela IA", "✨ Qualidade & Costura", "⚡ Velocidades & Acel.", "🛡️ Estrutura & Infill", "🌲 Suportes & Brim", "☑️ Marcar/Desmarcar Visíveis", "Parâmetro & Origem", "Antes (Original)", "Novo (Otimizado)", "Justificativa de Engenharia", "💾 Salvar na Biblioteca", tDyn2("apply_btn"), "↩️ Desfazer", "📂 Copiar Caminho do Arquivo (.json)", "📄 Exportar relatório (.md)", "🧬 Copiar receita (base64)", "💰 Precificação Profissional & Marketplaces (ML · Shopee · TikTok)", "📋 Copiar Orçamento", "⚡ Consumo detectado automaticamente pelo modelo da impressora.", "💱 Moeda (ISO 4217)", "📦 Peças na Placa (cópias)", "Tempo (h)", "Peso Filamento (g)", "Filamento (R$/kg)", "Consumo Impressora (W)", "Tarifa de Energia (/kWh)", "Depreciação / Hora-Máq (/h)", "👷 Tempo de Mão de Obra (min)", "👷 Valor Hora Mão de Obra (/h)", "Taxa de Falha / Risco (%)", "Margem de Lucro Líquido (%)", "🏢 Nome da Loja / Empresa", "📝 Nota do Orçamento", "🧲 Insumos Extras (ímãs, chaveiros, embalagem, parafusos...)", "+ Adicionar", "Canal / Marketplace", "Taxas", "Preço Sugerido", "Lucro Líq.", "5. Ciclo fechado (diagnóstico por foto, calibração e memória)", "Foto da peça impressa (diagnóstico multimodal por IA)", "🔍 Diagnosticar foto", "➕ Mesclar ajustes ao resultado", "Temp. torre (°C)", "Retração (mm)", tDyn2("cal_btn"), "Nota da última impressão (1-5)", "5 — Perfeita", "4 — Boa", "3 — Aceitável", "2 — Com defeitos", "1 — Falhou", "Defeito observado", "Nenhum", "Layer adhesion", "Support scarring", "Tempo real impresso (min, opcional — calibra o estimador para sua impressora)", tDyn2("rec_btn"), "6. 📦 Backup & Migração de Dados (SHA-256)", "📤 Exportar Backup (.json)", "Pronto para aplicar", "⚡ Aplicar no Orca", "Ex: peça decorativa com detalhes finos, priorizar topo liso e suportes fáceis de remover.", "Salvar este perfil como Receita (ex: Miniaturas PLA Matte)", "Ex: SevenLabs 3D", "Ex: Validade 7 dias", "Ex: 74 (0 = não informar)", "Production Cost", "Unit", "Filament", "Energy", "Machine", "Labor", "Supplies", "Risk", "Profit", "Direct Sale"];
-const I18N_ALL = {"pt_BR": ["📌 Abrir Barra Lateral", "🎯 Otimizar", "💰 Precificação", "🧪 Lab & Sistema", "1. Diagnóstico da mesa & Limites Reais da Impressora", "👁️ Modo Foco", "🔄 Sincronizar", "Pronto.", "✏️ Perfil com edições não salvas", "Aguardando sincronização.", "🛡️ Salva-1ª-Camada (Ancoragem Cirúrgica)", "❄️ Proteger Pontas/Topo (Resfriamento)", "Peça", "🔬 Arquétipo & Morfologia 3D", "Camada ideal", "Suporte", "Esbeltez", "🖨️ Impressora & Cinemática", "⚙️ Limites Lidos do JSON da Máquina", "🧵 Filamento & Vazão Máx (MVS)", "📐 Geometria & Overhangs", "2. Modo de Engenharia (Dedução por Geometria vs. Foco Específico)", "🎯 Modo Sem Viés (Auto)", "🎯 Auto-Adaptativo por Geometria (Sem Viés)", "💎 Acabamento Impecável", "🛡️ Ultra Resistente", "🌲 Suportes Cirúrgicos", "🌈 Purga AMS", "⚖️ Balanço Rápido", "🧵 TPU Flexível", "🔩 Encaixes / Furos XY:", "Livre (Sem ajuste)", "Justo (+0.08mm)", "Padrão (+0.15mm)", "Folgado (+0.25mm)", "3. Instruções opcionais", "4. Executar otimização, 3 Cenários & Receitas", "Verificando configuração...", "⚡ Comparador Instantâneo de 3 Cenários (clique para aplicar em 1 clique):", "📚 Biblioteca de Receitas de 1 Clique (Cenários Prontos & Salvos)", "⚡ Aplicar Receita", "Tempo máx. (min, 0 = livre)", "Filamento máx. (g, 0 = livre)", "🚀 Fluxo Completo: Motor Físico → Refino IA", "Aplica baseline respeitando limites da máquina e refina com Gemini", "🛠️ Somente Motor Físico", "Instantâneo / Offline / Baseado no JSON da Impressora", "⚡ Somente Gemini", "Analisa com IA antes de aplicar", "Resultado da Otimização & Certificado de Auditoria", "✅ Perfil Ativo", "⏳ Etapa 1 (Motor Físico) já aplicada! Agora a IA está analisando a malha 3D e refinando os parâmetros...", "🎚️ Simulador em Tempo Real: Economia ↔ Resistência", tDyn2("bal_50"), "💸 Máx. Economia (Menos tempo/filamento)", "⚖️ Padrão IA/Físico", "🔩 Resistência Brutal (+Paredes/Infill)", "Todos", "🔀 Só Alterados", "🧠 Auditados pela IA", "✨ Qualidade & Costura", "⚡ Velocidades & Acel.", "🛡️ Estrutura & Infill", "🌲 Suportes & Brim", "☑️ Marcar/Desmarcar Visíveis", "Parâmetro & Origem", "Antes (Original)", "Novo (Otimizado)", "Justificativa de Engenharia", "💾 Salvar na Biblioteca", tDyn2("apply_btn"), "↩️ Desfazer", "📂 Copiar Caminho do Arquivo (.json)", "📄 Exportar relatório (.md)", "🧬 Copiar receita (base64)", "💰 Precificação Profissional & Marketplaces (ML · Shopee · TikTok)", "📋 Copiar Orçamento", "⚡ Consumo detectado automaticamente pelo modelo da impressora.", "💱 Moeda (ISO 4217)", "📦 Peças na Placa (cópias)", "Tempo (h)", "Peso Filamento (g)", "Filamento (R$/kg)", "Consumo Impressora (W)", "Tarifa de Energia (/kWh)", "Depreciação / Hora-Máq (/h)", "👷 Tempo de Mão de Obra (min)", "👷 Valor Hora Mão de Obra (/h)", "Taxa de Falha / Risco (%)", "Margem de Lucro Líquido (%)", "🏢 Nome da Loja / Empresa", "📝 Nota do Orçamento", "🧲 Insumos Extras (ímãs, chaveiros, embalagem, parafusos...)", "+ Adicionar", "Canal / Marketplace", "Taxas", "Preço Sugerido", "Lucro Líq.", "5. Ciclo fechado (diagnóstico por foto, calibração e memória)", "Foto da peça impressa (diagnóstico multimodal por IA)", "🔍 Diagnosticar foto", "➕ Mesclar ajustes ao resultado", "Temp. torre (°C)", "Retração (mm)", tDyn2("cal_btn"), "Nota da última impressão (1-5)", "5 — Perfeita", "4 — Boa", "3 — Aceitável", "2 — Com defeitos", "1 — Falhou", "Defeito observado", "Nenhum", "Layer adhesion", "Support scarring", "Tempo real impresso (min, opcional — calibra o estimador para sua impressora)", tDyn2("rec_btn"), "6. 📦 Backup & Migração de Dados (SHA-256)", "📤 Exportar Backup (.json)", "Pronto para aplicar", "⚡ Aplicar no Orca", "Ex: peça decorativa com detalhes finos, priorizar topo liso e suportes fáceis de remover.", "Salvar este perfil como Receita (ex: Miniaturas PLA Matte)", "Ex: SevenLabs 3D", "Ex: Validade 7 dias", "Ex: 74 (0 = não informar)", "Custo Produção", "Unid.", "Filamento", "Energia", "Máquina", "Mão de Obra", "Insumos", "Risco", "Lucro", "Venda Direta / PIX"], "en": ["📌 Open Side Panel", "🎯 Optimize", "💰 Pricing", "🧪 Lab & System", "1. Plate Diagnostics & Real Printer Limits", "👁️ Focus Mode", "🔄 Sync", "Ready.", "✏️ Profile with unsaved edits", "Waiting for sync.", "🛡️ First-Layer Guard (Surgical Anchoring)", "❄️ Protect Tips/Tops (Cooling)", "Part", "🔬 Archetype & 3D Morphology", "Ideal Layer", "Support", "Slenderness", "🖨️ Printer & Kinematics", "⚙️ Limits Read from Machine JSON", "🧵 Filament & Max Flow (MVS)", "📐 Geometry & Overhangs", "2. Engineering Mode (Geometry Deduction vs. Specific Focus)", "🎯 Zero-Bias Mode (Auto)", "🎯 Auto-Adaptive by Geometry (Zero-Bias)", "💎 Flawless Finish", "🛡️ Ultra Strong", "🌲 Surgical Supports", "🌈 AMS Purge", "⚖️ Fast Balance", "🧵 Flexible TPU", "🔩 XY Fit / Hole Tolerance:", "Free (No offset)", "Snug (+0.08mm)", "Standard (+0.15mm)", "Loose (+0.25mm)", "3. Optional Instructions", "4. Run Optimization, 3 Scenarios & Recipes", "Checking configuration...", "⚡ Instant 3-Scenario Comparator (click to apply in 1 click):", "📚 1-Click Recipe Library (Presets & Saved)", "⚡ Apply Recipe", "Max time (min, 0 = free)", "Max filament (g, 0 = free)", "🚀 Full Flow: Physics Engine → AI Refinement", "Applies machine-safe baseline and refines with AI", "🛠️ Physics Engine Only", "Instant / Offline / Based on Printer JSON", "⚡ AI Only", "Analyzes with AI before applying", "Optimization Results & Audit Certificate", "✅ Active Profile", "⏳ Stage 1 (Physics Engine) applied! AI is now analyzing the 3D mesh and refining parameters...", "🎚️ Live Simulator: Economy ↔ Strength", "⚖️ Balanced Target (50%)", "💸 Max Economy (Less time/filament)", "⚖️ AI/Physics Default", "🔩 Heavy Strength (+Walls/Infill)", "All", "🔀 Changed Only", "🧠 AI Audited", "✨ Quality & Seam", "⚡ Speeds & Accel.", "🛡️ Strength & Infill", "🌲 Supports & Brim", "☑️ Check/Uncheck Visible", "Parameter & Source", "Before (Original)", "New (Optimized)", "Engineering Rationale", "💾 Save to Library", "⚡ Apply directly to settings", "↩️ Undo", "📂 Copy File Path (.json)", "📄 Export Report (.md)", "🧬 Copy Recipe (base64)", "💰 Professional Pricing & Marketplaces", "📋 Copy Quote", "⚡ Power draw auto-detected from printer model.", "💱 Currency (ISO 4217)", "📦 Parts on Plate (copies)", "Time (h)", "Filament Weight (g)", "Filament (/kg)", "Printer Power (W)", "Energy Rate (/kWh)", "Machine Wear (/h)", "👷 Labor Time (min)", "👷 Labor Rate (/h)", "Failure / Risk Rate (%)", "Net Profit Margin (%)", "🏢 Business / Shop Name", "📝 Quote Note", "🧲 Extra Supplies (magnets, keychains, packaging, screws...)", "+ Add", "Channel / Marketplace", "Fees", "Suggested Price", "Net Profit", "5. Closed Loop (Photo Diagnosis, Calibration & Memory)", "Printed part photo (multimodal AI diagnosis)", "🔍 Diagnose Photo", "➕ Merge Fixes into Result", "Temp Tower (°C)", "Retraction (mm)", "🧪 Apply Calibration to Filament Preset", "Last print rating (1-5)", "5 — Perfect", "4 — Good", "3 — Acceptable", "2 — With defects", "1 — Failed", "Observed defect", "None", "Layer adhesion", "Support scars", "Actual print time (min, optional — calibrates estimator for your printer)", "📈 Record Outcome (trains memory)", "6. 📦 Backup & Data Migration (SHA-256)", "📤 Export Backup (.json)", "Ready to apply", "⚡ Apply to Orca", "e.g., decorative part with fine details, prioritize smooth top and easy-to-remove supports.", "Save this profile as a Recipe (e.g., Matte PLA Miniatures)", "e.g., SevenLabs 3D", "e.g., Valid for 7 days", "e.g., 74 (0 = skip)", "Production Cost", "Unit", "Filament", "Energy", "Machine", "Labor", "Supplies", "Risk", "Profit", "Direct Sale"], "es": ["📌 Abrir Panel Lateral", "🎯 Optimizar", "💰 Precios", "🧪 Lab y Sistema", "1. Diagnóstico de la placa y Límites Reales", "👁️ Modo Enfoque", "🔄 Sincronizar", "Listo.", "✏️ Perfil con cambios sin guardar", "Esperando sincronización.", "🛡️ Protección 1ª Capa (Anclaje)", "❄️ Proteger Puntas/Topes (Enfriamiento)", "Pieza", "🔬 Arquetipo y Morfología 3D", "Capa ideal", "Soporte", "Esbeltez", "🖨️ Impresora y Cinemática", "⚙️ Límites del JSON de la Máquina", "🧵 Filamento y Flujo Máx (MVS)", "📐 Geometría y Voladizos", "2. Modo de Ingeniería (Geometría vs. Enfoque)", "🎯 Modo Sin Sesgo (Auto)", "🎯 Auto-Adaptativo por Geometría (Sin Sesgo)", "💎 Acabado Impecable", "🛡️ Ultra Resistente", "🌲 Soportes Quirúrgicos", "🌈 Purga AMS", "⚖️ Balance Rápido", "🧵 TPU Flexible", "🔩 Tolerancia XY / Agujeros:", "Libre (Sin ajuste)", "Ajustado (+0.08mm)", "Estándar (+0.15mm)", "Holgado (+0.25mm)", "3. Instrucciones opcionales", "4. Ejecutar optimización, 3 Escenarios y Recetas", "Comprobando configuración...", "⚡ Comparador de 3 Escenarios (clic para aplicar en 1 clic):", "📚 Biblioteca de Recetas (Predefinidas y Guardadas)", "⚡ Aplicar Receta", "Tiempo máx. (min, 0 = libre)", "Filamento máx. (g, 0 = libre)", "🚀 Flujo Completo: Motor Físico → Refino IA", "Aplica base segura y refina con IA", "🛠️ Solo Motor Físico", "Instantáneo / Offline / Basado en JSON", "⚡ Solo IA", "Analiza con IA antes de aplicar", "Resultado de Optimización y Certificado de Auditoría", "✅ Perfil Activo", "⏳ ¡Etapa 1 aplicada! La IA está analizando la malla 3D y refinando parámetros...", "🎚️ Simulador en Vivo: Economía ↔ Resistencia", "⚖️ Equilibrio Calculado (50%)", "💸 Máx. Economía (Menos tiempo/filamento)", "⚖️ Estándar IA/Físico", "🔩 Alta Resistencia (+Paredes/Relleno)", "Todos", "🔀 Solo Cambiados", "🧠 Auditados por IA", "✨ Calidad y Costura", "⚡ Velocidades y Acel.", "🛡️ Estructura y Relleno", "🌲 Soportes y Borde", "☑️ Marcar/Desmarcar Visibles", "Parámetro y Origen", "Antes (Original)", "Nuevo (Optimizado)", "Justificación Técnica", "💾 Guardar en Biblioteca", "⚡ Aplicar a configuración", "↩️ Deshacer", "📂 Copiar Ruta (.json)", "📄 Exportar Informe (.md)", "🧬 Copiar Receta (base64)", "💰 Precios Profesionales y Marketplaces", "📋 Copiar Presupuesto", "⚡ Consumo detectado automáticamente según el modelo de impresora.", "💱 Moneda (ISO 4217)", "📦 Piezas en la Placa (copias)", "Tiempo (h)", "Peso Filamento (g)", "Filamento (/kg)", "Consumo Impresora (W)", "Tarifa Energía (/kWh)", "Desgaste Máquina (/h)", "👷 Mano de Obra (min)", "👷 Tarifa Hora (/h)", "Tasa de Fallo / Riesgo (%)", "Margen de Beneficio Neto (%)", "🏢 Nombre de Tienda / Empresa", "📝 Nota del Presupuesto", "🧲 Insumos Extras (imanes, llaveros, embalaje, tornillos...)", "+ Añadir", "Canal / Marketplace", "Comisiones", "Precio Sugerido", "Beneficio Neto", "5. Ciclo cerrado (diagnóstico por foto, calibración y memoria)", "Foto de la pieza impresa (diagnóstico multimodal IA)", "🔍 Diagnosticar foto", "➕ Combinar ajustes", "Torre temp. (°C)", "Retracción (mm)", "🧪 Aplicar calibración al perfil de filamento", "Nota de la última impresión (1-5)", "5 — Perfecta", "4 — Buena", "3 — Aceptable", "2 — Con defectos", "1 — Falló", "Defecto observado", "Ninguno", "Adhesión entre capas", "Marcas de soporte", "Tiempo real impreso (min, opcional — calibra el estimador)", "📈 Registrar resultado (entrena memoria)", "6. 📦 Copia de Seguridad y Migración (SHA-256)", "📤 Exportar Backup (.json)", "Listo para aplicar", "⚡ Aplicar en Orca", "Ej: pieza decorativa con detalles finos, priorizar techo liso y soportes fáciles.", "Guardar este perfil como Receta (ej: Miniaturas PLA Mate)", "Ej: SevenLabs 3D", "Ej: Válido por 7 días", "Ej: 74 (0 = omitir)", "Costo Producción", "Ud.", "Filamento", "Energía", "Máquina", "Mano de Obra", "Insumos", "Riesgo", "Beneficio", "Venta Directa"], "fr": ["📌 Ouvrir le Panneau Latéral", "🎯 Optimiser", "💰 Tarifs", "🧪 Labo & Système", "1. Diagnostic du plateau & Limites réelles", "👁️ Mode Focus", "🔄 Synchroniser", "Prêt.", "✏️ Profil avec modifications non enregistrées", "En attente de synchronisation.", "🛡️ Garde 1re Couche (Ancrage)", "❄️ Protéger Pointes/Sommets (Refroid.)", "Pièce", "🔬 Archétype & Morphologie 3D", "Couche idéale", "Support", "Élancement", "🖨️ Imprimante & Cinématique", "⚙️ Limites du JSON Machine", "🧵 Filament & Débit Max (MVS)", "📐 Géométrie & Porte-à-faux", "2. Mode d'Ingénierie (Géométrie vs Focus)", "🎯 Mode Sans Biais (Auto)", "🎯 Auto-Adaptatif par Géométrie (Sans Biais)", "💎 Finition Impeccable", "🛡️ Ultra Résistant", "🌲 Supports Chirurgicaux", "🌈 Purge AMS", "⚖️ Équilibre Rapide", "🧵 TPU Flexible", "🔩 Tolérance XY / Trous :", "Libre (Sans décalage)", "Serré (+0.08mm)", "Standard (+0.15mm)", "Large (+0.25mm)", "3. Instructions optionnelles", "4. Lancer l'optimisation, 3 Scénarios & Recettes", "Vérification de la configuration...", "⚡ Comparateur 3 Scénarios (clic pour appliquer en 1 clic) :", "📚 Bibliothèque de Recettes (Prédéfinies & Sauvegardées)", "⚡ Appliquer Recette", "Temps max (min, 0 = libre)", "Filament max (g, 0 = libre)", "🚀 Flux Complet : Moteur Physique → Affinage IA", "Applique une base sûre puis affine par IA", "🛠️ Moteur Physique Uniquement", "Instantané / Hors ligne / Basé sur JSON", "⚡ IA Uniquement", "Analyse par IA avant application", "Résultats d'Optimisation & Certificat d'Audit", "✅ Profil Actif", "⏳ Étape 1 appliquée ! L'IA analyse le maillage 3D et affine les paramètres...", "🎚️ Simulateur en Direct : Économie ↔ Résistance", "⚖️ Équilibre Calculé (50%)", "💸 Économie Max (Moins temps/filament)", "⚖️ Défaut IA/Physique", "🔩 Résistance Max (+Parois/Rempl.)", "Tous", "🔀 Modifiés uniquement", "🧠 Audités par IA", "✨ Qualité & Couture", "⚡ Vitesses & Accél.", "🛡️ Structure & Remplissage", "🌲 Supports & Bordure", "☑️ Cocher/Décocher Visibles", "Paramètre & Source", "Avant (Original)", "Nouveau (Optimisé)", "Justification Technique", "💾 Enregistrer en Bibliothèque", "⚡ Appliquer aux paramètres", "↩️ Annuler", "📂 Copier le Chemin (.json)", "📄 Exporter Rapport (.md)", "🧬 Copier Recette (base64)", "💰 Tarification Pro & Marketplaces", "📋 Copier Devis", "⚡ Consommation détectée automatiquement selon l'imprimante.", "💱 Devise (ISO 4217)", "📦 Pièces sur le Plateau (copies)", "Temps (h)", "Poids Filament (g)", "Filament (/kg)", "Puissance Imprimante (W)", "Tarif Énergie (/kWh)", "Usure Machine (/h)", "👷 Main-d'œuvre (min)", "👷 Taux Horaire (/h)", "Taux d'Échec / Risque (%)", "Marge Nette (%)", "🏢 Nom de Boutique / Entreprise", "📝 Note du Devis", "🧲 Fournitures Extras (aimants, porte-clés, emballage, vis...)", "+ Ajouter", "Canal / Marketplace", "Frais", "Prix Conseillé", "Bénéfice Net", "5. Boucle fermée (diagnostic photo, calibration & mémoire)", "Photo de la pièce imprimée (diagnostic IA)", "🔍 Diagnostiquer photo", "➕ Fusionner ajustements", "Tour temp. (°C)", "Rétraction (mm)", "🧪 Appliquer calibration au filament", "Note dernière impression (1-5)", "5 — Parfaite", "4 — Bonne", "3 — Acceptable", "2 — Avec défauts", "1 — Échouée", "Défaut observé", "Aucun", "Adhésion des couches", "Traces de support", "Temps réel imprimé (min, optionnel — calibre l'estimateur)", "📈 Enregistrer résultat (mémoire)", "6. 📦 Sauvegarde & Migration (SHA-256)", "📤 Exporter Backup (.json)", "Prêt à appliquer", "⚡ Appliquer dans Orca", "Ex : pièce décorative fine, prioriser dessus lisse et supports faciles.", "Enregistrer ce profil comme Recette (ex : Figurines PLA Mat)", "Ex : SevenLabs 3D", "Ex : Valable 7 jours", "Ex : 74 (0 = ignorer)", "Coût Production", "Unité", "Filament", "Énergie", "Machine", "Main-d'œuvre", "Fournitures", "Risque", "Bénéfice", "Vente Directe"], "de": ["📌 Seitenleiste Öffnen", "🎯 Optimieren", "💰 Preise", "🧪 Labor & System", "1. Druckbett-Diagnose & Echte Druckerlimits", "👁️ Fokus-Modus", "🔄 Synchronisieren", "Bereit.", "✏️ Profil mit ungespeicherten Änderungen", "Warte auf Synchronisierung.", "🛡️ 1.-Schicht-Schutz (Verankerung)", "❄️ Spitzen/Decken schützen (Kühlung)", "Teil", "🔬 Archetyp & 3D-Morphologie", "Ideale Schicht", "Stütze", "Schlankheit", "🖨️ Drucker & Kinematik", "⚙️ Limits aus Maschinen-JSON", "🧵 Filament & Max-Fluss (MVS)", "📐 Geometrie & Überhänge", "2. Engineering-Modus (Geometrie vs. Fokus)", "🎯 Neutraler Modus (Auto)", "🎯 Auto-Adaptiv nach Geometrie (Neutral)", "💎 Makelloses Finish", "🛡️ Ultrastark", "🌲 Präzise Stützen", "🌈 AMS-Spülung", "⚖️ Schnelle Balance", "🧵 Flexibles TPU", "🔩 XY-Passung / Bohrungen:", "Frei (Kein Offset)", "Stramm (+0.08mm)", "Standard (+0.15mm)", "Locker (+0.25mm)", "3. Optionale Anweisungen", "4. Optimierung, 3 Szenarien & Rezepte", "Prüfe Konfiguration...", "⚡ Sofort-Vergleich 3 Szenarien (1-Klick-Anwendung):", "📚 1-Klick-Rezeptbibliothek (Vorlagen & Gespeichert)", "⚡ Rezept anwenden", "Max. Zeit (Min., 0 = frei)", "Max. Filament (g, 0 = frei)", "🚀 Vollablauf: Physik-Engine → KI-Feinschliff", "Wendet sichere Basis an und verfeinert per KI", "🛠️ Nur Physik-Engine", "Sofort / Offline / Aus Drucker-JSON", "⚡ Nur KI", "Analysiert per KI vor Anwendung", "Optimierungsergebnis & Prüf-Zertifikat", "✅ Aktives Profil", "⏳ Stufe 1 angewendet! KI analysiert das 3D-Netz und verfeinert Parameter...", "🎚️ Live-Simulator: Sparsam ↔ Belastbar", "⚖️ Ausgewogen (50%)", "💸 Max. Sparsam (Weniger Zeit/Filament)", "⚖️ KI/Physik Standard", "🔩 Maximale Festigkeit (+Wände/Infill)", "Alle", "🔀 Nur Geänderte", "🧠 KI-Geprüft", "✨ Qualität & Naht", "⚡ Tempo & Beschl.", "🛡️ Struktur & Infill", "🌲 Stützen & Brim", "☑️ Sichtbare an-/abwählen", "Parameter & Quelle", "Vorher (Original)", "Neu (Optimiert)", "Technische Begründung", "💾 In Bibliothek speichern", "⚡ Direkt anwenden", "↩️ Rückgängig", "📂 Dateipfad kopieren (.json)", "📄 Bericht exportieren (.md)", "🧬 Rezept kopieren (base64)", "💰 Profi-Preiskalkulator & Marktplätze", "📋 Angebot kopieren", "⚡ Stromverbrauch automatisch anhand des Druckermodells erkannt.", "💱 Währung (ISO 4217)", "📦 Teile auf Platte (Kopien)", "Zeit (h)", "Filamentgewicht (g)", "Filament (/kg)", "Druckerleistung (W)", "Strompreis (/kWh)", "Maschinenverschleiß (/h)", "👷 Arbeitszeit (Min.)", "👷 Stundensatz (/h)", "Ausfallrate / Risiko (%)", "Nettogewinnmarge (%)", "🏢 Shop- / Firmenname", "📝 Angebotsnotiz", "🧲 Zusatzteile (Magnete, Schlüsselringe, Verpackung, Schrauben...)", "+ Hinzufügen", "Kanal / Marktplatz", "Gebühren", "Empfohlener Preis", "Nettogewinn", "5. Regelkreis (Foto-Diagnose, Kalibrierung & Speicher)", "Foto des Druckteils (multimodale KI-Diagnose)", "🔍 Foto diagnostizieren", "➕ Korrekturen übernehmen", "Temp.-Turm (°C)", "Rückzug (mm)", "🧪 Kalibrierung auf Filament anwenden", "Bewertung letzter Druck (1-5)", "5 — Perfekt", "4 — Gut", "3 — Akzeptabel", "2 — Mit Mängeln", "1 — Fehlgeschlagen", "Beobachteter Fehler", "Keiner", "Schichthaftung", "Stützspuren", "Tatsächliche Druckzeit (Min., optional — kalibriert Schätzer)", "📈 Ergebnis speichern (Speicher)", "6. 📦 Backup & Datenmigration (SHA-256)", "📤 Backup exportieren (.json)", "Bereit zum Anwenden", "⚡ In Orca anwenden", "Bsp.: Dekoteil mit feinen Details, glatte Oberseite und leichte Stützen priorisieren.", "Profil als Rezept speichern (Bsp.: PLA Matte Miniaturen)", "Bsp.: SevenLabs 3D", "Bsp.: Gültig 7 Tage", "Bsp.: 74 (0 = überspringen)", "Produktionskosten", "Stk.", "Filament", "Strom", "Maschine", "Arbeit", "Zubehör", "Risiko", "Gewinn", "Direktverkauf"], "it": ["📌 Apri Pannello Laterale", "🎯 Ottimizza", "💰 Prezzi", "🧪 Lab & Sistema", "1. Diagnostica piatto e Limiti reali", "👁️ Modalità Focus", "🔄 Sincronizza", "Pronto.", "✏️ Profilo con modifiche non salvate", "In attesa di sincronizzazione.", "🛡️ Guardia 1º Strato (Ancoraggio)", "❄️ Proteggi Punte/Top (Raffredd.)", "Pezzo", "🔬 Archetipo e Morfologia 3D", "Strato ideale", "Supporto", "Snellezza", "🖨️ Stampante e Cinematica", "⚙️ Limiti dal JSON Macchina", "🧵 Filamento e Flusso Max (MVS)", "📐 Geometria e Sbalzi", "2. Modalità Ingegneria (Geometria vs Focus)", "🎯 Modalità Neutra (Auto)", "🎯 Auto-Adattivo per Geometria (Neutro)", "💎 Finitura Impeccabile", "🛡️ Ultra Resistente", "🌲 Supporti Chirurgici", "🌈 Spurgo AMS", "⚖️ Bilanciamento Rapido", "🧵 TPU Flessibile", "🔩 Tolleranza XY / Fori:", "Libero (Nessun offset)", "Stretto (+0.08mm)", "Standard (+0.15mm)", "Largo (+0.25mm)", "3. Istruzioni opzionali", "4. Esegui ottimizzazione, 3 Scenari e Ricette", "Verifica configurazione...", "⚡ Confronto 3 Scenari (clic per applicare in 1 clic):", "📚 Libreria Ricette (Predefinite e Salvate)", "⚡ Applica Ricetta", "Tempo max (min, 0 = libero)", "Filamento max (g, 0 = libero)", "🚀 Flusso Completo: Motore Fisico → Rifinitura IA", "Applica base sicura e rifinisce con IA", "🛠️ Solo Motore Fisico", "Istantaneo / Offline / Da JSON Stampante", "⚡ Solo IA", "Analizza con IA prima di applicare", "Risultati Ottimizzazione e Certificato di Audit", "✅ Profilo Attivo", "⏳ Fase 1 applicata! L'IA sta analizzando la mesh 3D e rifinendo i parametri...", "🎚️ Simulatore Live: Risparmio ↔ Resistenza", "⚖️ Equilibrio Calcolato (50%)", "💸 Max Risparmio (Meno tempo/filamento)", "⚖️ Predefinito IA/Fisico", "🔩 Resistenza Estrema (+Pareti/Infill)", "Tutti", "🔀 Solo Modificati", "🧠 Verificati da IA", "✨ Qualità e Cucitura", "⚡ Velocità e Accel.", "🛡️ Struttura e Riempimento", "🌲 Supporti e Brim", "☑️ Seleziona/Deseleziona Visibili", "Parametro e Origine", "Prima (Originale)", "Nuovo (Ottimizzato)", "Motivazione Tecnica", "💾 Salva in Libreria", "⚡ Applica alle impostazioni", "↩️ Annulla", "📂 Copia Percorso (.json)", "📄 Esporta Report (.md)", "🧬 Copia Ricetta (base64)", "💰 Prezzi Professionali e Marketplace", "📋 Copia Preventivo", "⚡ Consumo rilevato automaticamente dal modello di stampante.", "💱 Valuta (ISO 4217)", "📦 Pezzi sul Piatto (copie)", "Tempo (h)", "Peso Filamento (g)", "Filamento (/kg)", "Potenza Stampante (W)", "Tariffa Energia (/kWh)", "Usura Macchina (/h)", "👷 Manodopera (min)", "👷 Tariffa Oraria (/h)", "Tasso Guasto / Rischio (%)", "Margine Netto (%)", "🏢 Nome Negozio / Azienda", "📝 Nota Preventivo", "🧲 Extra (magneti, portachiavi, imballaggio, viti...)", "+ Aggiungi", "Canale / Marketplace", "Commissioni", "Prezzo Consigliato", "Utile Netto", "5. Ciclo chiuso (diagnosi foto, calibrazione e memoria)", "Foto del pezzo stampato (diagnosi multimodale IA)", "🔍 Diagnostica foto", "➕ Unisci correzioni", "Torre temp. (°C)", "Ritrazione (mm)", "🧪 Applica calibrazione al filamento", "Voto ultima stampa (1-5)", "5 — Perfetta", "4 — Buona", "3 — Accettabile", "2 — Con difetti", "1 — Fallita", "Difetto osservato", "Nessuno", "Adesione strati", "Segni di supporto", "Tempo reale stampato (min, opzionale — calibra stimatore)", "📈 Registra esito (memoria)", "6. 📦 Backup e Migrazione Dati (SHA-256)", "📤 Esporta Backup (.json)", "Pronto per applicare", "⚡ Applica in Orca", "Es: pezzo decorativo fine, priorità top liscio e supporti facili.", "Salva profilo come Ricetta (es: Miniature PLA Matte)", "Es: SevenLabs 3D", "Es: Valido 7 giorni", "Es: 74 (0 = salta)", "Costo Produzione", "Pz.", "Filamento", "Energia", "Macchina", "Manodopera", "Extra", "Rischio", "Utile", "Vendita Diretta"], "zh_CN": ["📌 打开侧边栏", "🎯 优化", "💰 报价", "🧪 实验与系统", "1. 打印平台诊断与打印机真实限制", "👁️ 专注模式", "🔄 同步", "就绪。", "✏️ 配置有未保存的修改", "等待同步。", "🛡️ 首层防护（精准锚定）", "❄️ 保护尖端/顶部（冷却）", "零件", "🔬 3D几何与形态分析", "理想层高", "支撑", "细长比", "🖨️ 打印机与运动学", "⚙️ 机器JSON真实限制", "🧵 耗材与最大流量(MVS)", "📐 几何与悬垂", "2. 工程模式（几何推理 vs 专项聚焦）", "🎯 无偏自动模式", "🎯 基于几何自适应（无偏）", "💎 极致表面质量", "🛡️ 超高强度", "🌲 精准支撑", "🌈 AMS换料优化", "⚖️ 速度质量平衡", "🧵 柔性TPU", "🔩 XY配合/孔径公差：", "自由（无补偿）", "紧密 (+0.08mm)", "标准 (+0.15mm)", "宽松 (+0.25mm)", "3. 可选附加指令", "4. 执行优化、3套方案与配方库", "正在检查配置...", "⚡ 3套即时对比方案（一键应用）：", "📚 一键配方库（预设与已保存）", "⚡ 应用配方", "最大耗时（分钟，0=不限）", "最大耗材（克，0=不限）", "🚀 完整流程：物理引擎 → AI精调", "先应用硬件安全基线，再由AI精调", "🛠️ 仅物理引擎", "即时 / 离线 / 基于机器JSON", "⚡ 仅AI分析", "应用前先由AI全面分析", "优化结果与审计证书", "✅ 当前生效", "⏳ 阶段1已应用！AI正在分析3D网格并精调参数...", "🎚️ 实时模拟器：省料节能 ↔ 极致强度", "⚖️ 均衡目标 (50%)", "💸 最省料（更短耗时）", "⚖️ AI/物理默认", "🔩 极致强度（+壁厚/填充）", "全部", "🔀 仅变更项", "🧠 AI已审计", "✨ 质量与接缝", "⚡ 速度与加速度", "🛡️ 结构与填充", "🌲 支撑与裙边", "☑️ 全选/取消可见项", "参数与来源", "原值", "优化值", "工程依据", "💾 保存到配方库", "⚡ 直接应用到设置", "↩️ 撤销", "📂 复制文件路径 (.json)", "📄 导出报告 (.md)", "🧬 复制配方 (base64)", "💰 专业报价与电商渠道", "📋 复制报价单", "⚡ 已根据打印机型号自动检测功耗。", "💱 货币 (ISO 4217)", "📦 平台件数（份数）", "耗时 (h)", "耗材重量 (g)", "耗材单价 (/kg)", "打印机功耗 (W)", "电费单价 (/kWh)", "设备折旧 (/h)", "👷 人工耗时 (min)", "👷 人工时薪 (/h)", "失败/损耗率 (%)", "净利润率 (%)", "🏢 店铺/公司名称", "📝 报价备注", "🧲 额外配件（磁铁、钥匙扣、包装、螺丝...）", "+ 添加", "销售渠道", "平台费", "建议售价", "净利润", "5. 闭环反馈（照片诊断、校准与记忆）", "打印成品照片（AI多模态缺陷诊断）", "🔍 照片诊断", "➕ 合并修复到结果", "温度塔 (°C)", "回抽 (mm)", "🧪 将校准应用到耗材预设", "上次打印评分 (1-5)", "5 — 完美", "4 — 良好", "3 — 合格", "2 — 有缺陷", "1 — 失败", "观察到的缺陷", "无", "层间粘附差", "支撑疤痕", "实际打印时间（分钟，可选 — 校准时间估算）", "📈 记录结果（训练记忆）", "6. 📦 备份与数据迁移 (SHA-256)", "📤 导出备份 (.json)", "准备应用", "⚡ 应用到Orca", "例：精细装饰件，优先顶面光滑与易拆支撑。", "将当前配置保存为配方（例：哑光PLA微缩模型）", "例：SevenLabs 3D", "例：有效期7天", "例：74（0=不填）", "生产成本", "单件", "耗材", "电费", "设备", "人工", "配件", "风险", "利润", "直销"], "zh_TW": ["📌 開啟側邊欄", "🎯 最佳化", "💰 報價", "🧪 實驗與系統", "1. 列印平台診斷與印表機真實限制", "👁️ 專注模式", "🔄 同步", "就緒。", "✏️ 設定檔有未儲存的變更", "等待同步。", "🛡️ 首層防護（精準錨定）", "❄️ 保護尖端/頂部（冷卻）", "零件", "🔬 3D幾何與形態分析", "理想層高", "支撐", "細長比", "🖨️ 印表機與運動學", "⚙️ 機器JSON真實限制", "🧵 耗材與最大流量(MVS)", "📐 幾何與懸垂", "2. 工程模式（幾何推理 vs 專項聚焦）", "🎯 無偏自動模式", "🎯 依幾何自適應（無偏）", "💎 極致表面品質", "🛡️ 超高強度", "🌲 精準支撐", "🌈 AMS換料最佳化", "⚖️ 速度品質平衡", "🧵 柔性TPU", "🔩 XY配合/孔徑公差：", "自由（無補償）", "緊密 (+0.08mm)", "標準 (+0.15mm)", "寬鬆 (+0.25mm)", "3. 選填附加指令", "4. 執行最佳化、3套方案與配方庫", "正在檢查設定...", "⚡ 3套即時對比方案（一鍵套用）：", "📚 一鍵配方庫（預設與已儲存）", "⚡ 套用配方", "最大耗時（分鐘，0=不限）", "最大耗材（克，0=不限）", "🚀 完整流程：物理引擎 → AI精調", "先套用硬體安全基線，再由AI精調", "🛠️ 僅物理引擎", "即時 / 離線 / 依據機器JSON", "⚡ 僅AI分析", "套用前先由AI全面分析", "最佳化結果與審計證書", "✅ 目前生效", "⏳ 階段1已套用！AI正在分析3D網格並精調參數...", "🎚️ 即時模擬器：省料節能 ↔ 極致強度", "⚖️ 均衡目標 (50%)", "💸 最省料（更短耗時）", "⚖️ AI/物理預設", "🔩 極致強度（+壁厚/填充）", "全部", "🔀 僅變更項", "🧠 AI已審計", "✨ 品質與接縫", "⚡ 速度與加速度", "🛡️ 結構與填充", "🌲 支撐與裙邊", "☑️ 全選/取消可見項", "參數與來源", "原值", "最佳化值", "工程依據", "💾 儲存至配方庫", "⚡ 直接套用至設定", "↩️ 復原", "📂 複製檔案路徑 (.json)", "📄 匯出報告 (.md)", "🧬 複製配方 (base64)", "💰 專業報價與電商通路", "📋 複製報價單", "⚡ 已依印表機型號自動偵測功耗。", "💱 貨幣 (ISO 4217)", "📦 平台件數（份數）", "耗時 (h)", "耗材重量 (g)", "耗材單價 (/kg)", "印表機功耗 (W)", "電費單價 (/kWh)", "設備折舊 (/h)", "👷 人工耗時 (min)", "👷 人工時薪 (/h)", "失敗/損耗率 (%)", "淨利潤率 (%)", "🏢 商店/公司名稱", "📝 報價備註", "🧲 額外配件（磁鐵、鑰匙圈、包裝、螺絲...）", "+ 新增", "銷售通路", "平台費", "建議售價", "淨利潤", "5. 閉環回饋（照片診斷、校準與記憶）", "列印成品照片（AI多模態缺陷診斷）", "🔍 照片診斷", "➕ 合併修復至結果", "溫度塔 (°C)", "回抽 (mm)", "🧪 將校準套用至耗材預設", "上次列印評分 (1-5)", "5 — 完美", "4 — 良好", "3 — 合格", "2 — 有缺陷", "1 — 失敗", "觀察到的缺陷", "無", "層間黏附差", "支撐疤痕", "實際列印時間（分鐘，選填 — 校準時間估算）", "📈 記錄結果（訓練記憶）", "6. 📦 備份與資料遷移 (SHA-256)", "📤 匯出備份 (.json)", "準備套用", "⚡ 套用至Orca", "例：精細裝飾件，優先頂面光滑與易拆支撐。", "將目前設定儲存為配方（例：霧面PLA微縮模型）", "例：SevenLabs 3D", "例：有效期7天", "例：74（0=不填）", "生產成本", "單件", "耗材", "電費", "設備", "人工", "配件", "風險", "利潤", "直銷"], "ja": ["📌 サイドパネルを開く", "🎯 最適化", "💰 価格計算", "🧪 ラボ＆システム", "1. プレート診断とプリンター実限界", "👁️ フォーカス", "🔄 同期", "準備完了。", "✏️ 未保存の編集があるプロファイル", "同期待ち。", "🛡️ 1層目ガード（精密定着）", "❄️ 先端・上面保護（冷却）", "パーツ", "🔬 3D形状・形態解析", "理想積層", "サポート", "細長比", "🖨️ プリンターと運動性能", "⚙️ 機種JSONの実限界", "🧵 フィラメント＆最大流量(MVS)", "📐 形状とオーバーハング", "2. エンジニアリングモード（形状推論 / 特化）", "🎯 バイアスなし (自動)", "🎯 形状ベース自動適応（バイアスなし）", "💎 最高品質仕上げ", "🛡️ 超高強度", "🌲 精密サポート", "🌈 AMSパージ節約", "⚖️ 高速バランス", "🧵 柔軟TPU", "🔩 XYはめ合い / 穴公差:", "自由 (補正なし)", "きつめ (+0.08mm)", "標準 (+0.15mm)", "ゆるめ (+0.25mm)", "3. オプション指示", "4. 最適化実行・3シナリオ・レシピ", "設定を確認中...", "⚡ 3シナリオ即時比較（1クリック適用）:", "📚 1クリックレシピ集（プリセット＆保存済み）", "⚡ レシピ適用", "最大時間 (分, 0=無制限)", "最大フィラメント (g, 0=無制限)", "🚀 フルフロー: 物理エンジン → AI最適化", "機体限界内でベース適用後にAIで精査", "🛠️ 物理エンジンのみ", "即時 / オフライン / 機種JSONベース", "⚡ AIのみ", "適用前にAIで解析", "最適化結果と監査証明書", "✅ 有効プロファイル", "⏳ ステップ1適用済み！AIが3Dメッシュを解析・精査中...", "🎚️ ライブシミュレーター: 節約 ↔ 強度", "⚖️ バランス (50%)", "💸 最大節約（時間・材料削減）", "⚖️ AI/物理標準", "🔩 超高強度（+壁/充填）", "すべて", "🔀 変更のみ", "🧠 AI監査済み", "✨ 品質とシーム", "⚡ 速度と加速度", "🛡️ 構造と充填", "🌲 サポートとブリム", "☑️ 表示項目を一括切替", "パラメータと出典", "変更前", "変更後", "技術的根拠", "💾 ライブラリに保存", "⚡ 設定に直接適用", "↩️ 元に戻す", "📂 パスをコピー (.json)", "📄 レポート出力 (.md)", "🧬 レシピをコピー (base64)", "💰 プロ価格計算＆販売チャネル", "📋 見積コピー", "⚡ プリンター機種から消費電力を自動検出しました。", "💱 通貨 (ISO 4217)", "📦 プレート内個数", "時間 (h)", "フィラメント重量 (g)", "フィラメント (/kg)", "消費電力 (W)", "電気料金 (/kWh)", "機械償却 (/h)", "👷 作業時間 (分)", "👷 作業単価 (/h)", "失敗リスク率 (%)", "純利益率 (%)", "🏢 ショップ / 会社名", "📝 見積メモ", "🧲 追加資材（磁石、金具、梱包材、ネジ...）", "+ 追加", "販売チャネル", "手数料", "推奨価格", "純利益", "5. クローズドループ（写真診断・校正・履歴）", "造形品の写真（AIマルチモーダル診断）", "🔍 写真を診断", "➕ 修正を結果に統合", "温度タワー (°C)", "リトラクト (mm)", "🧪 フィラメントに校正適用", "前回プリント評価 (1-5)", "5 — 完璧", "4 — 良好", "3 — 普通", "2 — 欠陥あり", "1 — 失敗", "発生した欠陥", "なし", "層間密着不良", "サポート跡", "実際のプリント時間（分・任意 — 時間推定を校正）", "📈 結果を記録（学習）", "6. 📦 バックアップとデータ移行 (SHA-256)", "📤 バックアップ出力 (.json)", "適用準備完了", "⚡ Orcaに適用", "例：細部の多い装飾品。上面を滑らかにし、サポートを外しやすく。", "この設定をレシピとして保存（例：マットPLAミニチュア）", "例：SevenLabs 3D", "例：有効期限7日間", "例：74 (0 = 入力なし)", "製造原価", "単価", "材料", "電気代", "機械", "人件費", "資材", "リスク", "利益", "直接販売"], "ko": ["📌 사이드 패널 열기", "🎯 최적화", "💰 가격 계산", "🧪 랩 & 시스템", "1. 베드 진단 및 실제 프린터 한계", "👁️ 집중 모드", "🔄 동기화", "준비됨.", "✏️ 저장되지 않은 변경 사항이 있는 프로필", "동기화 대기 중.", "🛡️ 첫 레이어 보호 (정밀 안착)", "❄️ 끝단/상단 보호 (냉각)", "부품", "🔬 3D 형상 및 형태 분석", "권장 레이어", "서포트", "세장비", "🖨️ 프린터 및 기구학", "⚙️ 기기 JSON 실제 한계", "🧵 필라멘트 및 최대 유량(MVS)", "📐 형상 및 오버행", "2. 엔지니어링 모드 (형상 추론 vs 특정 초점)", "🎯 무편향 모드 (자동)", "🎯 형상 기반 자동 적응 (무편향)", "💎 완벽한 표면", "🛡️ 초고강도", "🌲 정밀 서포트", "🌈 AMS 퍼지", "⚖️ 빠른 균형", "🧵 유연한 TPU", "🔩 XY 공차 / 홀 보정:", "자유 (보정 없음)", "타이트 (+0.08mm)", "표준 (+0.15mm)", "여유 (+0.25mm)", "3. 추가 지시사항 (선택)", "4. 최적화 실행, 3가지 시나리오 및 레시피", "설정 확인 중...", "⚡ 3가지 시나리오 즉시 비교 (1클릭 적용):", "📚 1클릭 레시피 라이브러리 (기본 및 저장됨)", "⚡ 레시피 적용", "최대 시간 (분, 0=제한 없음)", "최대 필라멘트 (g, 0=제한 없음)", "🚀 전체 흐름: 물리 엔진 → AI 정밀 조정", "기기 안전 기준 적용 후 AI로 정밀 조정", "🛠️ 물리 엔진만", "즉시 / 오프라인 / 프린터 JSON 기반", "⚡ AI만", "적용 전 AI로 분석", "최적화 결과 및 감사 인증서", "✅ 활성 프로필", "⏳ 1단계 적용 완료! AI가 3D 메쉬를 분석하고 파라미터를 조정 중...", "🎚️ 실시간 시뮬레이터: 절약 ↔ 강도", "⚖️ 균형 목표 (50%)", "💸 최대 절약 (시간/재료 감소)", "⚖️ AI/물리 기본", "🔩 초고강도 (+외벽/인필)", "전체", "🔀 변경된 항목만", "🧠 AI 감사됨", "✨ 품질 및 심", "⚡ 속도 및 가속도", "🛡️ 구조 및 인필", "🌲 서포트 및 브림", "☑️ 표시 항목 전체 선택/해제", "파라미터 및 출처", "이전 (원본)", "새 값 (최적화)", "엔지니어링 근거", "💾 라이브러리에 저장", "⚡ 설정에 바로 적용", "↩️ 실행 취소", "📂 파일 경로 복사 (.json)", "📄 보고서 내보내기 (.md)", "🧬 레시피 복사 (base64)", "💰 전문 가격 계산 및 마켓플레이스", "📋 견적 복사", "⚡ 프린터 모델에서 소비 전력이 자동 감지되었습니다.", "💱 통화 (ISO 4217)", "📦 베드 부품 수 (복사본)", "시간 (h)", "필라멘트 무게 (g)", "필라멘트 (/kg)", "프린터 전력 (W)", "전기 요금 (/kWh)", "기기 감가상각 (/h)", "👷 작업 시간 (분)", "👷 시급 (/h)", "실패 / 리스크율 (%)", "순이익률 (%)", "🏢 상점 / 회사명", "📝 견적 메모", "🧲 추가 부자재 (자석, 키링, 포장, 나사...)", "+ 추가", "채널 / 마켓플레이스", "수수료", "권장 가격", "순이익", "5. 클로즈드 루프 (사진 진단, 캘리브레이션, 메모리)", "출력물 사진 (AI 멀티모달 결함 진단)", "🔍 사진 진단", "➕ 결과에 수정 병합", "온도 타워 (°C)", "리트랙션 (mm)", "🧪 필라멘트 프로필에 캘리브레이션 적용", "최근 출력 평점 (1-5)", "5 — 완벽", "4 — 좋음", "3 — 보통", "2 — 결함 있음", "1 — 실패", "관찰된 결함", "없음", "레이어 접착 불량", "서포트 자국", "실제 출력 시간 (분, 선택 — 시간 추정기 보정)", "📈 결과 기록 (메모리 학습)", "6. 📦 백업 및 데이터 마이그레이션 (SHA-256)", "📤 백업 내보내기 (.json)", "적용 준비됨", "⚡ Orca에 적용", "예: 미세 디테일 장식품, 매끄러운 상단 및 쉬운 서포트 제거 우선.", "현재 프로필을 레시피로 저장 (예: 매트 PLA 미니어처)", "예: SevenLabs 3D", "예: 7일간 유효", "예: 74 (0 = 생략)", "생산 원가", "개당", "필라멘트", "전기", "기기", "인건비", "부자재", "리스크", "이익", "직접 판매"], "ru": ["📌 Открыть боковую панель", "🎯 Оптимизация", "💰 Расчёт цены", "🧪 Лаб и Система", "1. Диагностика стола и реальные лимиты принтера", "👁️ Фокус", "🔄 Обновить", "Готово.", "✏️ Профиль с несохранёнными правками", "Ожидание синхронизации.", "🛡️ Защита 1-го слоя (Адгезия)", "❄️ Защита вершин (Охлаждение)", "Деталь", "🔬 Архетип и 3D-морфология", "Идеал. слой", "Поддержки", "Стройность", "🖨️ Принтер и кинематика", "⚙️ Лимиты из JSON принтера", "🧵 Филамент и макс. поток (MVS)", "📐 Геометрия и нависания", "2. Инженерный режим (Геометрия или Фокус)", "🎯 Без предвзятости (Авто)", "🎯 Автоадаптация по геометрии", "💎 Идеальное качество", "🛡️ Макс. прочность", "🌲 Точные поддержки", "🌈 Продувка AMS", "⚖️ Быстрый баланс", "🧵 Гибкий TPU", "🔩 Допуск XY / Отверстия:", "Свободно (без сдвига)", "Плотно (+0.08мм)", "Стандарт (+0.15мм)", "Свободно (+0.25мм)", "3. Дополнительные инструкции", "4. Оптимизация, 3 сценария и рецепты", "Проверка настроек...", "⚡ Сравнение 3 сценариев (применение в 1 клик):", "📚 Библиотека рецептов (Готовые и сохранённые)", "⚡ Применить рецепт", "Макс. время (мин, 0 = без лимита)", "Макс. пластик (г, 0 = без лимита)", "🚀 Полный цикл: Физика → Уточнение ИИ", "Безопасная база + доводка нейросетью", "🛠️ Только физический движок", "Мгновенно / Офлайн / По JSON принтера", "⚡ Только ИИ", "Анализ ИИ перед применением", "Результаты оптимизации и сертификат аудита", "✅ Активный профиль", "⏳ Этап 1 применён! ИИ анализирует 3D-сетку и уточняет параметры...", "🎚️ Живой симулятор: Экономия ↔ Прочность", "⚖️ Баланс (50%)", "💸 Макс. экономия (Меньше времени/пластика)", "⚖️ Стандарт ИИ/Физика", "🔩 Макс. прочность (+Стенки/Заполнение)", "Все", "🔀 Только изменённые", "🧠 Проверено ИИ", "✨ Качество и шов", "⚡ Скорости и ускор.", "🛡️ Прочность и заполн.", "🌲 Поддержки и кайма", "☑️ Выбрать/снять видимые", "Параметр и источник", "Было (Оригинал)", "Стало (Оптим.)", "Инженерное обоснование", "💾 Сохранить в библиотеку", "⚡ Применить к настройкам", "↩️ Отменить", "📂 Копировать путь (.json)", "📄 Экспорт отчёта (.md)", "🧬 Копировать рецепт (base64)", "💰 Проф. расчёт цены и маркетплейсы", "📋 Копировать смету", "⚡ Мощность определена автоматически по модели принтера.", "💱 Валюта (ISO 4217)", "📦 Деталей на столе (копий)", "Время (ч)", "Вес пластика (г)", "Пластик (/кг)", "Мощность принтера (Вт)", "Тариф энергии (/кВт·ч)", "Износ станка (/ч)", "👷 Работа (мин)", "👷 Ставка работы (/ч)", "Риск брака (%)", "Чистая маржа (%)", "🏢 Название магазина / фирмы", "📝 Примечание к смете", "🧲 Доп. материалы (магниты, фурнитура, упаковка, винты...)", "+ Добавить", "Канал / Маркетплейс", "Комиссия", "Реком. цена", "Чист. прибыль", "5. Обратная связь (фото-диагностика, калибровка и память)", "Фото детали (мультимодальная ИИ-диагностика)", "🔍 Диагностика фото", "➕ Объединить правки", "Темп. башня (°C)", "Ретракт (мм)", "🧪 Применить калибровку к филаменту", "Оценка последней печати (1-5)", "5 — Идеально", "4 — Хорошо", "3 — Приемлемо", "2 — С дефектами", "1 — Брак", "Замеченный дефект", "Нет", "Спекание слоёв", "Следы поддержек", "Реальное время печати (мин, опционально — калибрует оценку)", "📈 Записать результат (память)", "6. 📦 Резервная копия и перенос (SHA-256)", "📤 Экспорт бэкапа (.json)", "Готово к применению", "⚡ Применить в Orca", "Напр.: декор с мелкими деталями, гладкий верх и лёгкие поддержки.", "Сохранить профиль как рецепт (напр.: Миниатюры PLA Matte)", "Напр.: SevenLabs 3D", "Напр.: Действует 7 дней", "Напр.: 74 (0 = пропустить)", "Себестоимость", "Шт.", "Пластик", "Энергия", "Станок", "Работа", "Допы", "Риск", "Прибыль", "Прямая продажа"], "pl": ["📌 Otwórz Panel Boczny", "🎯 Optymalizuj", "💰 Wycena", "🧪 Lab i System", "1. Diagnostyka stołu i realne limity drukarki", "👁️ Tryb Skupienia", "🔄 Synchronizuj", "Gotowe.", "✏️ Profil z niezapisanymi zmianami", "Oczekiwanie na synchronizację.", "🛡️ Ochrona 1. warstwy (Kotwiczenie)", "❄️ Ochrona szczytów (Chłodzenie)", "Część", "🔬 Archetyp i morfologia 3D", "Idealna warstwa", "Podpora", "Smukłość", "🖨️ Drukarka i kinematyka", "⚙️ Limity z JSON maszyny", "🧵 Filament i maks. przepływ (MVS)", "📐 Geometria i nawisy", "2. Tryb Inżynierski (Geometria vs Cel)", "🎯 Tryb Neutralny (Auto)", "🎯 Auto-adaptacja do geometrii", "💎 Idealne wykończenie", "🛡️ Ultra wytrzymałość", "🌲 Precyzyjne podpory", "🌈 Czyszczenie AMS", "⚖️ Szybki balans", "🧵 Elastyczny TPU", "🔩 Pasowanie XY / Otwory:", "Swobodne (bez korekty)", "Ciasne (+0.08mm)", "Standard (+0.15mm)", "Luźne (+0.25mm)", "3. Opcjonalne instrukcje", "4. Optymalizacja, 3 Scenariusze i Receptury", "Sprawdzanie konfiguracji...", "⚡ Porównywarka 3 Scenariuszy (kliknij, aby zastosować):", "📚 Biblioteka Receptur 1-Klik (Gotowe i zapisane)", "⚡ Zastosuj recepturę", "Maks. czas (min, 0 = brak)", "Maks. filament (g, 0 = brak)", "🚀 Pełny przepływ: Silnik Fizyczny → AI", "Stosuje bezpieczną bazę i dopracowuje przez AI", "🛠️ Tylko Silnik Fizyczny", "Natychmiast / Offline / Z JSON drukarki", "⚡ Tylko AI", "Analizuje przez AI przed zastosowaniem", "Wynik Optymalizacji i Certyfikat Audytu", "✅ Aktywny profil", "⏳ Etap 1 zastosowany! AI analizuje siatkę 3D i dopracowuje parametry...", "🎚️ Symulator na żywo: Oszczędność ↔ Wytrzymałość", "⚖️ Zbalansowany (50%)", "💸 Maks. oszczędność (Mniej czasu/filamentu)", "⚖️ Domyślny AI/Fizyka", "🔩 Maks. wytrzymałość (+Ściany/Infill)", "Wszystkie", "🔀 Tylko zmienione", "🧠 Sprawdzone przez AI", "✨ Jakość i szew", "⚡ Prędkości i przysp.", "🛡️ Struktura i wypełnienie", "🌲 Podpory i Brim", "☑️ Zaznacz/Odznacz widoczne", "Parametr i źródło", "Przed (Oryginał)", "Nowy (Optym.)", "Uzasadnienie techniczne", "💾 Zapisz w bibliotece", "⚡ Zastosuj do ustawień", "↩️ Cofnij", "📂 Kopiuj ścieżkę (.json)", "📄 Eksportuj raport (.md)", "🧬 Kopiuj recepturę (base64)", "💰 Profesjonalna Wycena i Kanały Sprzedaży", "📋 Kopiuj wycenę", "⚡ Pobór mocy wykryty automatycznie dla modelu drukarki.", "💱 Waluta (ISO 4217)", "📦 Części na stole (kopie)", "Czas (h)", "Waga filamentu (g)", "Filament (/kg)", "Moc drukarki (W)", "Cena prądu (/kWh)", "Zużycie maszyny (/h)", "👷 Czas pracy (min)", "👷 Stawka godzinowa (/h)", "Ryzyko błędu (%)", "Marża netto (%)", "🏢 Nazwa sklepu / firmy", "📝 Uwaga do wyceny", "🧲 Dodatki (magnesy, breloki, opakowanie, śruby...)", "+ Dodaj", "Kanał / Marketplace", "Prowizja", "Sugerowana cena", "Zysk netto", "5. Pętla zwrotna (diagnoza ze zdjęcia, kalibracja, pamięć)", "Zdjęcie wydruku (diagnoza multimodalna AI)", "🔍 Diagnozuj zdjęcie", "➕ Połącz poprawki", "Wieża temp. (°C)", "Retrakcja (mm)", "🧪 Zastosuj kalibrację do filamentu", "Ocena ostatniego wydruku (1-5)", "5 — Idealny", "4 — Dobry", "3 — Akceptowalny", "2 — Z wadami", "1 — Nieudany", "Zaobserwowana wada", "Brak", "Adhezja warstw", "Ślady podpór", "Rzeczywisty czas druku (min, opcjonalnie — kalibruje estymator)", "📈 Zapisz wynik (pamięć)", "6. 📦 Kopia zapasowa i migracja (SHA-256)", "📤 Eksportuj kopię (.json)", "Gotowe do zastosowania", "⚡ Zastosuj w Orca", "Np.: figurka z drobnymi detalami, gładka góra i łatwe podpory.", "Zapisz profil jako recepturę (np.: Miniatury PLA Matte)", "Np.: SevenLabs 3D", "Np.: Ważne 7 dni", "Np.: 74 (0 = pomiń)", "Koszt produkcji", "Szt.", "Filament", "Energia", "Maszyna", "Praca", "Dodatki", "Ryzyko", "Zysk", "Sprzedaż bezpośrednia"], "cs": ["📌 Otevřít boční panel", "🎯 Optimalizovat", "💰 Ceny", "🧪 Lab & Systém", "1. Diagnostika podložky a reálné limity tiskárny", "👁️ Režim soustředění", "🔄 Synchronizovat", "Připraveno.", "✏️ Profil s neuloženými úpravami", "Čekání na synchronizaci.", "🛡️ Ochrana 1. vrstvy (Ukotvení)", "❄️ Ochrana špiček (Chlazení)", "Díl", "🔬 Archetyp a 3D morfologie", "Ideální vrstva", "Podpora", "Štíhlost", "🖨️ Tiskárna a kinematika", "⚙️ Limity z JSON stroje", "🧵 Filament a max. průtok (MVS)", "📐 Geometrie a převisy", "2. Inženýrský režim (Geometrie vs Zaměření)", "🎯 Neutrální režim (Auto)", "🎯 Auto-adaptace podle geometrie", "💎 Bezchybný povrch", "🛡️ Extra pevný", "🌲 Přesné podpory", "🌈 Proplach AMS", "⚖️ Rychlá rovnováha", "🧵 Flexibilní TPU", "🔩 XY lícování / otvory:", "Volné (bez posunu)", "Těsné (+0.08mm)", "Standard (+0.15mm)", "Volné (+0.25mm)", "3. Volitelné pokyny", "4. Spustit optimalizaci, 3 scénáře a recepty", "Kontrola konfigurace...", "⚡ Srovnávač 3 scénářů (kliknutím použijete):", "📚 Knihovna receptů na 1 klik (Předvolby a uložené)", "⚡ Použít recept", "Max. čas (min, 0 = volně)", "Max. filament (g, 0 = volně)", "🚀 Plný tok: Fyzikální engine → AI ladění", "Použije bezpečný základ a doladí pomocí AI", "🛠️ Pouze fyzikální engine", "Okamžitě / Offline / Podle JSON tiskárny", "⚡ Pouze AI", "Analyzuje pomocí AI před použitím", "Výsledky optimalizace a certifikát auditu", "✅ Aktivní profil", "⏳ Fáze 1 použita! AI nyní analyzuje 3D síť a dolaďuje parametry...", "🎚️ Živý simulátor: Úspora ↔ Pevnost", "⚖️ Vyváženo (50%)", "💸 Max. úspora (Méně času/filamentu)", "⚖️ Výchozí AI/Fyzika", "🔩 Max. pevnost (+Stěny/Výplň)", "Vše", "🔀 Jen změněné", "🧠 Ověřeno AI", "✨ Kvalita a šev", "⚡ Rychlosti a zrychl.", "🛡️ Struktura a výplň", "🌲 Podpory a límec", "☑️ Označit/odznačit viditelné", "Parametr a zdroj", "Před (Původní)", "Nový (Optim.)", "Technické zdůvodnění", "💾 Uložit do knihovny", "⚡ Použít přímo do nastavení", "↩️ Zpět", "📂 Kopírovat cestu (.json)", "📄 Exportovat zprávu (.md)", "🧬 Kopírovat recept (base64)", "💰 Profesionální kalkulace a tržiště", "📋 Kopírovat nabídku", "⚡ Příkon automaticky rozpoznán podle modelu tiskárny.", "💱 Měna (ISO 4217)", "📦 Dílů na podložce (kopie)", "Čas (h)", "Hmotnost filamentu (g)", "Filament (/kg)", "Příkon tiskárny (W)", "Cena elektřiny (/kWh)", "Opotřebení stroje (/h)", "👷 Práce (min)", "👷 Hodinová sazba (/h)", "Míra zmetkovosti (%)", "Čistá marže (%)", "🏢 Název obchodu / firmy", "📝 Poznámka k nabídce", "🧲 Extra materiál (magnety, kroužky, obal, šrouby...)", "+ Přidat", "Kanál / Tržiště", "Poplatky", "Doporučená cena", "Čistý zisk", "5. Zpětná vazba (foto diagnostika, kalibrace, paměť)", "Foto výtisku (AI multimodální diagnostika)", "🔍 Diagnostikovat foto", "➕ Sloučit úpravy", "Tepl. věž (°C)", "Retrakce (mm)", "🧪 Použít kalibraci na filament", "Hodnocení posledního tisku (1-5)", "5 — Perfektní", "4 — Dobrý", "3 — Přijatelný", "2 — S vadami", "1 — Selhal", "Pozorovaná vada", "Žádná", "Adheze vrstev", "Stopy podpor", "Skutečný čas tisku (min, volitelné — kalibruje odhad)", "📈 Zaznamenat výsledek (paměť)", "6. 📦 Záloha a migrace dat (SHA-256)", "📤 Exportovat zálohu (.json)", "Připraveno k použití", "⚡ Použít v Orca", "Např.: dekorativní díl s jemnými detaily, hladký vršek a snadné podpory.", "Uložit profil jako recept (např.: Miniatury PLA Matte)", "Např.: SevenLabs 3D", "Např.: Platnost 7 dní", "Např.: 74 (0 = přeskočit)", "Výrobní náklady", "Ks", "Filament", "Energie", "Stroj", "Práce", "Extra", "Riziko", "Zisk", "Přímý prodej"], "nl": ["📌 Zijpaneel openen", "🎯 Optimaliseren", "💰 Prijzen", "🧪 Lab & Systeem", "1. Plaatdiagnose & Echte printerlimieten", "👁️ Focusmodus", "🔄 Synchroniseren", "Gereed.", "✏️ Profiel met niet-opgeslagen wijzigingen", "Wachten op synchronisatie.", "🛡️ 1e-laag bescherming (Verankering)", "❄️ Toppen beschermen (Koeling)", "Onderdeel", "🔬 Archetype & 3D-morfologie", "Ideale laag", "Support", "Slankheid", "🖨️ Printer & Kinematica", "⚙️ Limieten uit machine-JSON", "🧵 Filament & Max. debiet (MVS)", "📐 Geometrie & Overhangs", "2. Engineeringmodus (Geometrie vs Focus)", "🎯 Neutraal (Auto)", "🎯 Auto-adaptief op geometrie", "💎 Strakke afwerking", "🛡️ Extra sterk", "🌲 Precisie-supports", "🌈 AMS-purge", "⚖️ Snelle balans", "🧵 Flexibel TPU", "🔩 XY-passing / gaten:", "Vrij (geen offset)", "Strak (+0.08mm)", "Standaard (+0.15mm)", "Ruim (+0.25mm)", "3. Optionele instructies", "4. Optimalisatie, 3 Scenario's & Recepten", "Configuratie controleren...", "⚡ Directe 3-Scenario vergelijker (1-klik toepassen):", "📚 1-Klik Receptenbibliotheek (Presets & Opgeslagen)", "⚡ Recept toepassen", "Max. tijd (min, 0 = vrij)", "Max. filament (g, 0 = vrij)", "🚀 Volledige flow: Fysica-engine → AI-verfijning", "Past veilige basis toe en verfijnt met AI", "🛠️ Alleen fysica-engine", "Direct / Offline / Op basis van JSON", "⚡ Alleen AI", "Analyseert met AI vóór toepassen", "Optimalisatieresultaat & Auditcertificaat", "✅ Actief profiel", "⏳ Fase 1 toegepast! AI analyseert nu het 3D-model en verfijnt parameters...", "🎚️ Live Simulator: Zuinig ↔ Sterk", "⚖️ Gebalanceerd (50%)", "💸 Max. besparing (Minder tijd/filament)", "⚖️ AI/Fysica standaard", "🔩 Extra sterkte (+Wanden/Infill)", "Alle", "🔀 Alleen gewijzigd", "🧠 AI-gecontroleerd", "✨ Kwaliteit & Naad", "⚡ Snelheden & Accel.", "🛡️ Structuur & Infill", "🌲 Supports & Brim", "☑️ Zichtbare aan-/uitvinken", "Parameter & Bron", "Voor (Origineel)", "Nieuw (Optim.)", "Technische toelichting", "💾 Opslaan in bibliotheek", "⚡ Direct toepassen", "↩️ Ongedaan maken", "📂 Pad kopiëren (.json)", "📄 Rapport exporteren (.md)", "🧬 Recept kopiëren (base64)", "💰 Professionele Prijscalculator & Marktplaatsen", "📋 Offerte kopiëren", "⚡ Stroomverbruik automatisch herkend via printermodel.", "💱 Valuta (ISO 4217)", "📦 Stuks op plaat (kopieën)", "Tijd (u)", "Filamentgewicht (g)", "Filament (/kg)", "Printervermogen (W)", "Stroomtarief (/kWh)", "Machineslijtage (/u)", "👷 Arbeidstijd (min)", "👷 Uurtarief (/u)", "Uitval / Risico (%)", "Netto winstmarge (%)", "🏢 Winkel- / Bedrijfsnaam", "📝 Offertenotitie", "🧲 Extra benodigdheden (magneten, verpakking, schroeven...)", "+ Toevoegen", "Kanaal / Marktplaats", "Kosten", "Adviesprijs", "Nettowinst", "5. Gesloten lus (fotodiagnose, kalibratie & geheugen)", "Foto van geprint deel (AI-diagnose)", "🔍 Foto diagnosticeren", "➕ Aanpassingen samenvoegen", "Temp.-toren (°C)", "Retractie (mm)", "🧪 Kalibratie op filament toepassen", "Beoordeling laatste print (1-5)", "5 — Perfect", "4 — Goed", "3 — Acceptabel", "2 — Met fouten", "1 — Mislukt", "Waargenomen defect", "Geen", "Laaghechting", "Supportsporen", "Werkelijke printtijd (min, optioneel — kalibreert schatter)", "📈 Resultaat opslaan (geheugen)", "6. 📦 Back-up & Datamigratie (SHA-256)", "📤 Back-up exporteren (.json)", "Klaar om toe te passen", "⚡ Toepassen in Orca", "Bijv.: decoratief onderdeel met fijne details, gladde bovenkant en makkelijke supports.", "Profiel opslaan als recept (bijv.: Matte PLA Miniaturen)", "Bijv.: SevenLabs 3D", "Bijv.: 7 dagen geldig", "Bijv.: 74 (0 = overslaan)", "Productiekosten", "Stuk", "Filament", "Energie", "Machine", "Arbeid", "Extra's", "Risico", "Winst", "Directe verkoop"], "tr": ["📌 Yan Paneli Aç", "🎯 Optimize Et", "💰 Fiyatlandırma", "🧪 Lab & Sistem", "1. Tabla Teşhisi ve Gerçek Yazıcı Limitleri", "👁️ Odak Modu", "🔄 Senkronize Et", "Hazır.", "✏️ Kaydedilmemiş değişiklikler içeren profil", "Senkronizasyon bekleniyor.", "🛡️ İlk Katman Koruması (Sabitleme)", "❄️ Uç/Tepe Koruması (Soğutma)", "Parça", "🔬 Arketip ve 3D Morfoloji", "İdeal Katman", "Destek", "İncelik", "🖨️ Yazıcı ve Kinematik", "⚙️ Makine JSON Limitleri", "🧵 Filament ve Maks. Akış (MVS)", "📐 Geometri ve Çıkıntılar", "2. Mühendislik Modu (Geometri vs Odak)", "🎯 Tarafsız Mod (Oto)", "🎯 Geometriye Göre Otomatik Uyarlama", "💎 Kusursuz Yüzey", "🛡️ Ultra Dayanıklı", "🌲 Hassas Destekler", "🌈 AMS Temizliği", "⚖️ Hızlı Denge", "🧵 Esnek TPU", "🔩 XY Geçme / Delik Toleransı:", "Serbest (Ofset yok)", "Sıkı (+0.08mm)", "Standart (+0.15mm)", "Gevşek (+0.25mm)", "3. İsteğe bağlı talimatlar", "4. Optimizasyon, 3 Senaryo ve Tarifler", "Yapılandırma kontrol ediliyor...", "⚡ Anlık 3 Senaryo Karşılaştırıcı (tek tıkla uygula):", "📚 Tek Tık Tarif Kütüphanesi (Hazır & Kayıtlı)", "⚡ Tarifi Uygula", "Maks. süre (dk, 0 = serbest)", "Maks. filament (g, 0 = serbest)", "🚀 Tam Akış: Fizik Motoru → YZ İyileştirme", "Güvenli taban uygular ve YZ ile inceltir", "🛠️ Sadece Fizik Motoru", "Anında / Çevrimdışı / Yazıcı JSON tabanlı", "⚡ Sadece YZ", "Uygulamadan önce YZ ile analiz eder", "Optimizasyon Sonucu ve Denetim Sertifikası", "✅ Aktif Profil", "⏳ Aşama 1 uygulandı! YZ şimdi 3D ağı analiz edip parametreleri inceltiyor...", "🎚️ Canlı Simülatör: Ekonomi ↔ Dayanıklılık", "⚖️ Dengeli Hedef (%50)", "💸 Maks. Ekonomi (Daha az süre/filament)", "⚖️ YZ/Fizik Varsayılan", "🔩 Maks. Dayanıklılık (+Duvar/Dolgu)", "Tümü", "🔀 Sadece Değişenler", "🧠 YZ Denetimli", "✨ Kalite ve Dikiş", "⚡ Hız ve İvme", "🛡️ Yapı ve Dolgu", "🌲 Destek ve Brim", "☑️ Görünürleri Seç/Kaldır", "Parametre ve Kaynak", "Önceki (Orijinal)", "Yeni (Optimize)", "Mühendislik Gerekçesi", "💾 Kütüphaneye Kaydet", "⚡ Ayarlara Doğrudan Uygula", "↩️ Geri Al", "📂 Dosya Yolunu Kopyala (.json)", "📄 Raporu Dışa Aktar (.md)", "🧬 Tarifi Kopyala (base64)", "💰 Profesyonel Fiyatlandırma ve Pazaryerleri", "📋 Teklifi Kopyala", "⚡ Güç tüketimi yazıcı modeline göre otomatik algılandı.", "💱 Para Birimi (ISO 4217)", "📦 Tabladaki Parça Sayısı", "Süre (sa)", "Filament Ağırlığı (g)", "Filament (/kg)", "Yazıcı Gücü (W)", "Elektrik Tarifesi (/kWh)", "Makine Aşınması (/sa)", "👷 İşçilik Süresi (dk)", "👷 Saatlik İşçilik (/sa)", "Hata / Risk Oranı (%)", "Net Kâr Marjı (%)", "🏢 Mağaza / Şirket Adı", "📝 Teklif Notu", "🧲 Ek Malzemeler (mıknatıs, anahtarlık, ambalaj, vida...)", "+ Ekle", "Kanal / Pazaryeri", "Komisyon", "Önerilen Fiyat", "Net Kâr", "5. Kapalı Döngü (Fotoğraf Teşhisi, Kalibrasyon, Bellek)", "Basılan parça fotoğrafı (YZ çoklu teşhis)", "🔍 Fotoğrafı Teşhis Et", "➕ Düzeltmeleri Birleştir", "Sıcaklık kulesi (°C)", "Geri çekme (mm)", "🧪 Kalibrasyonu Filamente Uygula", "Son baskı puanı (1-5)", "5 — Mükemmel", "4 — İyi", "3 — Kabul edilebilir", "2 — Kusurlu", "1 — Başarısız", "Gözlenen kusur", "Yok", "Katman yapışması", "Destek izleri", "Gerçek baskı süresi (dk, isteğe bağlı — tahminciyi kalibre eder)", "📈 Sonucu Kaydet (bellek)", "6. 📦 Yedekleme ve Veri Taşıma (SHA-256)", "📤 Yedeği Dışa Aktar (.json)", "Uygulamaya hazır", "⚡ Orca'ya Uygula", "Örn: ince detaylı dekoratif parça, pürüzsüz üst yüzey ve kolay destekler.", "Bu profili Tarif olarak kaydet (örn: Mat PLA Minyatür)", "Örn: SevenLabs 3D", "Örn: 7 gün geçerlidir", "Örn: 74 (0 = atla)", "Üretim Maliyeti", "Adet", "Filament", "Enerji", "Makine", "İşçilik", "Ekstralar", "Risk", "Kâr", "Doğrudan Satış"], "hu": ["📌 Oldalsáv megnyitása", "🎯 Optimalizálás", "💰 Árazás", "🧪 Labor & Rendszer", "1. Tárgyasztal diagnosztika és valós nyomtató korlátok", "👁️ Fókusz mód", "🔄 Szinkronizálás", "Kész.", "✏️ Mentetlen módosításokat tartalmazó profil", "Várakozás szinkronizálásra.", "🛡️ 1. réteg védelem (Rögzítés)", "❄️ Csúcsok védelme (Hűtés)", "Darab", "🔬 Archetípus és 3D morfológia", "Ideális réteg", "Támasz", "Karcsúság", "🖨️ Nyomtató és kinematika", "⚙️ Gép JSON korlátok", "🧵 Filament és max. áramlás (MVS)", "📐 Geometria és túlnyúlások", "2. Mérnöki mód (Geometria vs Fókusz)", "🎯 Semleges mód (Auto)", "🎯 Geometriai auto-adaptáció", "💎 Hibátlan felület", "🛡️ Extra erős", "🌲 Precíz támaszok", "🌈 AMS öblítés", "⚖️ Gyors egyensúly", "🧵 Rugalmas TPU", "🔩 XY illesztés / furatok:", "Szabad (eltolás nélkül)", "Szoros (+0.08mm)", "Normál (+0.15mm)", "Laza (+0.25mm)", "3. Opcionális utasítások", "4. Optimalizálás, 3 Forgatókönyv és Receptek", "Beállítások ellenőrzése...", "⚡ 3 forgatókönyv azonnali összehasonlítása (1 kattintás):", "📚 1-kattintásos receptkönyvtár (Alap és mentett)", "⚡ Recept alkalmazása", "Max. idő (perc, 0 = szabad)", "Max. filament (g, 0 = szabad)", "🚀 Teljes folyamat: Fizika → AI finomítás", "Biztonságos alap alkalmazása, majd AI finomítás", "🛠️ Csak fizikai motor", "Azonnali / Offline / Nyomtató JSON alapján", "⚡ Csak AI", "Alkalmazás előtt AI elemzés", "Optimalizálási eredmény és Audit tanúsítvány", "✅ Aktív profil", "⏳ 1. szakasz alkalmazva! Az AI elemzi a 3D hálót és finomítja a paramétereket...", "🎚️ Élő szimulátor: Gazdaságos ↔ Erős", "⚖️ Kiegyensúlyozott (50%)", "💸 Max. takarékosság (Kevesebb idő/anyag)", "⚖️ AI/Fizika alapért.", "🔩 Extra szilárdság (+Fal/Kitöltés)", "Mind", "🔀 Csak módosított", "🧠 AI ellenőrzött", "✨ Minőség és varrat", "⚡ Sebesség és gyorsulás", "🛡️ Szerkezet és kitöltés", "🌲 Támaszok és Brim", "☑️ Láthatók jelölése/törlése", "Paraméter és forrás", "Előtte (Eredeti)", "Új (Optim.)", "Mérnöki indoklás", "💾 Mentés könyvtárba", "⚡ Alkalmazás a beállításokra", "↩️ Visszavonás", "📂 Elérési út másolása (.json)", "📄 Jelentés exportálása (.md)", "🧬 Recept másolása (base64)", "💰 Professzionális Árazás és Piacterek", "📋 Ajánlat másolása", "⚡ Teljesítményfelvétel automatikusan felismerve a nyomtató alapján.", "💱 Pénznem (ISO 4217)", "📦 Darabok a tálcán (másolat)", "Idő (ó)", "Filament tömeg (g)", "Filament (/kg)", "Nyomtató fogyasztás (W)", "Áramdíj (/kWh)", "Gépkopás (/ó)", "👷 Munkaidő (perc)", "👷 Órabér (/ó)", "Selejt / Kockázat (%)", "Nettó haszonkulcs (%)", "🏢 Bolt / Cég neve", "📝 Ajánlat megjegyzés", "🧲 Extra kellékek (mágnes, kulcstartó, csomagolás, csavar...)", "+ Hozzáadás", "Csatorna / Piactér", "Díjak", "Ajánlott ár", "Nettó profit", "5. Zárt hurok (fotó diagnosztika, kalibráció, memória)", "Nyomtatott darab fotója (AI diagnosztika)", "🔍 Fotó diagnosztizálása", "➕ Javítások egyesítése", "Hőm. torony (°C)", "Visszahúzás (mm)", "🧪 Kalibráció alkalmazása filamentre", "Utolsó nyomtatás értékelése (1-5)", "5 — Tökéletes", "4 — Jó", "3 — Elfogadható", "2 — Hibás", "1 — Sikertelen", "Észlelt hiba", "Nincs", "Rétegtapadás", "Támasz nyomok", "Valós nyomtatási idő (perc, opcionális — becslő kalibrálása)", "📈 Eredmény rögzítése (memória)", "6. 📦 Biztonsági mentés és migráció (SHA-256)", "📤 Mentés exportálása (.json)", "Alkalmazásra kész", "⚡ Alkalmazás Orca-ban", "Pl.: részletgazdag dísz, sima felső felület és könnyű támaszok.", "Profil mentése receptként (pl.: Matt PLA Miniatűrök)", "Pl.: SevenLabs 3D", "Pl.: 7 napig érvényes", "Pl.: 74 (0 = kihagyás)", "Gyártási költség", "Db", "Filament", "Energia", "Gép", "Munka", "Kellékek", "Kockázat", "Profit", "Közvetlen eladás"], "uk": ["📌 Відкрити бічну панель", "🎯 Оптимізація", "💰 Розрахунок ціни", "🧪 Лаб і Система", "1. Діагностика столу та реальні ліміти принтера", "👁️ Фокус", "🔄 Оновити", "Готово.", "✏️ Профіль із незбереженими змінами", "Очікування синхронізації.", "🛡️ Захист 1-го шару (Адгезія)", "❄️ Захист верхівок (Охолодження)", "Деталь", "🔬 Архетип і 3D-морфологія", "Ідеал. шар", "Підтримки", "Стрункість", "🖨️ Принтер і кінематика", "⚙️ Ліміти з JSON принтера", "🧵 Філамент і макс. потік (MVS)", "📐 Геометрія та нависання", "2. Інженерний режим (Геометрія або Фокус)", "🎯 Без упереджень (Авто)", "🎯 Автоадаптація за геометрією", "💎 Ідеальна якість", "🛡️ Макс. міцність", "🌲 Точні підтримки", "🌈 Продувка AMS", "⚖️ Швидкий баланс", "🧵 Гнучкий TPU", "🔩 Допуск XY / Отвори:", "Вільно (без зсуву)", "Щільно (+0.08мм)", "Стандарт (+0.15мм)", "Вільно (+0.25мм)", "3. Додаткові інструкції", "4. Оптимізація, 3 сценарії та рецепти", "Перевірка налаштувань...", "⚡ Порівняння 3 сценаріїв (в 1 клік):", "📚 Бібліотека рецептів (Готові та збережені)", "⚡ Застосувати рецепт", "Макс. час (хв, 0 = без ліміту)", "Макс. пластик (г, 0 = без ліміту)", "🚀 Повний цикл: Фізика → Уточнення ШІ", "Безпечна база + доводка ШІ", "🛠️ Лише фізичний рушій", "Миттєво / Офлайн / За JSON принтера", "⚡ Лише ШІ", "Аналіз ШІ перед застосуванням", "Результати оптимізації та сертифікат аудиту", "✅ Активний профіль", "⏳ Етап 1 застосовано! ШІ аналізує 3D-сітку та уточнює параметри...", "🎚️ Живий симулятор: Економія ↔ Міцність", "⚖️ Баланс (50%)", "💸 Макс. економія (Менше часу/пластику)", "⚖️ Стандарт ШІ/Фізика", "🔩 Макс. міцність (+Стінки/Заповнення)", "Усі", "🔀 Лише змінені", "🧠 Перевірено ШІ", "✨ Якість і шов", "⚡ Швидкості й прискор.", "🛡️ Міцність і заповн.", "🌲 Підтримки й кайма", "☑️ Обрати/зняти видимі", "Параметр і джерело", "Було (Оригінал)", "Стало (Оптим.)", "Інженерне обґрунтування", "💾 Зберегти в бібліотеку", "⚡ Застосувати до налаштувань", "↩️ Скасувати", "📂 Копіювати шлях (.json)", "📄 Експорт звіту (.md)", "🧬 Копіювати рецепт (base64)", "💰 Проф. розрахунок ціни й маркетплейси", "📋 Копіювати кошторис", "⚡ Потужність визначено автоматично за моделлю принтера.", "💱 Валюта (ISO 4217)", "📦 Деталей на столі (копій)", "Час (год)", "Вага пластику (г)", "Пластик (/кг)", "Потужність принтера (Вт)", "Тариф енергії (/кВт·год)", "Знос верстата (/год)", "👷 Робота (хв)", "👷 Ставка роботи (/год)", "Ризик браку (%)", "Чиста маржа (%)", "🏢 Назва магазину / фірми", "📝 Примітка до кошторису", "🧲 Дод. матеріали (магніти, фурнітура, пакування, гвинти...)", "+ Додати", "Канал / Маркетплейс", "Комісія", "Реком. ціна", "Чист. прибуток", "5. Зворотний зв'язок (фото-діагностика, калібрування, пам'ять)", "Фото деталі (мультимодальна ШІ-діагностика)", "🔍 Діагностика фото", "➕ Об'єднати правки", "Темп. вежа (°C)", "Ретракт (мм)", "🧪 Застосувати калібрування до філаменту", "Оцінка останнього друку (1-5)", "5 — Ідеально", "4 — Добре", "3 — Прийнятно", "2 — З дефектами", "1 — Брак", "Помічений дефект", "Немає", "Злипання шарів", "Сліди підтримок", "Реальний час друку (хв, опціонально — калібрує оцінку)", "📈 Записати результат (пам'ять)", "6. 📦 Резервна копія та перенесення (SHA-256)", "📤 Експорт бекапу (.json)", "Готово до застосування", "⚡ Застосувати в Orca", "Напр.: декор з дрібними деталями, гладкий верх і легкі підтримки.", "Зберегти профіль як рецепт (напр.: Мініатюри PLA Matte)", "Напр.: SevenLabs 3D", "Напр.: Діє 7 днів", "Напр.: 74 (0 = пропустити)", "Собівартість", "Шт.", "Пластик", "Енергія", "Верстат", "Робота", "Додатково", "Ризик", "Прибуток", "Прямий продаж"], "sv": ["📌 Öppna sidopanel", "🎯 Optimera", "💰 Prissättning", "🧪 Labb & System", "1. Plåtdiagnostik & Verkliga skrivargränser", "👁️ Fokusläge", "🔄 Synka", "Klar.", "✏️ Profil med osparade ändringar", "Väntar på synkronisering.", "🛡️ Första-lager-skydd (Förankring)", "❄️ Skydda spetsar/toppar (Kylning)", "Del", "🔬 Arketyp & 3D-morfologi", "Idealiskt lager", "Stöd", "Slankhet", "🖨️ Skrivare & Kinematik", "⚙️ Gränser från maskin-JSON", "🧵 Filament & Maxflöde (MVS)", "📐 Geometri & Överhäng", "2. Ingenjörsläge (Geometri vs Fokus)", "🎯 Neutralt läge (Auto)", "🎯 Auto-adaptiv efter geometri", "💎 Felfri finish", "🛡️ Extra stark", "🌲 Precisionsstöd", "🌈 AMS-rensning", "⚖️ Snabb balans", "🧵 Flexibel TPU", "🔩 XY-passning / hål:", "Fri (ingen offset)", "Tajt (+0.08mm)", "Standard (+0.15mm)", "Lös (+0.25mm)", "3. Valfria instruktioner", "4. Kör optimering, 3 Scenarier & Recept", "Kontrollerar konfiguration...", "⚡ Direkt 3-scenariojämförare (1-klick):", "📚 1-klicks receptbibliotek (Förval & Sparade)", "⚡ Använd recept", "Max tid (min, 0 = fri)", "Max filament (g, 0 = fri)", "🚀 Fullt flöde: Fysikmotor → AI-förfining", "Tillämpar säker bas och förfinar med AI", "🛠️ Endast fysikmotor", "Direkt / Offline / Baserat på JSON", "⚡ Endast AI", "Analyserar med AI före tillämpning", "Optimeringsresultat & Revisionsintyg", "✅ Aktiv profil", "⏳ Steg 1 tillämpat! AI analyserar nu 3D-nätet och förfinar parametrar...", "🎚️ Live-simulator: Ekonomi ↔ Styrka", "⚖️ Balanserad (50%)", "💸 Max ekonomi (Mindre tid/filament)", "⚖️ AI/Fysik standard", "🔩 Max styrka (+Väggar/Fyllning)", "Alla", "🔀 Endast ändrade", "🧠 AI-granskade", "✨ Kvalitet & Söm", "⚡ Hastigheter & Acc.", "🛡️ Struktur & Fyllning", "🌲 Stöd & Brim", "☑️ Markera/avmarkera synliga", "Parameter & Källa", "Före (Original)", "Ny (Optim.)", "Teknisk motivering", "💾 Spara i bibliotek", "⚡ Tillämpa på inställningar", "↩️ Ångra", "📂 Kopiera sökväg (.json)", "📄 Exportera rapport (.md)", "🧬 Kopiera recept (base64)", "💰 Professionell Prissättning & Marknadsplatser", "📋 Kopiera offert", "⚡ Strömförbrukning detekterad automatiskt från skrivarmodell.", "💱 Valuta (ISO 4217)", "📦 Delar på plattan (kopior)", "Tid (h)", "Filamentvikt (g)", "Filament (/kg)", "Skrivareffekt (W)", "Elpris (/kWh)", "Maskinslitage (/h)", "👷 Arbetstid (min)", "👷 Timpris (/h)", "Fel- / Riskmarginal (%)", "Nettovinstmarginal (%)", "🏢 Butiks- / Företagsnamn", "📝 Offertnotering", "🧲 Extra tillbehör (magneter, nyckelringar, emballage, skruv...)", "+ Lägg till", "Kanal / Marknadsplats", "Avgifter", "Rek. pris", "Nettovinst", "5. Sluten slinga (fotodiagnos, kalibrering & minne)", "Foto av utskriven del (AI-diagnos)", "🔍 Diagnostisera foto", "➕ Slå ihop justeringar", "Temp.-torn (°C)", "Retraktion (mm)", "🧪 Tillämpa kalibrering på filament", "Betyg senaste utskrift (1-5)", "5 — Perfekt", "4 — Bra", "3 — Acceptabel", "2 — Med defekter", "1 — Misslyckad", "Observerad defekt", "Ingen", "Lagervidhäftning", "Stödmärken", "Faktisk utskriftstid (min, valfritt — kalibrerar beräkning)", "📈 Spara resultat (minne)", "6. 📦 Säkerhetskopia & Migrering (SHA-256)", "📤 Exportera backup (.json)", "Redo att tillämpa", "⚡ Tillämpa i Orca", "T.ex.: dekorativ del med fina detaljer, slät topp och lätta stöd.", "Spara profil som recept (t.ex.: Matt PLA Miniatyrer)", "T.ex.: SevenLabs 3D", "T.ex.: Giltig 7 dagar", "T.ex.: 74 (0 = hoppa över)", "Produktionskostnad", "St", "Filament", "Energi", "Maskin", "Arbete", "Tillbehör", "Risk", "Vinst", "Direktförsäljning"], "ro": ["📌 Deschide Panoul Lateral", "🎯 Optimizează", "💰 Prețuri", "🧪 Lab & Sistem", "1. Diagnostic placă și Limite reale imprimantă", "👁️ Mod Focus", "🔄 Sincronizează", "Gata.", "✏️ Profil cu modificări nesalvate", "Se așteaptă sincronizarea.", "🛡️ Protecție Primul Strat (Ancorare)", "❄️ Protejează Vârfurile (Răcire)", "Piesă", "🔬 Arhetip și Morfologie 3D", "Strat ideal", "Suport", "Zveltețe", "🖨️ Imprimantă și Cinematică", "⚙️ Limite din JSON Mașină", "🧵 Filament și Debit Max (MVS)", "📐 Geometrie și Console", "2. Mod Inginerie (Geometrie vs Focus)", "🎯 Mod Neutru (Auto)", "🎯 Auto-adaptiv după geometrie", "💎 Finisaj Impecabil", "🛡️ Ultra Rezistent", "🌲 Suporturi Precise", "🌈 Purjare AMS", "⚖️ Echilibru Rapid", "🧵 TPU Flexibil", "🔩 Toleranță XY / Găuri:", "Liber (fără offset)", "Strâns (+0.08mm)", "Standard (+0.15mm)", "Larg (+0.25mm)", "3. Instrucțiuni opționale", "4. Execută optimizare, 3 Scenarii și Rețete", "Se verifică configurația...", "⚡ Comparator 3 Scenarii (1 clic):", "📚 Bibliotecă Rețete 1-Clic (Presetări & Salvate)", "⚡ Aplică Rețeta", "Timp max. (min, 0 = liber)", "Filament max. (g, 0 = liber)", "🚀 Flux Complet: Motor Fizic → Rafinare AI", "Aplică baza sigură și rafinează cu AI", "🛠️ Doar Motor Fizic", "Instant / Offline / Din JSON Imprimantă", "⚡ Doar AI", "Analizează cu AI înainte de aplicare", "Rezultate Optimizare și Certificat Audit", "✅ Profil Activ", "⏳ Etapa 1 aplicată! AI analizează acum mesh-ul 3D și rafinează parametrii...", "🎚️ Simulator Live: Economie ↔ Rezistență", "⚖️ Echilibru (50%)", "💸 Economie Max. (Mai puțin timp/filament)", "⚖️ Implicit AI/Fizică", "🔩 Rezistență Max. (+Pereți/Infill)", "Toate", "🔀 Doar Modificate", "🧠 Verificate AI", "✨ Calitate și Cusătură", "⚡ Viteze și Accel.", "🛡️ Structură și Umplere", "🌲 Suporturi și Brim", "☑️ Bifează/Debifează Vizibile", "Parametru și Sursă", "Înainte (Original)", "Nou (Optim.)", "Justificare Tehnică", "💾 Salvează în Bibliotecă", "⚡ Aplică în setări", "↩️ Anulează", "📂 Copiază Calea (.json)", "📄 Exportă Raport (.md)", "🧬 Copiază Rețetă (base64)", "💰 Prețuri Profesionale și Marketplace", "📋 Copiază Oferta", "⚡ Consum detectat automat după modelul imprimantei.", "💱 Monedă (ISO 4217)", "📦 Piese pe Placă (copii)", "Timp (h)", "Greutate Filament (g)", "Filament (/kg)", "Putere Imprimantă (W)", "Tarif Energie (/kWh)", "Uzură Mașină (/h)", "👷 Manoperă (min)", "👷 Tarif Orar (/h)", "Rată Eșec / Risc (%)", "Marjă Profit Net (%)", "🏢 Nume Magazin / Firmă", "📝 Notă Ofertă", "🧲 Materiale Extra (magneți, brelocuri, ambalaj, șuruburi...)", "+ Adaugă", "Canal / Marketplace", "Taxe", "Preț Recomandat", "Profit Net", "5. Buclă închisă (diagnostic foto, calibrare, memorie)", "Foto piesă printată (diagnostic AI)", "🔍 Diagnostichează foto", "➕ Îmbină ajustările", "Turn temp. (°C)", "Retracție (mm)", "🧪 Aplică calibrarea la filament", "Notă ultimul print (1-5)", "5 — Perfect", "4 — Bun", "3 — Acceptabil", "2 — Cu defecte", "1 — Eșuat", "Defect observat", "Niciunul", "Aderență straturi", "Urme suport", "Timp real printat (min, opțional — calibrează estimatorul)", "📈 Înregistrează rezultat (memorie)", "6. 📦 Backup și Migrare Date (SHA-256)", "📤 Exportă Backup (.json)", "Gata de aplicat", "⚡ Aplică în Orca", "Ex: piesă decorativă fină, vârf neted și suporturi ușor de scos.", "Salvează profilul ca Rețetă (ex: Miniaturi PLA Mat)", "Ex: SevenLabs 3D", "Ex: Valabil 7 zile", "Ex: 74 (0 = omite)", "Cost Producție", "Buc.", "Filament", "Energie", "Mașină", "Manoperă", "Extra", "Risc", "Profit", "Vânzare Directă"], "vi": ["📌 Mở Thanh Bên", "🎯 Tối Ưu", "💰 Tính Giá", "🧪 Lab & Hệ Thống", "1. Chẩn đoán bàn in & Giới hạn thực tế", "👁️ Chế độ tập trung", "🔄 Đồng bộ", "Sẵn sàng.", "✏️ Hồ sơ có thay đổi chưa lưu", "Đang chờ đồng bộ.", "🛡️ Bảo vệ lớp đầu (Bám bàn)", "❄️ Bảo vệ đỉnh/mũi nhọn (Làm mát)", "Chi tiết", "🔬 Hình thái học 3D", "Lớp lý tưởng", "Hỗ trợ", "Độ mảnh", "🖨️ Máy in & Động học", "⚙️ Giới hạn từ JSON máy", "🧵 Nhựa & Lưu lượng tối đa (MVS)", "📐 Hình học & Góc treo", "2. Chế độ Kỹ thuật (Theo hình học / Tập trung)", "🎯 Chế độ không thiên vị (Tự động)", "🎯 Tự thích ứng theo hình học", "💎 Bề mặt hoàn hảo", "🛡️ Siêu bền", "🌲 Hỗ trợ chính xác", "🌈 Xả nhựa AMS", "⚖️ Cân bằng nhanh", "🧵 TPU dẻo", "🔩 Dung sai lắp ghép XY / Lỗ:", "Tự do (không bù)", "Khít (+0.08mm)", "Tiêu chuẩn (+0.15mm)", "Rộng (+0.25mm)", "3. Hướng dẫn tùy chọn", "4. Chạy tối ưu, 3 Kịch bản & Công thức", "Đang kiểm tra cấu hình...", "⚡ So sánh 3 Kịch bản tức thì (nhấn 1 lần):", "📚 Thư viện Công thức 1-Chạm (Mẫu & Đã lưu)", "⚡ Áp dụng công thức", "Thời gian tối đa (phút, 0 = tự do)", "Nhựa tối đa (g, 0 = tự do)", "🚀 Quy trình đầy đủ: Vật lý → Tinh chỉnh AI", "Áp dụng nền an toàn rồi tinh chỉnh bằng AI", "🛠️ Chỉ Động cơ Vật lý", "Tức thì / Ngoại tuyến / Theo JSON máy", "⚡ Chỉ AI", "Phân tích bằng AI trước khi áp dụng", "Kết quả Tối ưu & Chứng nhận Kiểm định", "✅ Hồ sơ đang dùng", "⏳ Bước 1 đã áp dụng! AI đang phân tích lưới 3D và tinh chỉnh thông số...", "🎚️ Mô phỏng trực tiếp: Tiết kiệm ↔ Độ bền", "⚖️ Cân bằng (50%)", "💸 Tiết kiệm tối đa (Ít thời gian/nhựa)", "⚖️ Mặc định AI/Vật lý", "🔩 Siêu bền (+Vỏ/Lõi)", "Tất cả", "🔀 Chỉ mục thay đổi", "🧠 AI đã kiểm định", "✨ Chất lượng & Đường nối", "⚡ Tốc độ & Gia tốc", "🛡️ Cấu trúc & Lõi", "🌲 Hỗ trợ & Viền", "☑️ Chọn/Bỏ chọn mục hiện", "Thông số & Nguồn", "Trước (Gốc)", "Mới (Tối ưu)", "Lý do kỹ thuật", "💾 Lưu vào Thư viện", "⚡ Áp dụng trực tiếp", "↩️ Hoàn tác", "📂 Sao chép đường dẫn (.json)", "📄 Xuất báo cáo (.md)", "🧬 Sao chép công thức (base64)", "💰 Tính Giá Chuyên Nghiệp & Sàn TMĐT", "📋 Sao chép báo giá", "⚡ Tự động nhận diện công suất theo mẫu máy in.", "💱 Tiền tệ (ISO 4217)", "📦 Số lượng trên bàn in", "Thời gian (giờ)", "Khối lượng nhựa (g)", "Giá nhựa (/kg)", "Công suất máy (W)", "Giá điện (/kWh)", "Khấu hao máy (/giờ)", "👷 Thời gian công (phút)", "👷 Giá nhân công (/giờ)", "Tỷ lệ lỗi / Rủi ro (%)", "Biên lợi nhuận ròng (%)", "🏢 Tên Cửa hàng / Công ty", "📝 Ghi chú báo giá", "🧲 Vật tư phụ (nam châm, móc khóa, hộp, ốc vít...)", "+ Thêm", "Kênh / Sàn bán", "Phí sàn", "Giá đề xuất", "Lợi nhuận ròng", "5. Vòng kín (chẩn đoán ảnh, hiệu chuẩn & bộ nhớ)", "Ảnh mẫu in (chẩn đoán AI đa phương thức)", "🔍 Chẩn đoán ảnh", "➕ Gộp chỉnh sửa", "Tháp nhiệt (°C)", "Rút nhựa (mm)", "🧪 Áp dụng hiệu chuẩn vào nhựa", "Đánh giá bản in gần nhất (1-5)", "5 — Hoàn hảo", "4 — Tốt", "3 — Chấp nhận", "2 — Có lỗi", "1 — Hỏng", "Lỗi quan sát được", "Không có", "Bám dính lớp", "Vết hỗ trợ", "Thời gian in thực tế (phút, tùy chọn — hiệu chuẩn dự đoán)", "📈 Ghi nhận kết quả (bộ nhớ)", "6. 📦 Sao lưu & Di chuyển dữ liệu (SHA-256)", "📤 Xuất sao lưu (.json)", "Sẵn sàng áp dụng", "⚡ Áp dụng vào Orca", "VD: mô hình trang trí chi tiết nhỏ, ưu tiên mặt trên mịn và dễ tháo hỗ trợ.", "Lưu hồ sơ này làm Công thức (VD: Tượng PLA Matte)", "VD: SevenLabs 3D", "VD: Hiệu lực 7 ngày", "VD: 74 (0 = bỏ qua)", "Chi phí sản xuất", "Cái", "Nhựa", "Điện", "Máy", "Nhân công", "Phụ kiện", "Rủi ro", "Lợi nhuận", "Bán trực tiếp"], "th": ["📌 เปิดแถบด้านข้าง", "🎯 ปรับแต่ง", "💰 คำนวณราคา", "🧪 แล็บ & ระบบ", "1. วินิจฉัยฐานพิมพ์และขีดจำกัดเครื่องจริง", "👁️ โหมดโฟกัส", "🔄 ซิงค์", "พร้อม.", "✏️ โปรไฟล์มีการแก้ไขที่ยังไม่บันทึก", "กำลังรอการซิงค์.", "🛡️ ป้องกันชั้นแรก (ยึดเกาะแน่น)", "❄️ ป้องกันปลาย/ยอด (ระบายความร้อน)", "ชิ้นงาน", "🔬 รูปทรงและโครงสร้าง 3D", "ความสูงชั้นแนะนำ", "ซัพพอร์ต", "ความเรียว", "🖨️ เครื่องพิมพ์และจลนศาสตร์", "⚙️ ขีดจำกัดจาก JSON เครื่อง", "🧵 เส้นพลาสติก & อัตราไหลสูงสุด (MVS)", "📐 รูปทรงและส่วนยื่น", "2. โหมดวิศวกรรม (วิเคราะห์รูปทรง / เน้นเฉพาะ)", "🎯 โหมดเป็นกลาง (อัตโนมัติ)", "🎯 ปรับอัตโนมัติตามรูปทรง", "💎 ผิวเนียนไร้ที่ติ", "🛡️ แข็งแรงพิเศษ", "🌲 ซัพพอร์ตแม่นยำ", "🌈 ประหยัดการล้าง AMS", "⚖️ สมดุลรวดเร็ว", "🧵 TPU ยืดหยุ่น", "🔩 ระยะเผื่อประกอบ XY / รู:", "อิสระ (ไม่ชดเชย)", "แน่น (+0.08mm)", "มาตรฐาน (+0.15mm)", "หลวม (+0.25mm)", "3. คำสั่งเพิ่มเติม (ไม่บังคับ)", "4. เริ่มปรับแต่ง 3 แผน & สูตรสำเร็จ", "กำลังตรวจสอบการตั้งค่า...", "⚡ เปรียบเทียบ 3 แผนทันที (คลิกเดียวใช้เลย):", "📚 คลังสูตรคลิกเดียว (ค่าเริ่มต้น & บันทึกไว้)", "⚡ ใช้สูตรนี้", "เวลาสูงสุด (นาที, 0 = ไม่จำกัด)", "เส้นสูงสุด (กรัม, 0 = ไม่จำกัด)", "🚀 เต็มระบบ: ฟิสิกส์ → ปรับละเอียดด้วย AI", "ใช้ค่าพื้นฐานปลอดภัยแล้วปรับละเอียดด้วย AI", "🛠️ เฉพาะเครื่องยนต์ฟิสิกส์", "ทันที / ออฟไลน์ / อ้างอิง JSON เครื่อง", "⚡ เฉพาะ AI", "วิเคราะห์ด้วย AI ก่อนนำไปใช้", "ผลการปรับแต่งและใบรับรองการตรวจสอบ", "✅ โปรไฟล์ที่ใช้งาน", "⏳ ใช้ขั้นตอนที่ 1 แล้ว! AI กำลังวิเคราะห์เมช 3D และปรับละเอียด...", "🎚️ ตัวจำลองสด: ประหยัด ↔ แข็งแรง", "⚖️ สมดุล (50%)", "💸 ประหยัดสูงสุด (ลดเวลา/เส้น)", "⚖️ ค่าเริ่มต้น AI/ฟิสิกส์", "🔩 แข็งแรงสูงสุด (+ผนัง/อินฟิล)", "ทั้งหมด", "🔀 เฉพาะที่เปลี่ยน", "🧠 ตรวจสอบโดย AI", "✨ คุณภาพและรอยต่อ", "⚡ ความเร็วและความเร่ง", "🛡️ โครงสร้างและอินฟิล", "🌲 ซัพพอร์ตและบริม", "☑️ เลือก/ยกเลิกที่แสดง", "พารามิเตอร์ & แหล่งที่มา", "เดิม", "ใหม่ (ปรับแล้ว)", "เหตุผลทางวิศวกรรม", "💾 บันทึกเข้าคลัง", "⚡ นำไปใช้กับการตั้งค่าทันที", "↩️ เลิกทำ", "📂 คัดลอกเส้นทางไฟล์ (.json)", "📄 ส่งออกรายงาน (.md)", "🧬 คัดลอกสูตร (base64)", "💰 คำนวณราคามืออาชีพ & ช่องทางขาย", "📋 คัดลอกใบเสนอราคา", "⚡ ตรวจจับกำลังไฟอัตโนมัติตามรุ่นเครื่องพิมพ์.", "💱 สกุลเงิน (ISO 4217)", "📦 จำนวนชิ้นบนฐาน", "เวลา (ชม.)", "น้ำหนักเส้น (กรัม)", "ราคาเส้น (/กก.)", "กำลังไฟเครื่อง (W)", "ค่าไฟฟ้า (/kWh)", "ค่าเสื่อมเครื่อง (/ชม.)", "👷 เวลาทำงาน (นาที)", "👷 ค่าแรงต่อชั่วโมง (/ชม.)", "อัตราเสีย / ความเสี่ยง (%)", "กำไรสุทธิ (%)", "🏢 ชื่อร้าน / บริษัท", "📝 หมายเหตุใบเสนอราคา", "🧲 อุปกรณ์เสริม (แม่เหล็ก, พวงกุญแจ, กล่อง, น็อต...)", "+ เพิ่ม", "ช่องทางขาย", "ค่าธรรมเนียม", "ราคาแนะนำ", "กำไรสุทธิ", "5. วงจรปิด (วินิจฉัยภาพ, คาลิเบรต & ความจำ)", "รูปชิ้นงานที่พิมพ์ (AI วินิจฉัยข้อบกพร่อง)", "🔍 วินิจฉัยภาพ", "➕ รวมการแก้ไข", "หออุณหภูมิ (°C)", "การดึงกลับ (mm)", "🧪 ใช้ค่าคาลิเบรตกับเส้นพลาสติก", "คะแนนงานพิมพ์ล่าสุด (1-5)", "5 — สมบูรณ์แบบ", "4 — ดี", "3 — พอใช้", "2 — มีตำหนิ", "1 — ล้มเหลว", "ข้อบกพร่องที่พบ", "ไม่มี", "การยึดเกาะระหว่างชั้น", "รอยซัพพอร์ต", "เวลาพิมพ์จริง (นาที, ไม่บังคับ — คาลิเบรตตัวประมาณเวลา)", "📈 บันทึกผลลัพธ์ (ความจำ)", "6. 📦 สำรองและย้ายข้อมูล (SHA-256)", "📤 ส่งออกสำรอง (.json)", "พร้อมนำไปใช้", "⚡ ใช้ใน Orca", "เช่น: ชิ้นงานตกแต่งละเอียด เน้นผิวบนเรียบและแกะซัพพอร์ตง่าย", "บันทึกโปรไฟล์เป็นสูตร (เช่น: โมเดล PLA ด้าน)", "เช่น: SevenLabs 3D", "เช่น: ใช้ได้ภายใน 7 วัน", "เช่น: 74 (0 = ไม่ระบุ)", "ต้นทุนผลิต", "ชิ้น", "เส้นพลาสติก", "ค่าไฟ", "เครื่องจักร", "ค่าแรง", "อุปกรณ์เสริม", "ความเสี่ยง", "กำไร", "ขายตรง"], "id": ["📌 Buka Panel Samping", "🎯 Optimalkan", "💰 Harga", "🧪 Lab & Sistem", "1. Diagnostik Pelat & Batas Asli Printer", "👁️ Mode Fokus", "🔄 Sinkronkan", "Siap.", "✏️ Profil dengan perubahan belum disimpan", "Menunggu sinkronisasi.", "🛡️ Pelindung Lapisan 1 (Jangkar)", "❄️ Lindungi Ujung/Atas (Pendinginan)", "Bagian", "🔬 Arketipe & Morfologi 3D", "Lapisan ideal", "Support", "Kerampingan", "🖨️ Printer & Kinematika", "⚙️ Batas dari JSON Mesin", "🧵 Filamen & Aliran Maks (MVS)", "📐 Geometri & Overhang", "2. Mode Rekayasa (Geometri vs Fokus)", "🎯 Mode Netral (Otomatis)", "🎯 Auto-Adaptif Geometri", "💎 Hasil Sempurna", "🛡️ Sangat Kuat", "🌲 Support Presisi", "🌈 Purge AMS", "⚖️ Seimbang Cepat", "🧵 TPU Fleksibel", "🔩 Toleransi XY / Lubang:", "Bebas (tanpa offset)", "Rapat (+0.08mm)", "Standar (+0.15mm)", "Longgar (+0.25mm)", "3. Instruksi opsional", "4. Jalankan Optimasi, 3 Skenario & Resep", "Memeriksa konfigurasi...", "⚡ Pembanding 3 Skenario Instan (1 klik):", "📚 Pustaka Resep 1-Klik (Preset & Tersimpan)", "⚡ Terapkan Resep", "Waktu maks. (menit, 0 = bebas)", "Filamen maks. (g, 0 = bebas)", "🚀 Alur Penuh: Mesin Fisika → Sempurnakan AI", "Terapkan dasar aman lalu disempurnakan AI", "🛠️ Mesin Fisika Saja", "Instan / Offline / Dari JSON Printer", "⚡ AI Saja", "Analisis AI sebelum diterapkan", "Hasil Optimasi & Sertifikat Audit", "✅ Profil Aktif", "⏳ Tahap 1 diterapkan! AI sedang menganalisis mesh 3D dan menyempurnakan parameter...", "🎚️ Simulator Langsung: Hemat ↔ Kuat", "⚖️ Seimbang (50%)", "💸 Hemat Maks. (Lebih cepat/irit)", "⚖️ Bawaan AI/Fisika", "🔩 Sangat Kuat (+Dinding/Infill)", "Semua", "🔀 Hanya Berubah", "🧠 Diaudit AI", "✨ Kualitas & Seam", "⚡ Kecepatan & Aksel.", "🛡️ Struktur & Infill", "🌲 Support & Brim", "☑️ Pilih/Batal Pilih Terlihat", "Parameter & Sumber", "Sebelum (Asli)", "Baru (Optim.)", "Alasan Teknis", "💾 Simpan ke Pustaka", "⚡ Terapkan ke pengaturan", "↩️ Urungkan", "📂 Salin Path File (.json)", "📄 Ekspor Laporan (.md)", "🧬 Salin Resep (base64)", "💰 Kalkulator Harga Pro & Marketplace", "📋 Salin Penawaran", "⚡ Konsumsi daya terdeteksi otomatis dari model printer.", "💱 Mata Uang (ISO 4217)", "📦 Jumlah Bagian di Pelat", "Waktu (jam)", "Berat Filamen (g)", "Filamen (/kg)", "Daya Printer (W)", "Tarif Listrik (/kWh)", "Penyusutan Mesin (/jam)", "👷 Waktu Kerja (menit)", "👷 Tarif Kerja (/jam)", "Tingkat Gagal / Risiko (%)", "Margin Laba Bersih (%)", "🏢 Nama Toko / Bisnis", "📝 Catatan Penawaran", "🧲 Bahan Tambahan (magnet, gantungan, kemasan, baut...)", "+ Tambah", "Saluran / Marketplace", "Biaya", "Harga Saran", "Laba Bersih", "5. Siklus Tertutup (diagnosis foto, kalibrasi, memori)", "Foto hasil cetak (diagnosis AI multimodal)", "🔍 Diagnosis foto", "➕ Gabungkan perbaikan", "Menara suhu (°C)", "Retraksi (mm)", "🧪 Terapkan kalibrasi ke filamen", "Nilai cetak terakhir (1-5)", "5 — Sempurna", "4 — Bagus", "3 — Cukup", "2 — Cacat", "1 — Gagal", "Cacat teramati", "Tidak ada", "Adhesi lapisan", "Bekas support", "Waktu cetak aktual (menit, opsional — kalibrasi estimasi)", "📈 Catat hasil (memori)", "6. 📦 Cadangan & Migrasi Data (SHA-256)", "📤 Ekspor Cadangan (.json)", "Siap diterapkan", "⚡ Terapkan ke Orca", "Cth: hiasan detail halus, utamakan permukaan atas mulus dan support mudah lepas.", "Simpan profil ini sebagai Resep (cth: Miniatur PLA Matte)", "Cth: SevenLabs 3D", "Cth: Berlaku 7 hari", "Cth: 74 (0 = lewati)", "Biaya Produksi", "Unit", "Filamen", "Listrik", "Mesin", "Tenaga", "Tambahan", "Risiko", "Laba", "Jual Langsung"], "ca": ["📌 Obrir Panell Lateral", "🎯 Optimitzar", "💰 Preus", "🧪 Lab i Sistema", "1. Diagnòstic de la placa i Límits reals", "👁️ Mode Focus", "🔄 Sincronitzar", "Llest.", "✏️ Perfil amb canvis sense desar", "Esperant sincronització.", "🛡️ Protecció 1a Capa (Ancoratge)", "❄️ Protegir Puntes/Cims (Refrigeració)", "Peça", "🔬 Arquetip i Morfologia 3D", "Capa ideal", "Suport", "Esveltesa", "🖨️ Impressora i Cinemàtica", "⚙️ Límits del JSON Màquina", "🧵 Filament i Flux Màx (MVS)", "📐 Geometria i Voladissos", "2. Mode d'Enginyeria (Geometria vs Enfocament)", "🎯 Mode Sense Biaix (Auto)", "🎯 Auto-Adaptatiu per Geometria", "💎 Acabat Impecable", "🛡️ Ultra Resistent", "🌲 Suports Quirúrgics", "🌈 Purga AMS", "⚖️ Balanç Ràpid", "🧵 TPU Flexible", "🔩 Tolerància XY / Forats:", "Lliure (sense ajust)", "Ajustat (+0.08mm)", "Estàndard (+0.15mm)", "Folgat (+0.25mm)", "3. Instruccions opcionals", "4. Executar optimització, 3 Escenaris i Receptes", "Comprovant configuració...", "⚡ Comparador de 3 Escenaris (1 clic):", "📚 Biblioteca de Receptes (Predefinides i Desades)", "⚡ Aplicar Recepta", "Temps màx. (min, 0 = lliure)", "Filament màx. (g, 0 = lliure)", "🚀 Flux Complet: Motor Físic → Refinament IA", "Aplica base segura i refina amb IA", "🛠️ Només Motor Físic", "Instantani / Offline / Basat en JSON", "⚡ Només IA", "Analitza amb IA abans d'aplicar", "Resultat d'Optimització i Certificat d'Auditoria", "✅ Perfil Actiu", "⏳ Etapa 1 aplicada! La IA està analitzant la malla 3D i refinant paràmetres...", "🎚️ Simulador en Viu: Economia ↔ Resistència", "⚖️ Equilibri (50%)", "💸 Màx. Economia (Menys temps/filament)", "⚖️ Estàndard IA/Físic", "🔩 Alta Resistència (+Parets/Farciment)", "Tots", "🔀 Només Canviats", "🧠 Auditats per IA", "✨ Qualitat i Costura", "⚡ Velocitats i Accel.", "🛡️ Estructura i Farciment", "🌲 Suports i Vora", "☑️ Marcar/Desmarcar Visibles", "Paràmetre i Origen", "Abans (Original)", "Nou (Optim.)", "Justificació Tècnica", "💾 Desar a Biblioteca", "⚡ Aplicar a configuració", "↩️ Desfer", "📂 Copiar Ruta (.json)", "📄 Exportar Informe (.md)", "🧬 Copiar Recepta (base64)", "💰 Preus Professionals i Marketplaces", "📋 Copiar Pressupost", "⚡ Consum detectat automàticament pel model d'impressora.", "💱 Moneda (ISO 4217)", "📦 Peces a la Placa (còpies)", "Temps (h)", "Pes Filament (g)", "Filament (/kg)", "Consum Impressora (W)", "Tarifa Energia (/kWh)", "Desgast Màquina (/h)", "👷 Mà d'Obra (min)", "👷 Tarifa Hora (/h)", "Taxa d'Error / Risc (%)", "Marge de Benefici Net (%)", "🏢 Nom de Botiga / Empresa", "📝 Nota del Pressupost", "🧲 Extres (imants, clauers, embalatge, cargols...)", "+ Afegir", "Canal / Marketplace", "Comissions", "Preu Suggerit", "Benefici Net", "5. Cicle tancat (diagnòstic per foto, calibratge i memòria)", "Foto de la peça impresa (diagnòstic multimodal IA)", "🔍 Diagnosticar foto", "➕ Combinar ajustos", "Torre temp. (°C)", "Retracció (mm)", "🧪 Aplicar calibratge al filament", "Nota de l'última impressió (1-5)", "5 — Perfecta", "4 — Bona", "3 — Acceptable", "2 — Amb defectes", "1 — Fallada", "Defecte observat", "Cap", "Adhesió entre capes", "Marques de suport", "Temps real imprès (min, opcional — calibra l'estimador)", "📈 Registrar resultat (memòria)", "6. 📦 Còpia de Seguretat i Migració (SHA-256)", "📤 Exportar Backup (.json)", "Llest per aplicar", "⚡ Aplicar a Orca", "Ex: peça decorativa amb detalls fins, prioritzar sostre llis i suports fàcils.", "Desar aquest perfil com a Recepta (ex: Miniatures PLA Mat)", "Ex: SevenLabs 3D", "Ex: Vàlid 7 dies", "Ex: 74 (0 = ometre)", "Cost Producció", "Ud.", "Filament", "Energia", "Màquina", "Mà d'Obra", "Extres", "Risc", "Benefici", "Venda Directa"]};
+const I18N_KEYS = ["📌 Abrir Barra Lateral","🎯 Otimizar","💰 Precificação","🧪 Lab & Sistema","1. Diagnóstico da mesa & Limites Reais da Impressora","👁️ Modo Foco","🔄 Sincronizar","Pronto.","✏️ Perfil com edições não salvas","Aguardando sincronização.","🛡️ Salva-1ª-Camada (Ancoragem Cirúrgica)","❄️ Proteger Pontas/Topo (Resfriamento)","Peça","🔬 Arquétipo & Morfologia 3D","Camada ideal","Suporte","Esbeltez","🖨️ Impressora & Cinemática","⚙️ Limites Lidos do JSON da Máquina","🧵 Filamento & Vazão Máx (MVS)","📐 Geometria & Overhangs","2. Modo de Engenharia (Dedução por Geometria vs. Foco Específico)","🎯 Modo Sem Viés (Auto)","🎯 Auto-Adaptativo por Geometria (Sem Viés)","💎 Acabamento Impecável","🛡️ Ultra Resistente","🌲 Suportes Cirúrgicos","🌈 Purga AMS","⚖️ Balanço Rápido","🧵 TPU Flexível","🔩 Encaixes / Furos XY:","Livre (Sem ajuste)","Justo (+0.08mm)","Padrão (+0.15mm)","Folgado (+0.25mm)","3. Instruções opcionais","4. Executar otimização, 3 Cenários & Receitas","Verificando configuração...","⚡ Comparador Instantâneo de 3 Cenários (clique para aplicar em 1 clique):","📚 Biblioteca de Receitas de 1 Clique (Cenários Prontos & Salvos)","⚡ Aplicar Receita","Tempo máx. (min, 0 = livre)","Filamento máx. (g, 0 = livre)","🚀 Fluxo Completo: Motor Físico → Refino IA","Aplica baseline respeitando limites da máquina e refina com Gemini","🛠️ Somente Motor Físico","Instantâneo / Offline / Baseado no JSON da Impressora","⚡ Somente Gemini","Analisa com IA antes de aplicar","Resultado da Otimização & Certificado de Auditoria","✅ Perfil Ativo","⏳ Etapa 1 (Motor Físico) já aplicada! Agora a IA está analisando a malha 3D e refinando os parâmetros...","🎚️ Simulador em Tempo Real: Economia ↔ Resistência", tDyn2("bal_50"), "💸 Máx. Economia (Menos tempo/filamento)","⚖️ Padrão IA/Físico","🔩 Resistência Brutal (+Paredes/Infill)","Todos","🔀 Só Alterados","🧠 Auditados pela IA","✨ Qualidade & Costura","⚡ Velocidades & Acel.","🛡️ Estrutura & Infill","🌲 Suportes & Brim","☑️ Marcar/Desmarcar Visíveis","Parâmetro & Origem","Antes (Original)","Novo (Otimizado)","Justificativa de Engenharia","💾 Salvar na Biblioteca", tDyn2("apply_btn"), "↩️ Desfazer","📂 Copiar Caminho do Arquivo (.json)","📄 Exportar relatório (.md)","🧬 Copiar receita (base64)","💰 Precificação Profissional & Marketplaces (ML · Shopee · TikTok)","📋 Copiar Orçamento","⚡ Consumo detectado automaticamente pelo modelo da impressora.","💱 Moeda (ISO 4217)","📦 Peças na Placa (cópias)","Tempo (h)","Peso Filamento (g)","Filamento (R$/kg)","Consumo Impressora (W)","Tarifa de Energia (/kWh)","Depreciação / Hora-Máq (/h)","👷 Tempo de Mão de Obra (min)","👷 Valor Hora Mão de Obra (/h)","Taxa de Falha / Risco (%)","Margem de Lucro Líquido (%)","🏢 Nome da Loja / Empresa","📝 Nota do Orçamento","🧲 Insumos Extras (ímãs, chaveiros, embalagem, parafusos...)","+ Adicionar","Canal / Marketplace","Taxas","Preço Sugerido","Lucro Líq.","5. Ciclo fechado (diagnóstico por foto, calibração e memória)","Foto da peça impressa (diagnóstico multimodal por IA)","🔍 Diagnosticar foto","➕ Mesclar ajustes ao resultado","Temp. torre (°C)","Retração (mm)", tDyn2("cal_btn"), "Nota da última impressão (1-5)","5 — Perfeita","4 — Boa","3 — Aceitável","2 — Com defeitos","1 — Falhou","Defeito observado","Nenhum","Layer adhesion","Support scarring","Tempo real impresso (min, opcional — calibra o estimador para sua impressora)", tDyn2("rec_btn"), "6. 📦 Backup & Migração de Dados (SHA-256)","📤 Exportar Backup (.json)","Pronto para aplicar","⚡ Aplicar no Orca","Ex: peça decorativa com detalhes finos, priorizar topo liso e suportes fáceis de remover.","Salvar este perfil como Receita (ex: Miniaturas PLA Matte)","Ex: SevenLabs 3D","Ex: Validade 7 dias","Ex: 74 (0 = não informar)","Production Cost","Unit","Filament","Energy","Machine","Labor","Supplies","Risk","Profit","Direct Sale"];
+const I18N_ALL = {"pt_BR":["📌 Abrir Barra Lateral","🎯 Otimizar","💰 Precificação","🧪 Lab & Sistema","1. Diagnóstico da mesa & Limites Reais da Impressora","👁️ Modo Foco","🔄 Sincronizar","Pronto.","✏️ Perfil com edições não salvas","Aguardando sincronização.","🛡️ Salva-1ª-Camada (Ancoragem Cirúrgica)","❄️ Proteger Pontas/Topo (Resfriamento)","Peça","🔬 Arquétipo & Morfologia 3D","Camada ideal","Suporte","Esbeltez","🖨️ Impressora & Cinemática","⚙️ Limites Lidos do JSON da Máquina","🧵 Filamento & Vazão Máx (MVS)","📐 Geometria & Overhangs","2. Modo de Engenharia (Dedução por Geometria vs. Foco Específico)","🎯 Modo Sem Viés (Auto)","🎯 Auto-Adaptativo por Geometria (Sem Viés)","💎 Acabamento Impecável","🛡️ Ultra Resistente","🌲 Suportes Cirúrgicos","🌈 Purga AMS","⚖️ Balanço Rápido","🧵 TPU Flexível","🔩 Encaixes / Furos XY:","Livre (Sem ajuste)","Justo (+0.08mm)","Padrão (+0.15mm)","Folgado (+0.25mm)","3. Instruções opcionais","4. Executar otimização, 3 Cenários & Receitas","Verificando configuração...","⚡ Comparador Instantâneo de 3 Cenários (clique para aplicar em 1 clique):","📚 Biblioteca de Receitas de 1 Clique (Cenários Prontos & Salvos)","⚡ Aplicar Receita","Tempo máx. (min, 0 = livre)","Filamento máx. (g, 0 = livre)","🚀 Fluxo Completo: Motor Físico → Refino IA","Aplica baseline respeitando limites da máquina e refina com Gemini","🛠️ Somente Motor Físico","Instantâneo / Offline / Baseado no JSON da Impressora","⚡ Somente Gemini","Analisa com IA antes de aplicar","Resultado da Otimização & Certificado de Auditoria","✅ Perfil Ativo","⏳ Etapa 1 (Motor Físico) já aplicada! Agora a IA está analisando a malha 3D e refinando os parâmetros...","🎚️ Simulador em Tempo Real: Economia ↔ Resistência", tDyn2("bal_50"), "💸 Máx. Economia (Menos tempo/filamento)","⚖️ Padrão IA/Físico","🔩 Resistência Brutal (+Paredes/Infill)","Todos","🔀 Só Alterados","🧠 Auditados pela IA","✨ Qualidade & Costura","⚡ Velocidades & Acel.","🛡️ Estrutura & Infill","🌲 Suportes & Brim","☑️ Marcar/Desmarcar Visíveis","Parâmetro & Origem","Antes (Original)","Novo (Otimizado)","Justificativa de Engenharia","💾 Salvar na Biblioteca", tDyn2("apply_btn"), "↩️ Desfazer","📂 Copiar Caminho do Arquivo (.json)","📄 Exportar relatório (.md)","🧬 Copiar receita (base64)","💰 Precificação Profissional & Marketplaces (ML · Shopee · TikTok)","📋 Copiar Orçamento","⚡ Consumo detectado automaticamente pelo modelo da impressora.","💱 Moeda (ISO 4217)","📦 Peças na Placa (cópias)","Tempo (h)","Peso Filamento (g)","Filamento (R$/kg)","Consumo Impressora (W)","Tarifa de Energia (/kWh)","Depreciação / Hora-Máq (/h)","👷 Tempo de Mão de Obra (min)","👷 Valor Hora Mão de Obra (/h)","Taxa de Falha / Risco (%)","Margem de Lucro Líquido (%)","🏢 Nome da Loja / Empresa","📝 Nota do Orçamento","🧲 Insumos Extras (ímãs, chaveiros, embalagem, parafusos...)","+ Adicionar","Canal / Marketplace","Taxas","Preço Sugerido","Lucro Líq.","5. Ciclo fechado (diagnóstico por foto, calibração e memória)","Foto da peça impressa (diagnóstico multimodal por IA)","🔍 Diagnosticar foto","➕ Mesclar ajustes ao resultado","Temp. torre (°C)","Retração (mm)", tDyn2("cal_btn"), "Nota da última impressão (1-5)","5 — Perfeita","4 — Boa","3 — Aceitável","2 — Com defeitos","1 — Falhou","Defeito observado","Nenhum","Layer adhesion","Support scarring","Tempo real impresso (min, opcional — calibra o estimador para sua impressora)", tDyn2("rec_btn"), "6. 📦 Backup & Migração de Dados (SHA-256)","📤 Exportar Backup (.json)","Pronto para aplicar","⚡ Aplicar no Orca","Ex: peça decorativa com detalhes finos, priorizar topo liso e suportes fáceis de remover.","Salvar este perfil como Receita (ex: Miniaturas PLA Matte)","Ex: SevenLabs 3D","Ex: Validade 7 dias","Ex: 74 (0 = não informar)","Custo Produção","Unid.","Filamento","Energia","Máquina","Mão de Obra","Insumos","Risco","Lucro","Venda Direta / PIX"],"en":["📌 Open Side Panel","🎯 Optimize","💰 Pricing","🧪 Lab & System","1. Plate Diagnostics & Real Printer Limits","👁️ Focus Mode","🔄 Sync","Ready.","✏️ Profile with unsaved edits","Waiting for sync.","🛡️ First-Layer Guard (Surgical Anchoring)","❄️ Protect Tips/Tops (Cooling)","Part","🔬 Archetype & 3D Morphology","Ideal Layer","Support","Slenderness","🖨️ Printer & Kinematics","⚙️ Limits Read from Machine JSON","🧵 Filament & Max Flow (MVS)","📐 Geometry & Overhangs","2. Engineering Mode (Geometry Deduction vs. Specific Focus)","🎯 Zero-Bias Mode (Auto)","🎯 Auto-Adaptive by Geometry (Zero-Bias)","💎 Flawless Finish","🛡️ Ultra Strong","🌲 Surgical Supports","🌈 AMS Purge","⚖️ Fast Balance","🧵 Flexible TPU","🔩 XY Fit / Hole Tolerance:","Free (No offset)","Snug (+0.08mm)","Standard (+0.15mm)","Loose (+0.25mm)","3. Optional Instructions","4. Run Optimization, 3 Scenarios & Recipes","Checking configuration...","⚡ Instant 3-Scenario Comparator (click to apply in 1 click):","📚 1-Click Recipe Library (Presets & Saved)","⚡ Apply Recipe","Max time (min, 0 = free)","Max filament (g, 0 = free)","🚀 Full Flow: Physics Engine → AI Refinement","Applies machine-safe baseline and refines with AI","🛠️ Physics Engine Only","Instant / Offline / Based on Printer JSON","⚡ AI Only","Analyzes with AI before applying","Optimization Results & Audit Certificate","✅ Active Profile","⏳ Stage 1 (Physics Engine) applied! AI is now analyzing the 3D mesh and refining parameters...","🎚️ Live Simulator: Economy ↔ Strength","⚖️ Balanced Target (50%)","💸 Max Economy (Less time/filament)","⚖️ AI/Physics Default","🔩 Heavy Strength (+Walls/Infill)","All","🔀 Changed Only","🧠 AI Audited","✨ Quality & Seam","⚡ Speeds & Accel.","🛡️ Strength & Infill","🌲 Supports & Brim","☑️ Check/Uncheck Visible","Parameter & Source","Before (Original)","New (Optimized)","Engineering Rationale","💾 Save to Library","⚡ Apply directly to settings","↩️ Undo","📂 Copy File Path (.json)","📄 Export Report (.md)","🧬 Copy Recipe (base64)","💰 Professional Pricing & Marketplaces","📋 Copy Quote","⚡ Power draw auto-detected from printer model.","💱 Currency (ISO 4217)","📦 Parts on Plate (copies)","Time (h)","Filament Weight (g)","Filament (/kg)","Printer Power (W)","Energy Rate (/kWh)","Machine Wear (/h)","👷 Labor Time (min)","👷 Labor Rate (/h)","Failure / Risk Rate (%)","Net Profit Margin (%)","🏢 Business / Shop Name","📝 Quote Note","🧲 Extra Supplies (magnets, keychains, packaging, screws...)","+ Add","Channel / Marketplace","Fees","Suggested Price","Net Profit","5. Closed Loop (Photo Diagnosis, Calibration & Memory)","Printed part photo (multimodal AI diagnosis)","🔍 Diagnose Photo","➕ Merge Fixes into Result","Temp Tower (°C)","Retraction (mm)","🧪 Apply Calibration to Filament Preset","Last print rating (1-5)","5 — Perfect","4 — Good","3 — Acceptable","2 — With defects","1 — Failed","Observed defect","None","Layer adhesion","Support scars","Actual print time (min, optional — calibrates estimator for your printer)","📈 Record Outcome (trains memory)","6. 📦 Backup & Data Migration (SHA-256)","📤 Export Backup (.json)","Ready to apply","⚡ Apply to Orca","e.g., decorative part with fine details, prioritize smooth top and easy-to-remove supports.","Save this profile as a Recipe (e.g., Matte PLA Miniatures)","e.g., SevenLabs 3D","e.g., Valid for 7 days","e.g., 74 (0 = skip)","Production Cost","Unit","Filament","Energy","Machine","Labor","Supplies","Risk","Profit","Direct Sale"],"es":["📌 Abrir Panel Lateral","🎯 Optimizar","💰 Precios","🧪 Lab y Sistema","1. Diagnóstico de la placa y Límites Reales","👁️ Modo Enfoque","🔄 Sincronizar","Listo.","✏️ Perfil con cambios sin guardar","Esperando sincronización.","🛡️ Protección 1ª Capa (Anclaje)","❄️ Proteger Puntas/Topes (Enfriamiento)","Pieza","🔬 Arquetipo y Morfología 3D","Capa ideal","Soporte","Esbeltez","🖨️ Impresora y Cinemática","⚙️ Límites del JSON de la Máquina","🧵 Filamento y Flujo Máx (MVS)","📐 Geometría y Voladizos","2. Modo de Ingeniería (Geometría vs. Enfoque)","🎯 Modo Sin Sesgo (Auto)","🎯 Auto-Adaptativo por Geometría (Sin Sesgo)","💎 Acabado Impecable","🛡️ Ultra Resistente","🌲 Soportes Quirúrgicos","🌈 Purga AMS","⚖️ Balance Rápido","🧵 TPU Flexible","🔩 Tolerancia XY / Agujeros:","Libre (Sin ajuste)","Ajustado (+0.08mm)","Estándar (+0.15mm)","Holgado (+0.25mm)","3. Instrucciones opcionales","4. Ejecutar optimización, 3 Escenarios y Recetas","Comprobando configuración...","⚡ Comparador de 3 Escenarios (clic para aplicar en 1 clic):","📚 Biblioteca de Recetas (Predefinidas y Guardadas)","⚡ Aplicar Receta","Tiempo máx. (min, 0 = libre)","Filamento máx. (g, 0 = libre)","🚀 Flujo Completo: Motor Físico → Refino IA","Aplica base segura y refina con IA","🛠️ Solo Motor Físico","Instantáneo / Offline / Basado en JSON","⚡ Solo IA","Analiza con IA antes de aplicar","Resultado de Optimización y Certificado de Auditoría","✅ Perfil Activo","⏳ ¡Etapa 1 aplicada! La IA está analizando la malla 3D y refinando parámetros...","🎚️ Simulador en Vivo: Economía ↔ Resistencia","⚖️ Equilibrio Calculado (50%)","💸 Máx. Economía (Menos tiempo/filamento)","⚖️ Estándar IA/Físico","🔩 Alta Resistencia (+Paredes/Relleno)","Todos","🔀 Solo Cambiados","🧠 Auditados por IA","✨ Calidad y Costura","⚡ Velocidades y Acel.","🛡️ Estructura y Relleno","🌲 Soportes y Borde","☑️ Marcar/Desmarcar Visibles","Parámetro y Origen","Antes (Original)","Nuevo (Optimizado)","Justificación Técnica","💾 Guardar en Biblioteca","⚡ Aplicar a configuración","↩️ Deshacer","📂 Copiar Ruta (.json)","📄 Exportar Informe (.md)","🧬 Copiar Receta (base64)","💰 Precios Profesionales y Marketplaces","📋 Copiar Presupuesto","⚡ Consumo detectado automáticamente según el modelo de impresora.","💱 Moneda (ISO 4217)","📦 Piezas en la Placa (copias)","Tiempo (h)","Peso Filamento (g)","Filamento (/kg)","Consumo Impresora (W)","Tarifa Energía (/kWh)","Desgaste Máquina (/h)","👷 Mano de Obra (min)","👷 Tarifa Hora (/h)","Tasa de Fallo / Riesgo (%)","Margen de Beneficio Neto (%)","🏢 Nombre de Tienda / Empresa","📝 Nota del Presupuesto","🧲 Insumos Extras (imanes, llaveros, embalaje, tornillos...)","+ Añadir","Canal / Marketplace","Comisiones","Precio Sugerido","Beneficio Neto","5. Ciclo cerrado (diagnóstico por foto, calibración y memoria)","Foto de la pieza impresa (diagnóstico multimodal IA)","🔍 Diagnosticar foto","➕ Combinar ajustes","Torre temp. (°C)","Retracción (mm)","🧪 Aplicar calibración al perfil de filamento","Nota de la última impresión (1-5)","5 — Perfecta","4 — Buena","3 — Aceptable","2 — Con defectos","1 — Falló","Defecto observado","Ninguno","Adhesión entre capas","Marcas de soporte","Tiempo real impreso (min, opcional — calibra el estimador)","📈 Registrar resultado (entrena memoria)","6. 📦 Copia de Seguridad y Migración (SHA-256)","📤 Exportar Backup (.json)","Listo para aplicar","⚡ Aplicar en Orca","Ej: pieza decorativa con detalles finos, priorizar techo liso y soportes fáciles.","Guardar este perfil como Receta (ej: Miniaturas PLA Mate)","Ej: SevenLabs 3D","Ej: Válido por 7 días","Ej: 74 (0 = omitir)","Costo Producción","Ud.","Filamento","Energía","Máquina","Mano de Obra","Insumos","Riesgo","Beneficio","Venta Directa"],"fr":["📌 Ouvrir le Panneau Latéral","🎯 Optimiser","💰 Tarifs","🧪 Labo & Système","1. Diagnostic du plateau & Limites réelles","👁️ Mode Focus","🔄 Synchroniser","Prêt.","✏️ Profil avec modifications non enregistrées","En attente de synchronisation.","🛡️ Garde 1re Couche (Ancrage)","❄️ Protéger Pointes/Sommets (Refroid.)","Pièce","🔬 Archétype & Morphologie 3D","Couche idéale","Support","Élancement","🖨️ Imprimante & Cinématique","⚙️ Limites du JSON Machine","🧵 Filament & Débit Max (MVS)","📐 Géométrie & Porte-à-faux","2. Mode d'Ingénierie (Géométrie vs Focus)","🎯 Mode Sans Biais (Auto)","🎯 Auto-Adaptatif par Géométrie (Sans Biais)","💎 Finition Impeccable","🛡️ Ultra Résistant","🌲 Supports Chirurgicaux","🌈 Purge AMS","⚖️ Équilibre Rapide","🧵 TPU Flexible","🔩 Tolérance XY / Trous :","Libre (Sans décalage)","Serré (+0.08mm)","Standard (+0.15mm)","Large (+0.25mm)","3. Instructions optionnelles","4. Lancer l'optimisation, 3 Scénarios & Recettes","Vérification de la configuration...","⚡ Comparateur 3 Scénarios (clic pour appliquer en 1 clic) :","📚 Bibliothèque de Recettes (Prédéfinies & Sauvegardées)","⚡ Appliquer Recette","Temps max (min, 0 = libre)","Filament max (g, 0 = libre)","🚀 Flux Complet : Moteur Physique → Affinage IA","Applique une base sûre puis affine par IA","🛠️ Moteur Physique Uniquement","Instantané / Hors ligne / Basé sur JSON","⚡ IA Uniquement","Analyse par IA avant application","Résultats d'Optimisation & Certificat d'Audit","✅ Profil Actif","⏳ Étape 1 appliquée ! L'IA analyse le maillage 3D et affine les paramètres...","🎚️ Simulateur en Direct : Économie ↔ Résistance","⚖️ Équilibre Calculé (50%)","💸 Économie Max (Moins temps/filament)","⚖️ Défaut IA/Physique","🔩 Résistance Max (+Parois/Rempl.)","Tous","🔀 Modifiés uniquement","🧠 Audités par IA","✨ Qualité & Couture","⚡ Vitesses & Accél.","🛡️ Structure & Remplissage","🌲 Supports & Bordure","☑️ Cocher/Décocher Visibles","Paramètre & Source","Avant (Original)","Nouveau (Optimisé)","Justification Technique","💾 Enregistrer en Bibliothèque","⚡ Appliquer aux paramètres","↩️ Annuler","📂 Copier le Chemin (.json)","📄 Exporter Rapport (.md)","🧬 Copier Recette (base64)","💰 Tarification Pro & Marketplaces","📋 Copier Devis","⚡ Consommation détectée automatiquement selon l'imprimante.","💱 Devise (ISO 4217)","📦 Pièces sur le Plateau (copies)","Temps (h)","Poids Filament (g)","Filament (/kg)","Puissance Imprimante (W)","Tarif Énergie (/kWh)","Usure Machine (/h)","👷 Main-d'œuvre (min)","👷 Taux Horaire (/h)","Taux d'Échec / Risque (%)","Marge Nette (%)","🏢 Nom de Boutique / Entreprise","📝 Note du Devis","🧲 Fournitures Extras (aimants, porte-clés, emballage, vis...)","+ Ajouter","Canal / Marketplace","Frais","Prix Conseillé","Bénéfice Net","5. Boucle fermée (diagnostic photo, calibration & mémoire)","Photo de la pièce imprimée (diagnostic IA)","🔍 Diagnostiquer photo","➕ Fusionner ajustements","Tour temp. (°C)","Rétraction (mm)","🧪 Appliquer calibration au filament","Note dernière impression (1-5)","5 — Parfaite","4 — Bonne","3 — Acceptable","2 — Avec défauts","1 — Échouée","Défaut observé","Aucun","Adhésion des couches","Traces de support","Temps réel imprimé (min, optionnel — calibre l'estimateur)","📈 Enregistrer résultat (mémoire)","6. 📦 Sauvegarde & Migration (SHA-256)","📤 Exporter Backup (.json)","Prêt à appliquer","⚡ Appliquer dans Orca","Ex : pièce décorative fine, prioriser dessus lisse et supports faciles.","Enregistrer ce profil comme Recette (ex : Figurines PLA Mat)","Ex : SevenLabs 3D","Ex : Valable 7 jours","Ex : 74 (0 = ignorer)","Coût Production","Unité","Filament","Énergie","Machine","Main-d'œuvre","Fournitures","Risque","Bénéfice","Vente Directe"],"de":["📌 Seitenleiste Öffnen","🎯 Optimieren","💰 Preise","🧪 Labor & System","1. Druckbett-Diagnose & Echte Druckerlimits","👁️ Fokus-Modus","🔄 Synchronisieren","Bereit.","✏️ Profil mit ungespeicherten Änderungen","Warte auf Synchronisierung.","🛡️ 1.-Schicht-Schutz (Verankerung)","❄️ Spitzen/Decken schützen (Kühlung)","Teil","🔬 Archetyp & 3D-Morphologie","Ideale Schicht","Stütze","Schlankheit","🖨️ Drucker & Kinematik","⚙️ Limits aus Maschinen-JSON","🧵 Filament & Max-Fluss (MVS)","📐 Geometrie & Überhänge","2. Engineering-Modus (Geometrie vs. Fokus)","🎯 Neutraler Modus (Auto)","🎯 Auto-Adaptiv nach Geometrie (Neutral)","💎 Makelloses Finish","🛡️ Ultrastark","🌲 Präzise Stützen","🌈 AMS-Spülung","⚖️ Schnelle Balance","🧵 Flexibles TPU","🔩 XY-Passung / Bohrungen:","Frei (Kein Offset)","Stramm (+0.08mm)","Standard (+0.15mm)","Locker (+0.25mm)","3. Optionale Anweisungen","4. Optimierung, 3 Szenarien & Rezepte","Prüfe Konfiguration...","⚡ Sofort-Vergleich 3 Szenarien (1-Klick-Anwendung):","📚 1-Klick-Rezeptbibliothek (Vorlagen & Gespeichert)","⚡ Rezept anwenden","Max. Zeit (Min., 0 = frei)","Max. Filament (g, 0 = frei)","🚀 Vollablauf: Physik-Engine → KI-Feinschliff","Wendet sichere Basis an und verfeinert per KI","🛠️ Nur Physik-Engine","Sofort / Offline / Aus Drucker-JSON","⚡ Nur KI","Analysiert per KI vor Anwendung","Optimierungsergebnis & Prüf-Zertifikat","✅ Aktives Profil","⏳ Stufe 1 angewendet! KI analysiert das 3D-Netz und verfeinert Parameter...","🎚️ Live-Simulator: Sparsam ↔ Belastbar","⚖️ Ausgewogen (50%)","💸 Max. Sparsam (Weniger Zeit/Filament)","⚖️ KI/Physik Standard","🔩 Maximale Festigkeit (+Wände/Infill)","Alle","🔀 Nur Geänderte","🧠 KI-Geprüft","✨ Qualität & Naht","⚡ Tempo & Beschl.","🛡️ Struktur & Infill","🌲 Stützen & Brim","☑️ Sichtbare an-/abwählen","Parameter & Quelle","Vorher (Original)","Neu (Optimiert)","Technische Begründung","💾 In Bibliothek speichern","⚡ Direkt anwenden","↩️ Rückgängig","📂 Dateipfad kopieren (.json)","📄 Bericht exportieren (.md)","🧬 Rezept kopieren (base64)","💰 Profi-Preiskalkulator & Marktplätze","📋 Angebot kopieren","⚡ Stromverbrauch automatisch anhand des Druckermodells erkannt.","💱 Währung (ISO 4217)","📦 Teile auf Platte (Kopien)","Zeit (h)","Filamentgewicht (g)","Filament (/kg)","Druckerleistung (W)","Strompreis (/kWh)","Maschinenverschleiß (/h)","👷 Arbeitszeit (Min.)","👷 Stundensatz (/h)","Ausfallrate / Risiko (%)","Nettogewinnmarge (%)","🏢 Shop- / Firmenname","📝 Angebotsnotiz","🧲 Zusatzteile (Magnete, Schlüsselringe, Verpackung, Schrauben...)","+ Hinzufügen","Kanal / Marktplatz","Gebühren","Empfohlener Preis","Nettogewinn","5. Regelkreis (Foto-Diagnose, Kalibrierung & Speicher)","Foto des Druckteils (multimodale KI-Diagnose)","🔍 Foto diagnostizieren","➕ Korrekturen übernehmen","Temp.-Turm (°C)","Rückzug (mm)","🧪 Kalibrierung auf Filament anwenden","Bewertung letzter Druck (1-5)","5 — Perfekt","4 — Gut","3 — Akzeptabel","2 — Mit Mängeln","1 — Fehlgeschlagen","Beobachteter Fehler","Keiner","Schichthaftung","Stützspuren","Tatsächliche Druckzeit (Min., optional — kalibriert Schätzer)","📈 Ergebnis speichern (Speicher)","6. 📦 Backup & Datenmigration (SHA-256)","📤 Backup exportieren (.json)","Bereit zum Anwenden","⚡ In Orca anwenden","Bsp.: Dekoteil mit feinen Details, glatte Oberseite und leichte Stützen priorisieren.","Profil als Rezept speichern (Bsp.: PLA Matte Miniaturen)","Bsp.: SevenLabs 3D","Bsp.: Gültig 7 Tage","Bsp.: 74 (0 = überspringen)","Produktionskosten","Stk.","Filament","Strom","Maschine","Arbeit","Zubehör","Risiko","Gewinn","Direktverkauf"],"it":["📌 Apri Pannello Laterale","🎯 Ottimizza","💰 Prezzi","🧪 Lab & Sistema","1. Diagnostica piatto e Limiti reali","👁️ Modalità Focus","🔄 Sincronizza","Pronto.","✏️ Profilo con modifiche non salvate","In attesa di sincronizzazione.","🛡️ Guardia 1º Strato (Ancoraggio)","❄️ Proteggi Punte/Top (Raffredd.)","Pezzo","🔬 Archetipo e Morfologia 3D","Strato ideale","Supporto","Snellezza","🖨️ Stampante e Cinematica","⚙️ Limiti dal JSON Macchina","🧵 Filamento e Flusso Max (MVS)","📐 Geometria e Sbalzi","2. Modalità Ingegneria (Geometria vs Focus)","🎯 Modalità Neutra (Auto)","🎯 Auto-Adattivo per Geometria (Neutro)","💎 Finitura Impeccabile","🛡️ Ultra Resistente","🌲 Supporti Chirurgici","🌈 Spurgo AMS","⚖️ Bilanciamento Rapido","🧵 TPU Flessibile","🔩 Tolleranza XY / Fori:","Libero (Nessun offset)","Stretto (+0.08mm)","Standard (+0.15mm)","Largo (+0.25mm)","3. Istruzioni opzionali","4. Esegui ottimizzazione, 3 Scenari e Ricette","Verifica configurazione...","⚡ Confronto 3 Scenari (clic per applicare in 1 clic):","📚 Libreria Ricette (Predefinite e Salvate)","⚡ Applica Ricetta","Tempo max (min, 0 = libero)","Filamento max (g, 0 = libero)","🚀 Flusso Completo: Motore Fisico → Rifinitura IA","Applica base sicura e rifinisce con IA","🛠️ Solo Motore Fisico","Istantaneo / Offline / Da JSON Stampante","⚡ Solo IA","Analizza con IA prima di applicare","Risultati Ottimizzazione e Certificato di Audit","✅ Profilo Attivo","⏳ Fase 1 applicata! L'IA sta analizzando la mesh 3D e rifinendo i parametri...","🎚️ Simulatore Live: Risparmio ↔ Resistenza","⚖️ Equilibrio Calcolato (50%)","💸 Max Risparmio (Meno tempo/filamento)","⚖️ Predefinito IA/Fisico","🔩 Resistenza Estrema (+Pareti/Infill)","Tutti","🔀 Solo Modificati","🧠 Verificati da IA","✨ Qualità e Cucitura","⚡ Velocità e Accel.","🛡️ Struttura e Riempimento","🌲 Supporti e Brim","☑️ Seleziona/Deseleziona Visibili","Parametro e Origine","Prima (Originale)","Nuovo (Ottimizzato)","Motivazione Tecnica","💾 Salva in Libreria","⚡ Applica alle impostazioni","↩️ Annulla","📂 Copia Percorso (.json)","📄 Esporta Report (.md)","🧬 Copia Ricetta (base64)","💰 Prezzi Professionali e Marketplace","📋 Copia Preventivo","⚡ Consumo rilevato automaticamente dal modello di stampante.","💱 Valuta (ISO 4217)","📦 Pezzi sul Piatto (copie)","Tempo (h)","Peso Filamento (g)","Filamento (/kg)","Potenza Stampante (W)","Tariffa Energia (/kWh)","Usura Macchina (/h)","👷 Manodopera (min)","👷 Tariffa Oraria (/h)","Tasso Guasto / Rischio (%)","Margine Netto (%)","🏢 Nome Negozio / Azienda","📝 Nota Preventivo","🧲 Extra (magneti, portachiavi, imballaggio, viti...)","+ Aggiungi","Canale / Marketplace","Commissioni","Prezzo Consigliato","Utile Netto","5. Ciclo chiuso (diagnosi foto, calibrazione e memoria)","Foto del pezzo stampato (diagnosi multimodale IA)","🔍 Diagnostica foto","➕ Unisci correzioni","Torre temp. (°C)","Ritrazione (mm)","🧪 Applica calibrazione al filamento","Voto ultima stampa (1-5)","5 — Perfetta","4 — Buona","3 — Accettabile","2 — Con difetti","1 — Fallita","Difetto osservato","Nessuno","Adesione strati","Segni di supporto","Tempo reale stampato (min, opzionale — calibra stimatore)","📈 Registra esito (memoria)","6. 📦 Backup e Migrazione Dati (SHA-256)","📤 Esporta Backup (.json)","Pronto per applicare","⚡ Applica in Orca","Es: pezzo decorativo fine, priorità top liscio e supporti facili.","Salva profilo come Ricetta (es: Miniature PLA Matte)","Es: SevenLabs 3D","Es: Valido 7 giorni","Es: 74 (0 = salta)","Costo Produzione","Pz.","Filamento","Energia","Macchina","Manodopera","Extra","Rischio","Utile","Vendita Diretta"],"zh_CN":["📌 打开侧边栏","🎯 优化","💰 报价","🧪 实验与系统","1. 打印平台诊断与打印机真实限制","👁️ 专注模式","🔄 同步","就绪。","✏️ 配置有未保存的修改","等待同步。","🛡️ 首层防护（精准锚定）","❄️ 保护尖端/顶部（冷却）","零件","🔬 3D几何与形态分析","理想层高","支撑","细长比","🖨️ 打印机与运动学","⚙️ 机器JSON真实限制","🧵 耗材与最大流量(MVS)","📐 几何与悬垂","2. 工程模式（几何推理 vs 专项聚焦）","🎯 无偏自动模式","🎯 基于几何自适应（无偏）","💎 极致表面质量","🛡️ 超高强度","🌲 精准支撑","🌈 AMS换料优化","⚖️ 速度质量平衡","🧵 柔性TPU","🔩 XY配合/孔径公差：","自由（无补偿）","紧密 (+0.08mm)","标准 (+0.15mm)","宽松 (+0.25mm)","3. 可选附加指令","4. 执行优化、3套方案与配方库","正在检查配置...","⚡ 3套即时对比方案（一键应用）：","📚 一键配方库（预设与已保存）","⚡ 应用配方","最大耗时（分钟，0=不限）","最大耗材（克，0=不限）","🚀 完整流程：物理引擎 → AI精调","先应用硬件安全基线，再由AI精调","🛠️ 仅物理引擎","即时 / 离线 / 基于机器JSON","⚡ 仅AI分析","应用前先由AI全面分析","优化结果与审计证书","✅ 当前生效","⏳ 阶段1已应用！AI正在分析3D网格并精调参数...","🎚️ 实时模拟器：省料节能 ↔ 极致强度","⚖️ 均衡目标 (50%)","💸 最省料（更短耗时）","⚖️ AI/物理默认","🔩 极致强度（+壁厚/填充）","全部","🔀 仅变更项","🧠 AI已审计","✨ 质量与接缝","⚡ 速度与加速度","🛡️ 结构与填充","🌲 支撑与裙边","☑️ 全选/取消可见项","参数与来源","原值","优化值","工程依据","💾 保存到配方库","⚡ 直接应用到设置","↩️ 撤销","📂 复制文件路径 (.json)","📄 导出报告 (.md)","🧬 复制配方 (base64)","💰 专业报价与电商渠道","📋 复制报价单","⚡ 已根据打印机型号自动检测功耗。","💱 货币 (ISO 4217)","📦 平台件数（份数）","耗时 (h)","耗材重量 (g)","耗材单价 (/kg)","打印机功耗 (W)","电费单价 (/kWh)","设备折旧 (/h)","👷 人工耗时 (min)","👷 人工时薪 (/h)","失败/损耗率 (%)","净利润率 (%)","🏢 店铺/公司名称","📝 报价备注","🧲 额外配件（磁铁、钥匙扣、包装、螺丝...）","+ 添加","销售渠道","平台费","建议售价","净利润","5. 闭环反馈（照片诊断、校准与记忆）","打印成品照片（AI多模态缺陷诊断）","🔍 照片诊断","➕ 合并修复到结果","温度塔 (°C)","回抽 (mm)","🧪 将校准应用到耗材预设","上次打印评分 (1-5)","5 — 完美","4 — 良好","3 — 合格","2 — 有缺陷","1 — 失败","观察到的缺陷","无","层间粘附差","支撑疤痕","实际打印时间（分钟，可选 — 校准时间估算）","📈 记录结果（训练记忆）","6. 📦 备份与数据迁移 (SHA-256)","📤 导出备份 (.json)","准备应用","⚡ 应用到Orca","例：精细装饰件，优先顶面光滑与易拆支撑。","将当前配置保存为配方（例：哑光PLA微缩模型）","例：SevenLabs 3D","例：有效期7天","例：74（0=不填）","生产成本","单件","耗材","电费","设备","人工","配件","风险","利润","直销"],"zh_TW":["📌 開啟側邊欄","🎯 最佳化","💰 報價","🧪 實驗與系統","1. 列印平台診斷與印表機真實限制","👁️ 專注模式","🔄 同步","就緒。","✏️ 設定檔有未儲存的變更","等待同步。","🛡️ 首層防護（精準錨定）","❄️ 保護尖端/頂部（冷卻）","零件","🔬 3D幾何與形態分析","理想層高","支撐","細長比","🖨️ 印表機與運動學","⚙️ 機器JSON真實限制","🧵 耗材與最大流量(MVS)","📐 幾何與懸垂","2. 工程模式（幾何推理 vs 專項聚焦）","🎯 無偏自動模式","🎯 依幾何自適應（無偏）","💎 極致表面品質","🛡️ 超高強度","🌲 精準支撐","🌈 AMS換料最佳化","⚖️ 速度品質平衡","🧵 柔性TPU","🔩 XY配合/孔徑公差：","自由（無補償）","緊密 (+0.08mm)","標準 (+0.15mm)","寬鬆 (+0.25mm)","3. 選填附加指令","4. 執行最佳化、3套方案與配方庫","正在檢查設定...","⚡ 3套即時對比方案（一鍵套用）：","📚 一鍵配方庫（預設與已儲存）","⚡ 套用配方","最大耗時（分鐘，0=不限）","最大耗材（克，0=不限）","🚀 完整流程：物理引擎 → AI精調","先套用硬體安全基線，再由AI精調","🛠️ 僅物理引擎","即時 / 離線 / 依據機器JSON","⚡ 僅AI分析","套用前先由AI全面分析","最佳化結果與審計證書","✅ 目前生效","⏳ 階段1已套用！AI正在分析3D網格並精調參數...","🎚️ 即時模擬器：省料節能 ↔ 極致強度","⚖️ 均衡目標 (50%)","💸 最省料（更短耗時）","⚖️ AI/物理預設","🔩 極致強度（+壁厚/填充）","全部","🔀 僅變更項","🧠 AI已審計","✨ 品質與接縫","⚡ 速度與加速度","🛡️ 結構與填充","🌲 支撐與裙邊","☑️ 全選/取消可見項","參數與來源","原值","最佳化值","工程依據","💾 儲存至配方庫","⚡ 直接套用至設定","↩️ 復原","📂 複製檔案路徑 (.json)","📄 匯出報告 (.md)","🧬 複製配方 (base64)","💰 專業報價與電商通路","📋 複製報價單","⚡ 已依印表機型號自動偵測功耗。","💱 貨幣 (ISO 4217)","📦 平台件數（份數）","耗時 (h)","耗材重量 (g)","耗材單價 (/kg)","印表機功耗 (W)","電費單價 (/kWh)","設備折舊 (/h)","👷 人工耗時 (min)","👷 人工時薪 (/h)","失敗/損耗率 (%)","淨利潤率 (%)","🏢 商店/公司名稱","📝 報價備註","🧲 額外配件（磁鐵、鑰匙圈、包裝、螺絲...）","+ 新增","銷售通路","平台費","建議售價","淨利潤","5. 閉環回饋（照片診斷、校準與記憶）","列印成品照片（AI多模態缺陷診斷）","🔍 照片診斷","➕ 合併修復至結果","溫度塔 (°C)","回抽 (mm)","🧪 將校準套用至耗材預設","上次列印評分 (1-5)","5 — 完美","4 — 良好","3 — 合格","2 — 有缺陷","1 — 失敗","觀察到的缺陷","無","層間黏附差","支撐疤痕","實際列印時間（分鐘，選填 — 校準時間估算）","📈 記錄結果（訓練記憶）","6. 📦 備份與資料遷移 (SHA-256)","📤 匯出備份 (.json)","準備套用","⚡ 套用至Orca","例：精細裝飾件，優先頂面光滑與易拆支撐。","將目前設定儲存為配方（例：霧面PLA微縮模型）","例：SevenLabs 3D","例：有效期7天","例：74（0=不填）","生產成本","單件","耗材","電費","設備","人工","配件","風險","利潤","直銷"],"ja":["📌 サイドパネルを開く","🎯 最適化","💰 価格計算","🧪 ラボ＆システム","1. プレート診断とプリンター実限界","👁️ フォーカス","🔄 同期","準備完了。","✏️ 未保存の編集があるプロファイル","同期待ち。","🛡️ 1層目ガード（精密定着）","❄️ 先端・上面保護（冷却）","パーツ","🔬 3D形状・形態解析","理想積層","サポート","細長比","🖨️ プリンターと運動性能","⚙️ 機種JSONの実限界","🧵 フィラメント＆最大流量(MVS)","📐 形状とオーバーハング","2. エンジニアリングモード（形状推論 / 特化）","🎯 バイアスなし (自動)","🎯 形状ベース自動適応（バイアスなし）","💎 最高品質仕上げ","🛡️ 超高強度","🌲 精密サポート","🌈 AMSパージ節約","⚖️ 高速バランス","🧵 柔軟TPU","🔩 XYはめ合い / 穴公差:","自由 (補正なし)","きつめ (+0.08mm)","標準 (+0.15mm)","ゆるめ (+0.25mm)","3. オプション指示","4. 最適化実行・3シナリオ・レシピ","設定を確認中...","⚡ 3シナリオ即時比較（1クリック適用）:","📚 1クリックレシピ集（プリセット＆保存済み）","⚡ レシピ適用","最大時間 (分, 0=無制限)","最大フィラメント (g, 0=無制限)","🚀 フルフロー: 物理エンジン → AI最適化","機体限界内でベース適用後にAIで精査","🛠️ 物理エンジンのみ","即時 / オフライン / 機種JSONベース","⚡ AIのみ","適用前にAIで解析","最適化結果と監査証明書","✅ 有効プロファイル","⏳ ステップ1適用済み！AIが3Dメッシュを解析・精査中...","🎚️ ライブシミュレーター: 節約 ↔ 強度","⚖️ バランス (50%)","💸 最大節約（時間・材料削減）","⚖️ AI/物理標準","🔩 超高強度（+壁/充填）","すべて","🔀 変更のみ","🧠 AI監査済み","✨ 品質とシーム","⚡ 速度と加速度","🛡️ 構造と充填","🌲 サポートとブリム","☑️ 表示項目を一括切替","パラメータと出典","変更前","変更後","技術的根拠","💾 ライブラリに保存","⚡ 設定に直接適用","↩️ 元に戻す","📂 パスをコピー (.json)","📄 レポート出力 (.md)","🧬 レシピをコピー (base64)","💰 プロ価格計算＆販売チャネル","📋 見積コピー","⚡ プリンター機種から消費電力を自動検出しました。","💱 通貨 (ISO 4217)","📦 プレート内個数","時間 (h)","フィラメント重量 (g)","フィラメント (/kg)","消費電力 (W)","電気料金 (/kWh)","機械償却 (/h)","👷 作業時間 (分)","👷 作業単価 (/h)","失敗リスク率 (%)","純利益率 (%)","🏢 ショップ / 会社名","📝 見積メモ","🧲 追加資材（磁石、金具、梱包材、ネジ...）","+ 追加","販売チャネル","手数料","推奨価格","純利益","5. クローズドループ（写真診断・校正・履歴）","造形品の写真（AIマルチモーダル診断）","🔍 写真を診断","➕ 修正を結果に統合","温度タワー (°C)","リトラクト (mm)","🧪 フィラメントに校正適用","前回プリント評価 (1-5)","5 — 完璧","4 — 良好","3 — 普通","2 — 欠陥あり","1 — 失敗","発生した欠陥","なし","層間密着不良","サポート跡","実際のプリント時間（分・任意 — 時間推定を校正）","📈 結果を記録（学習）","6. 📦 バックアップとデータ移行 (SHA-256)","📤 バックアップ出力 (.json)","適用準備完了","⚡ Orcaに適用","例：細部の多い装飾品。上面を滑らかにし、サポートを外しやすく。","この設定をレシピとして保存（例：マットPLAミニチュア）","例：SevenLabs 3D","例：有効期限7日間","例：74 (0 = 入力なし)","製造原価","単価","材料","電気代","機械","人件費","資材","リスク","利益","直接販売"],"ko":["📌 사이드 패널 열기","🎯 최적화","💰 가격 계산","🧪 랩 & 시스템","1. 베드 진단 및 실제 프린터 한계","👁️ 집중 모드","🔄 동기화","준비됨.","✏️ 저장되지 않은 변경 사항이 있는 프로필","동기화 대기 중.","🛡️ 첫 레이어 보호 (정밀 안착)","❄️ 끝단/상단 보호 (냉각)","부품","🔬 3D 형상 및 형태 분석","권장 레이어","서포트","세장비","🖨️ 프린터 및 기구학","⚙️ 기기 JSON 실제 한계","🧵 필라멘트 및 최대 유량(MVS)","📐 형상 및 오버행","2. 엔지니어링 모드 (형상 추론 vs 특정 초점)","🎯 무편향 모드 (자동)","🎯 형상 기반 자동 적응 (무편향)","💎 완벽한 표면","🛡️ 초고강도","🌲 정밀 서포트","🌈 AMS 퍼지","⚖️ 빠른 균형","🧵 유연한 TPU","🔩 XY 공차 / 홀 보정:","자유 (보정 없음)","타이트 (+0.08mm)","표준 (+0.15mm)","여유 (+0.25mm)","3. 추가 지시사항 (선택)","4. 최적화 실행, 3가지 시나리오 및 레시피","설정 확인 중...","⚡ 3가지 시나리오 즉시 비교 (1클릭 적용):","📚 1클릭 레시피 라이브러리 (기본 및 저장됨)","⚡ 레시피 적용","최대 시간 (분, 0=제한 없음)","최대 필라멘트 (g, 0=제한 없음)","🚀 전체 흐름: 물리 엔진 → AI 정밀 조정","기기 안전 기준 적용 후 AI로 정밀 조정","🛠️ 물리 엔진만","즉시 / 오프라인 / 프린터 JSON 기반","⚡ AI만","적용 전 AI로 분석","최적화 결과 및 감사 인증서","✅ 활성 프로필","⏳ 1단계 적용 완료! AI가 3D 메쉬를 분석하고 파라미터를 조정 중...","🎚️ 실시간 시뮬레이터: 절약 ↔ 강도","⚖️ 균형 목표 (50%)","💸 최대 절약 (시간/재료 감소)","⚖️ AI/물리 기본","🔩 초고강도 (+외벽/인필)","전체","🔀 변경된 항목만","🧠 AI 감사됨","✨ 품질 및 심","⚡ 속도 및 가속도","🛡️ 구조 및 인필","🌲 서포트 및 브림","☑️ 표시 항목 전체 선택/해제","파라미터 및 출처","이전 (원본)","새 값 (최적화)","엔지니어링 근거","💾 라이브러리에 저장","⚡ 설정에 바로 적용","↩️ 실행 취소","📂 파일 경로 복사 (.json)","📄 보고서 내보내기 (.md)","🧬 레시피 복사 (base64)","💰 전문 가격 계산 및 마켓플레이스","📋 견적 복사","⚡ 프린터 모델에서 소비 전력이 자동 감지되었습니다.","💱 통화 (ISO 4217)","📦 베드 부품 수 (복사본)","시간 (h)","필라멘트 무게 (g)","필라멘트 (/kg)","프린터 전력 (W)","전기 요금 (/kWh)","기기 감가상각 (/h)","👷 작업 시간 (분)","👷 시급 (/h)","실패 / 리스크율 (%)","순이익률 (%)","🏢 상점 / 회사명","📝 견적 메모","🧲 추가 부자재 (자석, 키링, 포장, 나사...)","+ 추가","채널 / 마켓플레이스","수수료","권장 가격","순이익","5. 클로즈드 루프 (사진 진단, 캘리브레이션, 메모리)","출력물 사진 (AI 멀티모달 결함 진단)","🔍 사진 진단","➕ 결과에 수정 병합","온도 타워 (°C)","리트랙션 (mm)","🧪 필라멘트 프로필에 캘리브레이션 적용","최근 출력 평점 (1-5)","5 — 완벽","4 — 좋음","3 — 보통","2 — 결함 있음","1 — 실패","관찰된 결함","없음","레이어 접착 불량","서포트 자국","실제 출력 시간 (분, 선택 — 시간 추정기 보정)","📈 결과 기록 (메모리 학습)","6. 📦 백업 및 데이터 마이그레이션 (SHA-256)","📤 백업 내보내기 (.json)","적용 준비됨","⚡ Orca에 적용","예: 미세 디테일 장식품, 매끄러운 상단 및 쉬운 서포트 제거 우선.","현재 프로필을 레시피로 저장 (예: 매트 PLA 미니어처)","예: SevenLabs 3D","예: 7일간 유효","예: 74 (0 = 생략)","생산 원가","개당","필라멘트","전기","기기","인건비","부자재","리스크","이익","직접 판매"],"ru":["📌 Открыть боковую панель","🎯 Оптимизация","💰 Расчёт цены","🧪 Лаб и Система","1. Диагностика стола и реальные лимиты принтера","👁️ Фокус","🔄 Обновить","Готово.","✏️ Профиль с несохранёнными правками","Ожидание синхронизации.","🛡️ Защита 1-го слоя (Адгезия)","❄️ Защита вершин (Охлаждение)","Деталь","🔬 Архетип и 3D-морфология","Идеал. слой","Поддержки","Стройность","🖨️ Принтер и кинематика","⚙️ Лимиты из JSON принтера","🧵 Филамент и макс. поток (MVS)","📐 Геометрия и нависания","2. Инженерный режим (Геометрия или Фокус)","🎯 Без предвзятости (Авто)","🎯 Автоадаптация по геометрии","💎 Идеальное качество","🛡️ Макс. прочность","🌲 Точные поддержки","🌈 Продувка AMS","⚖️ Быстрый баланс","🧵 Гибкий TPU","🔩 Допуск XY / Отверстия:","Свободно (без сдвига)","Плотно (+0.08мм)","Стандарт (+0.15мм)","Свободно (+0.25мм)","3. Дополнительные инструкции","4. Оптимизация, 3 сценария и рецепты","Проверка настроек...","⚡ Сравнение 3 сценариев (применение в 1 клик):","📚 Библиотека рецептов (Готовые и сохранённые)","⚡ Применить рецепт","Макс. время (мин, 0 = без лимита)","Макс. пластик (г, 0 = без лимита)","🚀 Полный цикл: Физика → Уточнение ИИ","Безопасная база + доводка нейросетью","🛠️ Только физический движок","Мгновенно / Офлайн / По JSON принтера","⚡ Только ИИ","Анализ ИИ перед применением","Результаты оптимизации и сертификат аудита","✅ Активный профиль","⏳ Этап 1 применён! ИИ анализирует 3D-сетку и уточняет параметры...","🎚️ Живой симулятор: Экономия ↔ Прочность","⚖️ Баланс (50%)","💸 Макс. экономия (Меньше времени/пластика)","⚖️ Стандарт ИИ/Физика","🔩 Макс. прочность (+Стенки/Заполнение)","Все","🔀 Только изменённые","🧠 Проверено ИИ","✨ Качество и шов","⚡ Скорости и ускор.","🛡️ Прочность и заполн.","🌲 Поддержки и кайма","☑️ Выбрать/снять видимые","Параметр и источник","Было (Оригинал)","Стало (Оптим.)","Инженерное обоснование","💾 Сохранить в библиотеку","⚡ Применить к настройкам","↩️ Отменить","📂 Копировать путь (.json)","📄 Экспорт отчёта (.md)","🧬 Копировать рецепт (base64)","💰 Проф. расчёт цены и маркетплейсы","📋 Копировать смету","⚡ Мощность определена автоматически по модели принтера.","💱 Валюта (ISO 4217)","📦 Деталей на столе (копий)","Время (ч)","Вес пластика (г)","Пластик (/кг)","Мощность принтера (Вт)","Тариф энергии (/кВт·ч)","Износ станка (/ч)","👷 Работа (мин)","👷 Ставка работы (/ч)","Риск брака (%)","Чистая маржа (%)","🏢 Название магазина / фирмы","📝 Примечание к смете","🧲 Доп. материалы (магниты, фурнитура, упаковка, винты...)","+ Добавить","Канал / Маркетплейс","Комиссия","Реком. цена","Чист. прибыль","5. Обратная связь (фото-диагностика, калибровка и память)","Фото детали (мультимодальная ИИ-диагностика)","🔍 Диагностика фото","➕ Объединить правки","Темп. башня (°C)","Ретракт (мм)","🧪 Применить калибровку к филаменту","Оценка последней печати (1-5)","5 — Идеально","4 — Хорошо","3 — Приемлемо","2 — С дефектами","1 — Брак","Замеченный дефект","Нет","Спекание слоёв","Следы поддержек","Реальное время печати (мин, опционально — калибрует оценку)","📈 Записать результат (память)","6. 📦 Резервная копия и перенос (SHA-256)","📤 Экспорт бэкапа (.json)","Готово к применению","⚡ Применить в Orca","Напр.: декор с мелкими деталями, гладкий верх и лёгкие поддержки.","Сохранить профиль как рецепт (напр.: Миниатюры PLA Matte)","Напр.: SevenLabs 3D","Напр.: Действует 7 дней","Напр.: 74 (0 = пропустить)","Себестоимость","Шт.","Пластик","Энергия","Станок","Работа","Допы","Риск","Прибыль","Прямая продажа"],"pl":["📌 Otwórz Panel Boczny","🎯 Optymalizuj","💰 Wycena","🧪 Lab i System","1. Diagnostyka stołu i realne limity drukarki","👁️ Tryb Skupienia","🔄 Synchronizuj","Gotowe.","✏️ Profil z niezapisanymi zmianami","Oczekiwanie na synchronizację.","🛡️ Ochrona 1. warstwy (Kotwiczenie)","❄️ Ochrona szczytów (Chłodzenie)","Część","🔬 Archetyp i morfologia 3D","Idealna warstwa","Podpora","Smukłość","🖨️ Drukarka i kinematyka","⚙️ Limity z JSON maszyny","🧵 Filament i maks. przepływ (MVS)","📐 Geometria i nawisy","2. Tryb Inżynierski (Geometria vs Cel)","🎯 Tryb Neutralny (Auto)","🎯 Auto-adaptacja do geometrii","💎 Idealne wykończenie","🛡️ Ultra wytrzymałość","🌲 Precyzyjne podpory","🌈 Czyszczenie AMS","⚖️ Szybki balans","🧵 Elastyczny TPU","🔩 Pasowanie XY / Otwory:","Swobodne (bez korekty)","Ciasne (+0.08mm)","Standard (+0.15mm)","Luźne (+0.25mm)","3. Opcjonalne instrukcje","4. Optymalizacja, 3 Scenariusze i Receptury","Sprawdzanie konfiguracji...","⚡ Porównywarka 3 Scenariuszy (kliknij, aby zastosować):","📚 Biblioteka Receptur 1-Klik (Gotowe i zapisane)","⚡ Zastosuj recepturę","Maks. czas (min, 0 = brak)","Maks. filament (g, 0 = brak)","🚀 Pełny przepływ: Silnik Fizyczny → AI","Stosuje bezpieczną bazę i dopracowuje przez AI","🛠️ Tylko Silnik Fizyczny","Natychmiast / Offline / Z JSON drukarki","⚡ Tylko AI","Analizuje przez AI przed zastosowaniem","Wynik Optymalizacji i Certyfikat Audytu","✅ Aktywny profil","⏳ Etap 1 zastosowany! AI analizuje siatkę 3D i dopracowuje parametry...","🎚️ Symulator na żywo: Oszczędność ↔ Wytrzymałość","⚖️ Zbalansowany (50%)","💸 Maks. oszczędność (Mniej czasu/filamentu)","⚖️ Domyślny AI/Fizyka","🔩 Maks. wytrzymałość (+Ściany/Infill)","Wszystkie","🔀 Tylko zmienione","🧠 Sprawdzone przez AI","✨ Jakość i szew","⚡ Prędkości i przysp.","🛡️ Struktura i wypełnienie","🌲 Podpory i Brim","☑️ Zaznacz/Odznacz widoczne","Parametr i źródło","Przed (Oryginał)","Nowy (Optym.)","Uzasadnienie techniczne","💾 Zapisz w bibliotece","⚡ Zastosuj do ustawień","↩️ Cofnij","📂 Kopiuj ścieżkę (.json)","📄 Eksportuj raport (.md)","🧬 Kopiuj recepturę (base64)","💰 Profesjonalna Wycena i Kanały Sprzedaży","📋 Kopiuj wycenę","⚡ Pobór mocy wykryty automatycznie dla modelu drukarki.","💱 Waluta (ISO 4217)","📦 Części na stole (kopie)","Czas (h)","Waga filamentu (g)","Filament (/kg)","Moc drukarki (W)","Cena prądu (/kWh)","Zużycie maszyny (/h)","👷 Czas pracy (min)","👷 Stawka godzinowa (/h)","Ryzyko błędu (%)","Marża netto (%)","🏢 Nazwa sklepu / firmy","📝 Uwaga do wyceny","🧲 Dodatki (magnesy, breloki, opakowanie, śruby...)","+ Dodaj","Kanał / Marketplace","Prowizja","Sugerowana cena","Zysk netto","5. Pętla zwrotna (diagnoza ze zdjęcia, kalibracja, pamięć)","Zdjęcie wydruku (diagnoza multimodalna AI)","🔍 Diagnozuj zdjęcie","➕ Połącz poprawki","Wieża temp. (°C)","Retrakcja (mm)","🧪 Zastosuj kalibrację do filamentu","Ocena ostatniego wydruku (1-5)","5 — Idealny","4 — Dobry","3 — Akceptowalny","2 — Z wadami","1 — Nieudany","Zaobserwowana wada","Brak","Adhezja warstw","Ślady podpór","Rzeczywisty czas druku (min, opcjonalnie — kalibruje estymator)","📈 Zapisz wynik (pamięć)","6. 📦 Kopia zapasowa i migracja (SHA-256)","📤 Eksportuj kopię (.json)","Gotowe do zastosowania","⚡ Zastosuj w Orca","Np.: figurka z drobnymi detalami, gładka góra i łatwe podpory.","Zapisz profil jako recepturę (np.: Miniatury PLA Matte)","Np.: SevenLabs 3D","Np.: Ważne 7 dni","Np.: 74 (0 = pomiń)","Koszt produkcji","Szt.","Filament","Energia","Maszyna","Praca","Dodatki","Ryzyko","Zysk","Sprzedaż bezpośrednia"],"cs":["📌 Otevřít boční panel","🎯 Optimalizovat","💰 Ceny","🧪 Lab & Systém","1. Diagnostika podložky a reálné limity tiskárny","👁️ Režim soustředění","🔄 Synchronizovat","Připraveno.","✏️ Profil s neuloženými úpravami","Čekání na synchronizaci.","🛡️ Ochrana 1. vrstvy (Ukotvení)","❄️ Ochrana špiček (Chlazení)","Díl","🔬 Archetyp a 3D morfologie","Ideální vrstva","Podpora","Štíhlost","🖨️ Tiskárna a kinematika","⚙️ Limity z JSON stroje","🧵 Filament a max. průtok (MVS)","📐 Geometrie a převisy","2. Inženýrský režim (Geometrie vs Zaměření)","🎯 Neutrální režim (Auto)","🎯 Auto-adaptace podle geometrie","💎 Bezchybný povrch","🛡️ Extra pevný","🌲 Přesné podpory","🌈 Proplach AMS","⚖️ Rychlá rovnováha","🧵 Flexibilní TPU","🔩 XY lícování / otvory:","Volné (bez posunu)","Těsné (+0.08mm)","Standard (+0.15mm)","Volné (+0.25mm)","3. Volitelné pokyny","4. Spustit optimalizaci, 3 scénáře a recepty","Kontrola konfigurace...","⚡ Srovnávač 3 scénářů (kliknutím použijete):","📚 Knihovna receptů na 1 klik (Předvolby a uložené)","⚡ Použít recept","Max. čas (min, 0 = volně)","Max. filament (g, 0 = volně)","🚀 Plný tok: Fyzikální engine → AI ladění","Použije bezpečný základ a doladí pomocí AI","🛠️ Pouze fyzikální engine","Okamžitě / Offline / Podle JSON tiskárny","⚡ Pouze AI","Analyzuje pomocí AI před použitím","Výsledky optimalizace a certifikát auditu","✅ Aktivní profil","⏳ Fáze 1 použita! AI nyní analyzuje 3D síť a dolaďuje parametry...","🎚️ Živý simulátor: Úspora ↔ Pevnost","⚖️ Vyváženo (50%)","💸 Max. úspora (Méně času/filamentu)","⚖️ Výchozí AI/Fyzika","🔩 Max. pevnost (+Stěny/Výplň)","Vše","🔀 Jen změněné","🧠 Ověřeno AI","✨ Kvalita a šev","⚡ Rychlosti a zrychl.","🛡️ Struktura a výplň","🌲 Podpory a límec","☑️ Označit/odznačit viditelné","Parametr a zdroj","Před (Původní)","Nový (Optim.)","Technické zdůvodnění","💾 Uložit do knihovny","⚡ Použít přímo do nastavení","↩️ Zpět","📂 Kopírovat cestu (.json)","📄 Exportovat zprávu (.md)","🧬 Kopírovat recept (base64)","💰 Profesionální kalkulace a tržiště","📋 Kopírovat nabídku","⚡ Příkon automaticky rozpoznán podle modelu tiskárny.","💱 Měna (ISO 4217)","📦 Dílů na podložce (kopie)","Čas (h)","Hmotnost filamentu (g)","Filament (/kg)","Příkon tiskárny (W)","Cena elektřiny (/kWh)","Opotřebení stroje (/h)","👷 Práce (min)","👷 Hodinová sazba (/h)","Míra zmetkovosti (%)","Čistá marže (%)","🏢 Název obchodu / firmy","📝 Poznámka k nabídce","🧲 Extra materiál (magnety, kroužky, obal, šrouby...)","+ Přidat","Kanál / Tržiště","Poplatky","Doporučená cena","Čistý zisk","5. Zpětná vazba (foto diagnostika, kalibrace, paměť)","Foto výtisku (AI multimodální diagnostika)","🔍 Diagnostikovat foto","➕ Sloučit úpravy","Tepl. věž (°C)","Retrakce (mm)","🧪 Použít kalibraci na filament","Hodnocení posledního tisku (1-5)","5 — Perfektní","4 — Dobrý","3 — Přijatelný","2 — S vadami","1 — Selhal","Pozorovaná vada","Žádná","Adheze vrstev","Stopy podpor","Skutečný čas tisku (min, volitelné — kalibruje odhad)","📈 Zaznamenat výsledek (paměť)","6. 📦 Záloha a migrace dat (SHA-256)","📤 Exportovat zálohu (.json)","Připraveno k použití","⚡ Použít v Orca","Např.: dekorativní díl s jemnými detaily, hladký vršek a snadné podpory.","Uložit profil jako recept (např.: Miniatury PLA Matte)","Např.: SevenLabs 3D","Např.: Platnost 7 dní","Např.: 74 (0 = přeskočit)","Výrobní náklady","Ks","Filament","Energie","Stroj","Práce","Extra","Riziko","Zisk","Přímý prodej"],"nl":["📌 Zijpaneel openen","🎯 Optimaliseren","💰 Prijzen","🧪 Lab & Systeem","1. Plaatdiagnose & Echte printerlimieten","👁️ Focusmodus","🔄 Synchroniseren","Gereed.","✏️ Profiel met niet-opgeslagen wijzigingen","Wachten op synchronisatie.","🛡️ 1e-laag bescherming (Verankering)","❄️ Toppen beschermen (Koeling)","Onderdeel","🔬 Archetype & 3D-morfologie","Ideale laag","Support","Slankheid","🖨️ Printer & Kinematica","⚙️ Limieten uit machine-JSON","🧵 Filament & Max. debiet (MVS)","📐 Geometrie & Overhangs","2. Engineeringmodus (Geometrie vs Focus)","🎯 Neutraal (Auto)","🎯 Auto-adaptief op geometrie","💎 Strakke afwerking","🛡️ Extra sterk","🌲 Precisie-supports","🌈 AMS-purge","⚖️ Snelle balans","🧵 Flexibel TPU","🔩 XY-passing / gaten:","Vrij (geen offset)","Strak (+0.08mm)","Standaard (+0.15mm)","Ruim (+0.25mm)","3. Optionele instructies","4. Optimalisatie, 3 Scenario's & Recepten","Configuratie controleren...","⚡ Directe 3-Scenario vergelijker (1-klik toepassen):","📚 1-Klik Receptenbibliotheek (Presets & Opgeslagen)","⚡ Recept toepassen","Max. tijd (min, 0 = vrij)","Max. filament (g, 0 = vrij)","🚀 Volledige flow: Fysica-engine → AI-verfijning","Past veilige basis toe en verfijnt met AI","🛠️ Alleen fysica-engine","Direct / Offline / Op basis van JSON","⚡ Alleen AI","Analyseert met AI vóór toepassen","Optimalisatieresultaat & Auditcertificaat","✅ Actief profiel","⏳ Fase 1 toegepast! AI analyseert nu het 3D-model en verfijnt parameters...","🎚️ Live Simulator: Zuinig ↔ Sterk","⚖️ Gebalanceerd (50%)","💸 Max. besparing (Minder tijd/filament)","⚖️ AI/Fysica standaard","🔩 Extra sterkte (+Wanden/Infill)","Alle","🔀 Alleen gewijzigd","🧠 AI-gecontroleerd","✨ Kwaliteit & Naad","⚡ Snelheden & Accel.","🛡️ Structuur & Infill","🌲 Supports & Brim","☑️ Zichtbare aan-/uitvinken","Parameter & Bron","Voor (Origineel)","Nieuw (Optim.)","Technische toelichting","💾 Opslaan in bibliotheek","⚡ Direct toepassen","↩️ Ongedaan maken","📂 Pad kopiëren (.json)","📄 Rapport exporteren (.md)","🧬 Recept kopiëren (base64)","💰 Professionele Prijscalculator & Marktplaatsen","📋 Offerte kopiëren","⚡ Stroomverbruik automatisch herkend via printermodel.","💱 Valuta (ISO 4217)","📦 Stuks op plaat (kopieën)","Tijd (u)","Filamentgewicht (g)","Filament (/kg)","Printervermogen (W)","Stroomtarief (/kWh)","Machineslijtage (/u)","👷 Arbeidstijd (min)","👷 Uurtarief (/u)","Uitval / Risico (%)","Netto winstmarge (%)","🏢 Winkel- / Bedrijfsnaam","📝 Offertenotitie","🧲 Extra benodigdheden (magneten, verpakking, schroeven...)","+ Toevoegen","Kanaal / Marktplaats","Kosten","Adviesprijs","Nettowinst","5. Gesloten lus (fotodiagnose, kalibratie & geheugen)","Foto van geprint deel (AI-diagnose)","🔍 Foto diagnosticeren","➕ Aanpassingen samenvoegen","Temp.-toren (°C)","Retractie (mm)","🧪 Kalibratie op filament toepassen","Beoordeling laatste print (1-5)","5 — Perfect","4 — Goed","3 — Acceptabel","2 — Met fouten","1 — Mislukt","Waargenomen defect","Geen","Laaghechting","Supportsporen","Werkelijke printtijd (min, optioneel — kalibreert schatter)","📈 Resultaat opslaan (geheugen)","6. 📦 Back-up & Datamigratie (SHA-256)","📤 Back-up exporteren (.json)","Klaar om toe te passen","⚡ Toepassen in Orca","Bijv.: decoratief onderdeel met fijne details, gladde bovenkant en makkelijke supports.","Profiel opslaan als recept (bijv.: Matte PLA Miniaturen)","Bijv.: SevenLabs 3D","Bijv.: 7 dagen geldig","Bijv.: 74 (0 = overslaan)","Productiekosten","Stuk","Filament","Energie","Machine","Arbeid","Extra's","Risico","Winst","Directe verkoop"],"tr":["📌 Yan Paneli Aç","🎯 Optimize Et","💰 Fiyatlandırma","🧪 Lab & Sistem","1. Tabla Teşhisi ve Gerçek Yazıcı Limitleri","👁️ Odak Modu","🔄 Senkronize Et","Hazır.","✏️ Kaydedilmemiş değişiklikler içeren profil","Senkronizasyon bekleniyor.","🛡️ İlk Katman Koruması (Sabitleme)","❄️ Uç/Tepe Koruması (Soğutma)","Parça","🔬 Arketip ve 3D Morfoloji","İdeal Katman","Destek","İncelik","🖨️ Yazıcı ve Kinematik","⚙️ Makine JSON Limitleri","🧵 Filament ve Maks. Akış (MVS)","📐 Geometri ve Çıkıntılar","2. Mühendislik Modu (Geometri vs Odak)","🎯 Tarafsız Mod (Oto)","🎯 Geometriye Göre Otomatik Uyarlama","💎 Kusursuz Yüzey","🛡️ Ultra Dayanıklı","🌲 Hassas Destekler","🌈 AMS Temizliği","⚖️ Hızlı Denge","🧵 Esnek TPU","🔩 XY Geçme / Delik Toleransı:","Serbest (Ofset yok)","Sıkı (+0.08mm)","Standart (+0.15mm)","Gevşek (+0.25mm)","3. İsteğe bağlı talimatlar","4. Optimizasyon, 3 Senaryo ve Tarifler","Yapılandırma kontrol ediliyor...","⚡ Anlık 3 Senaryo Karşılaştırıcı (tek tıkla uygula):","📚 Tek Tık Tarif Kütüphanesi (Hazır & Kayıtlı)","⚡ Tarifi Uygula","Maks. süre (dk, 0 = serbest)","Maks. filament (g, 0 = serbest)","🚀 Tam Akış: Fizik Motoru → YZ İyileştirme","Güvenli taban uygular ve YZ ile inceltir","🛠️ Sadece Fizik Motoru","Anında / Çevrimdışı / Yazıcı JSON tabanlı","⚡ Sadece YZ","Uygulamadan önce YZ ile analiz eder","Optimizasyon Sonucu ve Denetim Sertifikası","✅ Aktif Profil","⏳ Aşama 1 uygulandı! YZ şimdi 3D ağı analiz edip parametreleri inceltiyor...","🎚️ Canlı Simülatör: Ekonomi ↔ Dayanıklılık","⚖️ Dengeli Hedef (%50)","💸 Maks. Ekonomi (Daha az süre/filament)","⚖️ YZ/Fizik Varsayılan","🔩 Maks. Dayanıklılık (+Duvar/Dolgu)","Tümü","🔀 Sadece Değişenler","🧠 YZ Denetimli","✨ Kalite ve Dikiş","⚡ Hız ve İvme","🛡️ Yapı ve Dolgu","🌲 Destek ve Brim","☑️ Görünürleri Seç/Kaldır","Parametre ve Kaynak","Önceki (Orijinal)","Yeni (Optimize)","Mühendislik Gerekçesi","💾 Kütüphaneye Kaydet","⚡ Ayarlara Doğrudan Uygula","↩️ Geri Al","📂 Dosya Yolunu Kopyala (.json)","📄 Raporu Dışa Aktar (.md)","🧬 Tarifi Kopyala (base64)","💰 Profesyonel Fiyatlandırma ve Pazaryerleri","📋 Teklifi Kopyala","⚡ Güç tüketimi yazıcı modeline göre otomatik algılandı.","💱 Para Birimi (ISO 4217)","📦 Tabladaki Parça Sayısı","Süre (sa)","Filament Ağırlığı (g)","Filament (/kg)","Yazıcı Gücü (W)","Elektrik Tarifesi (/kWh)","Makine Aşınması (/sa)","👷 İşçilik Süresi (dk)","👷 Saatlik İşçilik (/sa)","Hata / Risk Oranı (%)","Net Kâr Marjı (%)","🏢 Mağaza / Şirket Adı","📝 Teklif Notu","🧲 Ek Malzemeler (mıknatıs, anahtarlık, ambalaj, vida...)","+ Ekle","Kanal / Pazaryeri","Komisyon","Önerilen Fiyat","Net Kâr","5. Kapalı Döngü (Fotoğraf Teşhisi, Kalibrasyon, Bellek)","Basılan parça fotoğrafı (YZ çoklu teşhis)","🔍 Fotoğrafı Teşhis Et","➕ Düzeltmeleri Birleştir","Sıcaklık kulesi (°C)","Geri çekme (mm)","🧪 Kalibrasyonu Filamente Uygula","Son baskı puanı (1-5)","5 — Mükemmel","4 — İyi","3 — Kabul edilebilir","2 — Kusurlu","1 — Başarısız","Gözlenen kusur","Yok","Katman yapışması","Destek izleri","Gerçek baskı süresi (dk, isteğe bağlı — tahminciyi kalibre eder)","📈 Sonucu Kaydet (bellek)","6. 📦 Yedekleme ve Veri Taşıma (SHA-256)","📤 Yedeği Dışa Aktar (.json)","Uygulamaya hazır","⚡ Orca'ya Uygula","Örn: ince detaylı dekoratif parça, pürüzsüz üst yüzey ve kolay destekler.","Bu profili Tarif olarak kaydet (örn: Mat PLA Minyatür)","Örn: SevenLabs 3D","Örn: 7 gün geçerlidir","Örn: 74 (0 = atla)","Üretim Maliyeti","Adet","Filament","Enerji","Makine","İşçilik","Ekstralar","Risk","Kâr","Doğrudan Satış"],"hu":["📌 Oldalsáv megnyitása","🎯 Optimalizálás","💰 Árazás","🧪 Labor & Rendszer","1. Tárgyasztal diagnosztika és valós nyomtató korlátok","👁️ Fókusz mód","🔄 Szinkronizálás","Kész.","✏️ Mentetlen módosításokat tartalmazó profil","Várakozás szinkronizálásra.","🛡️ 1. réteg védelem (Rögzítés)","❄️ Csúcsok védelme (Hűtés)","Darab","🔬 Archetípus és 3D morfológia","Ideális réteg","Támasz","Karcsúság","🖨️ Nyomtató és kinematika","⚙️ Gép JSON korlátok","🧵 Filament és max. áramlás (MVS)","📐 Geometria és túlnyúlások","2. Mérnöki mód (Geometria vs Fókusz)","🎯 Semleges mód (Auto)","🎯 Geometriai auto-adaptáció","💎 Hibátlan felület","🛡️ Extra erős","🌲 Precíz támaszok","🌈 AMS öblítés","⚖️ Gyors egyensúly","🧵 Rugalmas TPU","🔩 XY illesztés / furatok:","Szabad (eltolás nélkül)","Szoros (+0.08mm)","Normál (+0.15mm)","Laza (+0.25mm)","3. Opcionális utasítások","4. Optimalizálás, 3 Forgatókönyv és Receptek","Beállítások ellenőrzése...","⚡ 3 forgatókönyv azonnali összehasonlítása (1 kattintás):","📚 1-kattintásos receptkönyvtár (Alap és mentett)","⚡ Recept alkalmazása","Max. idő (perc, 0 = szabad)","Max. filament (g, 0 = szabad)","🚀 Teljes folyamat: Fizika → AI finomítás","Biztonságos alap alkalmazása, majd AI finomítás","🛠️ Csak fizikai motor","Azonnali / Offline / Nyomtató JSON alapján","⚡ Csak AI","Alkalmazás előtt AI elemzés","Optimalizálási eredmény és Audit tanúsítvány","✅ Aktív profil","⏳ 1. szakasz alkalmazva! Az AI elemzi a 3D hálót és finomítja a paramétereket...","🎚️ Élő szimulátor: Gazdaságos ↔ Erős","⚖️ Kiegyensúlyozott (50%)","💸 Max. takarékosság (Kevesebb idő/anyag)","⚖️ AI/Fizika alapért.","🔩 Extra szilárdság (+Fal/Kitöltés)","Mind","🔀 Csak módosított","🧠 AI ellenőrzött","✨ Minőség és varrat","⚡ Sebesség és gyorsulás","🛡️ Szerkezet és kitöltés","🌲 Támaszok és Brim","☑️ Láthatók jelölése/törlése","Paraméter és forrás","Előtte (Eredeti)","Új (Optim.)","Mérnöki indoklás","💾 Mentés könyvtárba","⚡ Alkalmazás a beállításokra","↩️ Visszavonás","📂 Elérési út másolása (.json)","📄 Jelentés exportálása (.md)","🧬 Recept másolása (base64)","💰 Professzionális Árazás és Piacterek","📋 Ajánlat másolása","⚡ Teljesítményfelvétel automatikusan felismerve a nyomtató alapján.","💱 Pénznem (ISO 4217)","📦 Darabok a tálcán (másolat)","Idő (ó)","Filament tömeg (g)","Filament (/kg)","Nyomtató fogyasztás (W)","Áramdíj (/kWh)","Gépkopás (/ó)","👷 Munkaidő (perc)","👷 Órabér (/ó)","Selejt / Kockázat (%)","Nettó haszonkulcs (%)","🏢 Bolt / Cég neve","📝 Ajánlat megjegyzés","🧲 Extra kellékek (mágnes, kulcstartó, csomagolás, csavar...)","+ Hozzáadás","Csatorna / Piactér","Díjak","Ajánlott ár","Nettó profit","5. Zárt hurok (fotó diagnosztika, kalibráció, memória)","Nyomtatott darab fotója (AI diagnosztika)","🔍 Fotó diagnosztizálása","➕ Javítások egyesítése","Hőm. torony (°C)","Visszahúzás (mm)","🧪 Kalibráció alkalmazása filamentre","Utolsó nyomtatás értékelése (1-5)","5 — Tökéletes","4 — Jó","3 — Elfogadható","2 — Hibás","1 — Sikertelen","Észlelt hiba","Nincs","Rétegtapadás","Támasz nyomok","Valós nyomtatási idő (perc, opcionális — becslő kalibrálása)","📈 Eredmény rögzítése (memória)","6. 📦 Biztonsági mentés és migráció (SHA-256)","📤 Mentés exportálása (.json)","Alkalmazásra kész","⚡ Alkalmazás Orca-ban","Pl.: részletgazdag dísz, sima felső felület és könnyű támaszok.","Profil mentése receptként (pl.: Matt PLA Miniatűrök)","Pl.: SevenLabs 3D","Pl.: 7 napig érvényes","Pl.: 74 (0 = kihagyás)","Gyártási költség","Db","Filament","Energia","Gép","Munka","Kellékek","Kockázat","Profit","Közvetlen eladás"],"uk":["📌 Відкрити бічну панель","🎯 Оптимізація","💰 Розрахунок ціни","🧪 Лаб і Система","1. Діагностика столу та реальні ліміти принтера","👁️ Фокус","🔄 Оновити","Готово.","✏️ Профіль із незбереженими змінами","Очікування синхронізації.","🛡️ Захист 1-го шару (Адгезія)","❄️ Захист верхівок (Охолодження)","Деталь","🔬 Архетип і 3D-морфологія","Ідеал. шар","Підтримки","Стрункість","🖨️ Принтер і кінематика","⚙️ Ліміти з JSON принтера","🧵 Філамент і макс. потік (MVS)","📐 Геометрія та нависання","2. Інженерний режим (Геометрія або Фокус)","🎯 Без упереджень (Авто)","🎯 Автоадаптація за геометрією","💎 Ідеальна якість","🛡️ Макс. міцність","🌲 Точні підтримки","🌈 Продувка AMS","⚖️ Швидкий баланс","🧵 Гнучкий TPU","🔩 Допуск XY / Отвори:","Вільно (без зсуву)","Щільно (+0.08мм)","Стандарт (+0.15мм)","Вільно (+0.25мм)","3. Додаткові інструкції","4. Оптимізація, 3 сценарії та рецепти","Перевірка налаштувань...","⚡ Порівняння 3 сценаріїв (в 1 клік):","📚 Бібліотека рецептів (Готові та збережені)","⚡ Застосувати рецепт","Макс. час (хв, 0 = без ліміту)","Макс. пластик (г, 0 = без ліміту)","🚀 Повний цикл: Фізика → Уточнення ШІ","Безпечна база + доводка ШІ","🛠️ Лише фізичний рушій","Миттєво / Офлайн / За JSON принтера","⚡ Лише ШІ","Аналіз ШІ перед застосуванням","Результати оптимізації та сертифікат аудиту","✅ Активний профіль","⏳ Етап 1 застосовано! ШІ аналізує 3D-сітку та уточнює параметри...","🎚️ Живий симулятор: Економія ↔ Міцність","⚖️ Баланс (50%)","💸 Макс. економія (Менше часу/пластику)","⚖️ Стандарт ШІ/Фізика","🔩 Макс. міцність (+Стінки/Заповнення)","Усі","🔀 Лише змінені","🧠 Перевірено ШІ","✨ Якість і шов","⚡ Швидкості й прискор.","🛡️ Міцність і заповн.","🌲 Підтримки й кайма","☑️ Обрати/зняти видимі","Параметр і джерело","Було (Оригінал)","Стало (Оптим.)","Інженерне обґрунтування","💾 Зберегти в бібліотеку","⚡ Застосувати до налаштувань","↩️ Скасувати","📂 Копіювати шлях (.json)","📄 Експорт звіту (.md)","🧬 Копіювати рецепт (base64)","💰 Проф. розрахунок ціни й маркетплейси","📋 Копіювати кошторис","⚡ Потужність визначено автоматично за моделлю принтера.","💱 Валюта (ISO 4217)","📦 Деталей на столі (копій)","Час (год)","Вага пластику (г)","Пластик (/кг)","Потужність принтера (Вт)","Тариф енергії (/кВт·год)","Знос верстата (/год)","👷 Робота (хв)","👷 Ставка роботи (/год)","Ризик браку (%)","Чиста маржа (%)","🏢 Назва магазину / фірми","📝 Примітка до кошторису","🧲 Дод. матеріали (магніти, фурнітура, пакування, гвинти...)","+ Додати","Канал / Маркетплейс","Комісія","Реком. ціна","Чист. прибуток","5. Зворотний зв'язок (фото-діагностика, калібрування, пам'ять)","Фото деталі (мультимодальна ШІ-діагностика)","🔍 Діагностика фото","➕ Об'єднати правки","Темп. вежа (°C)","Ретракт (мм)","🧪 Застосувати калібрування до філаменту","Оцінка останнього друку (1-5)","5 — Ідеально","4 — Добре","3 — Прийнятно","2 — З дефектами","1 — Брак","Помічений дефект","Немає","Злипання шарів","Сліди підтримок","Реальний час друку (хв, опціонально — калібрує оцінку)","📈 Записати результат (пам'ять)","6. 📦 Резервна копія та перенесення (SHA-256)","📤 Експорт бекапу (.json)","Готово до застосування","⚡ Застосувати в Orca","Напр.: декор з дрібними деталями, гладкий верх і легкі підтримки.","Зберегти профіль як рецепт (напр.: Мініатюри PLA Matte)","Напр.: SevenLabs 3D","Напр.: Діє 7 днів","Напр.: 74 (0 = пропустити)","Собівартість","Шт.","Пластик","Енергія","Верстат","Робота","Додатково","Ризик","Прибуток","Прямий продаж"],"sv":["📌 Öppna sidopanel","🎯 Optimera","💰 Prissättning","🧪 Labb & System","1. Plåtdiagnostik & Verkliga skrivargränser","👁️ Fokusläge","🔄 Synka","Klar.","✏️ Profil med osparade ändringar","Väntar på synkronisering.","🛡️ Första-lager-skydd (Förankring)","❄️ Skydda spetsar/toppar (Kylning)","Del","🔬 Arketyp & 3D-morfologi","Idealiskt lager","Stöd","Slankhet","🖨️ Skrivare & Kinematik","⚙️ Gränser från maskin-JSON","🧵 Filament & Maxflöde (MVS)","📐 Geometri & Överhäng","2. Ingenjörsläge (Geometri vs Fokus)","🎯 Neutralt läge (Auto)","🎯 Auto-adaptiv efter geometri","💎 Felfri finish","🛡️ Extra stark","🌲 Precisionsstöd","🌈 AMS-rensning","⚖️ Snabb balans","🧵 Flexibel TPU","🔩 XY-passning / hål:","Fri (ingen offset)","Tajt (+0.08mm)","Standard (+0.15mm)","Lös (+0.25mm)","3. Valfria instruktioner","4. Kör optimering, 3 Scenarier & Recept","Kontrollerar konfiguration...","⚡ Direkt 3-scenariojämförare (1-klick):","📚 1-klicks receptbibliotek (Förval & Sparade)","⚡ Använd recept","Max tid (min, 0 = fri)","Max filament (g, 0 = fri)","🚀 Fullt flöde: Fysikmotor → AI-förfining","Tillämpar säker bas och förfinar med AI","🛠️ Endast fysikmotor","Direkt / Offline / Baserat på JSON","⚡ Endast AI","Analyserar med AI före tillämpning","Optimeringsresultat & Revisionsintyg","✅ Aktiv profil","⏳ Steg 1 tillämpat! AI analyserar nu 3D-nätet och förfinar parametrar...","🎚️ Live-simulator: Ekonomi ↔ Styrka","⚖️ Balanserad (50%)","💸 Max ekonomi (Mindre tid/filament)","⚖️ AI/Fysik standard","🔩 Max styrka (+Väggar/Fyllning)","Alla","🔀 Endast ändrade","🧠 AI-granskade","✨ Kvalitet & Söm","⚡ Hastigheter & Acc.","🛡️ Struktur & Fyllning","🌲 Stöd & Brim","☑️ Markera/avmarkera synliga","Parameter & Källa","Före (Original)","Ny (Optim.)","Teknisk motivering","💾 Spara i bibliotek","⚡ Tillämpa på inställningar","↩️ Ångra","📂 Kopiera sökväg (.json)","📄 Exportera rapport (.md)","🧬 Kopiera recept (base64)","💰 Professionell Prissättning & Marknadsplatser","📋 Kopiera offert","⚡ Strömförbrukning detekterad automatiskt från skrivarmodell.","💱 Valuta (ISO 4217)","📦 Delar på plattan (kopior)","Tid (h)","Filamentvikt (g)","Filament (/kg)","Skrivareffekt (W)","Elpris (/kWh)","Maskinslitage (/h)","👷 Arbetstid (min)","👷 Timpris (/h)","Fel- / Riskmarginal (%)","Nettovinstmarginal (%)","🏢 Butiks- / Företagsnamn","📝 Offertnotering","🧲 Extra tillbehör (magneter, nyckelringar, emballage, skruv...)","+ Lägg till","Kanal / Marknadsplats","Avgifter","Rek. pris","Nettovinst","5. Sluten slinga (fotodiagnos, kalibrering & minne)","Foto av utskriven del (AI-diagnos)","🔍 Diagnostisera foto","➕ Slå ihop justeringar","Temp.-torn (°C)","Retraktion (mm)","🧪 Tillämpa kalibrering på filament","Betyg senaste utskrift (1-5)","5 — Perfekt","4 — Bra","3 — Acceptabel","2 — Med defekter","1 — Misslyckad","Observerad defekt","Ingen","Lagervidhäftning","Stödmärken","Faktisk utskriftstid (min, valfritt — kalibrerar beräkning)","📈 Spara resultat (minne)","6. 📦 Säkerhetskopia & Migrering (SHA-256)","📤 Exportera backup (.json)","Redo att tillämpa","⚡ Tillämpa i Orca","T.ex.: dekorativ del med fina detaljer, slät topp och lätta stöd.","Spara profil som recept (t.ex.: Matt PLA Miniatyrer)","T.ex.: SevenLabs 3D","T.ex.: Giltig 7 dagar","T.ex.: 74 (0 = hoppa över)","Produktionskostnad","St","Filament","Energi","Maskin","Arbete","Tillbehör","Risk","Vinst","Direktförsäljning"],"ro":["📌 Deschide Panoul Lateral","🎯 Optimizează","💰 Prețuri","🧪 Lab & Sistem","1. Diagnostic placă și Limite reale imprimantă","👁️ Mod Focus","🔄 Sincronizează","Gata.","✏️ Profil cu modificări nesalvate","Se așteaptă sincronizarea.","🛡️ Protecție Primul Strat (Ancorare)","❄️ Protejează Vârfurile (Răcire)","Piesă","🔬 Arhetip și Morfologie 3D","Strat ideal","Suport","Zveltețe","🖨️ Imprimantă și Cinematică","⚙️ Limite din JSON Mașină","🧵 Filament și Debit Max (MVS)","📐 Geometrie și Console","2. Mod Inginerie (Geometrie vs Focus)","🎯 Mod Neutru (Auto)","🎯 Auto-adaptiv după geometrie","💎 Finisaj Impecabil","🛡️ Ultra Rezistent","🌲 Suporturi Precise","🌈 Purjare AMS","⚖️ Echilibru Rapid","🧵 TPU Flexibil","🔩 Toleranță XY / Găuri:","Liber (fără offset)","Strâns (+0.08mm)","Standard (+0.15mm)","Larg (+0.25mm)","3. Instrucțiuni opționale","4. Execută optimizare, 3 Scenarii și Rețete","Se verifică configurația...","⚡ Comparator 3 Scenarii (1 clic):","📚 Bibliotecă Rețete 1-Clic (Presetări & Salvate)","⚡ Aplică Rețeta","Timp max. (min, 0 = liber)","Filament max. (g, 0 = liber)","🚀 Flux Complet: Motor Fizic → Rafinare AI","Aplică baza sigură și rafinează cu AI","🛠️ Doar Motor Fizic","Instant / Offline / Din JSON Imprimantă","⚡ Doar AI","Analizează cu AI înainte de aplicare","Rezultate Optimizare și Certificat Audit","✅ Profil Activ","⏳ Etapa 1 aplicată! AI analizează acum mesh-ul 3D și rafinează parametrii...","🎚️ Simulator Live: Economie ↔ Rezistență","⚖️ Echilibru (50%)","💸 Economie Max. (Mai puțin timp/filament)","⚖️ Implicit AI/Fizică","🔩 Rezistență Max. (+Pereți/Infill)","Toate","🔀 Doar Modificate","🧠 Verificate AI","✨ Calitate și Cusătură","⚡ Viteze și Accel.","🛡️ Structură și Umplere","🌲 Suporturi și Brim","☑️ Bifează/Debifează Vizibile","Parametru și Sursă","Înainte (Original)","Nou (Optim.)","Justificare Tehnică","💾 Salvează în Bibliotecă","⚡ Aplică în setări","↩️ Anulează","📂 Copiază Calea (.json)","📄 Exportă Raport (.md)","🧬 Copiază Rețetă (base64)","💰 Prețuri Profesionale și Marketplace","📋 Copiază Oferta","⚡ Consum detectat automat după modelul imprimantei.","💱 Monedă (ISO 4217)","📦 Piese pe Placă (copii)","Timp (h)","Greutate Filament (g)","Filament (/kg)","Putere Imprimantă (W)","Tarif Energie (/kWh)","Uzură Mașină (/h)","👷 Manoperă (min)","👷 Tarif Orar (/h)","Rată Eșec / Risc (%)","Marjă Profit Net (%)","🏢 Nume Magazin / Firmă","📝 Notă Ofertă","🧲 Materiale Extra (magneți, brelocuri, ambalaj, șuruburi...)","+ Adaugă","Canal / Marketplace","Taxe","Preț Recomandat","Profit Net","5. Buclă închisă (diagnostic foto, calibrare, memorie)","Foto piesă printată (diagnostic AI)","🔍 Diagnostichează foto","➕ Îmbină ajustările","Turn temp. (°C)","Retracție (mm)","🧪 Aplică calibrarea la filament","Notă ultimul print (1-5)","5 — Perfect","4 — Bun","3 — Acceptabil","2 — Cu defecte","1 — Eșuat","Defect observat","Niciunul","Aderență straturi","Urme suport","Timp real printat (min, opțional — calibrează estimatorul)","📈 Înregistrează rezultat (memorie)","6. 📦 Backup și Migrare Date (SHA-256)","📤 Exportă Backup (.json)","Gata de aplicat","⚡ Aplică în Orca","Ex: piesă decorativă fină, vârf neted și suporturi ușor de scos.","Salvează profilul ca Rețetă (ex: Miniaturi PLA Mat)","Ex: SevenLabs 3D","Ex: Valabil 7 zile","Ex: 74 (0 = omite)","Cost Producție","Buc.","Filament","Energie","Mașină","Manoperă","Extra","Risc","Profit","Vânzare Directă"],"vi":["📌 Mở Thanh Bên","🎯 Tối Ưu","💰 Tính Giá","🧪 Lab & Hệ Thống","1. Chẩn đoán bàn in & Giới hạn thực tế","👁️ Chế độ tập trung","🔄 Đồng bộ","Sẵn sàng.","✏️ Hồ sơ có thay đổi chưa lưu","Đang chờ đồng bộ.","🛡️ Bảo vệ lớp đầu (Bám bàn)","❄️ Bảo vệ đỉnh/mũi nhọn (Làm mát)","Chi tiết","🔬 Hình thái học 3D","Lớp lý tưởng","Hỗ trợ","Độ mảnh","🖨️ Máy in & Động học","⚙️ Giới hạn từ JSON máy","🧵 Nhựa & Lưu lượng tối đa (MVS)","📐 Hình học & Góc treo","2. Chế độ Kỹ thuật (Theo hình học / Tập trung)","🎯 Chế độ không thiên vị (Tự động)","🎯 Tự thích ứng theo hình học","💎 Bề mặt hoàn hảo","🛡️ Siêu bền","🌲 Hỗ trợ chính xác","🌈 Xả nhựa AMS","⚖️ Cân bằng nhanh","🧵 TPU dẻo","🔩 Dung sai lắp ghép XY / Lỗ:","Tự do (không bù)","Khít (+0.08mm)","Tiêu chuẩn (+0.15mm)","Rộng (+0.25mm)","3. Hướng dẫn tùy chọn","4. Chạy tối ưu, 3 Kịch bản & Công thức","Đang kiểm tra cấu hình...","⚡ So sánh 3 Kịch bản tức thì (nhấn 1 lần):","📚 Thư viện Công thức 1-Chạm (Mẫu & Đã lưu)","⚡ Áp dụng công thức","Thời gian tối đa (phút, 0 = tự do)","Nhựa tối đa (g, 0 = tự do)","🚀 Quy trình đầy đủ: Vật lý → Tinh chỉnh AI","Áp dụng nền an toàn rồi tinh chỉnh bằng AI","🛠️ Chỉ Động cơ Vật lý","Tức thì / Ngoại tuyến / Theo JSON máy","⚡ Chỉ AI","Phân tích bằng AI trước khi áp dụng","Kết quả Tối ưu & Chứng nhận Kiểm định","✅ Hồ sơ đang dùng","⏳ Bước 1 đã áp dụng! AI đang phân tích lưới 3D và tinh chỉnh thông số...","🎚️ Mô phỏng trực tiếp: Tiết kiệm ↔ Độ bền","⚖️ Cân bằng (50%)","💸 Tiết kiệm tối đa (Ít thời gian/nhựa)","⚖️ Mặc định AI/Vật lý","🔩 Siêu bền (+Vỏ/Lõi)","Tất cả","🔀 Chỉ mục thay đổi","🧠 AI đã kiểm định","✨ Chất lượng & Đường nối","⚡ Tốc độ & Gia tốc","🛡️ Cấu trúc & Lõi","🌲 Hỗ trợ & Viền","☑️ Chọn/Bỏ chọn mục hiện","Thông số & Nguồn","Trước (Gốc)","Mới (Tối ưu)","Lý do kỹ thuật","💾 Lưu vào Thư viện","⚡ Áp dụng trực tiếp","↩️ Hoàn tác","📂 Sao chép đường dẫn (.json)","📄 Xuất báo cáo (.md)","🧬 Sao chép công thức (base64)","💰 Tính Giá Chuyên Nghiệp & Sàn TMĐT","📋 Sao chép báo giá","⚡ Tự động nhận diện công suất theo mẫu máy in.","💱 Tiền tệ (ISO 4217)","📦 Số lượng trên bàn in","Thời gian (giờ)","Khối lượng nhựa (g)","Giá nhựa (/kg)","Công suất máy (W)","Giá điện (/kWh)","Khấu hao máy (/giờ)","👷 Thời gian công (phút)","👷 Giá nhân công (/giờ)","Tỷ lệ lỗi / Rủi ro (%)","Biên lợi nhuận ròng (%)","🏢 Tên Cửa hàng / Công ty","📝 Ghi chú báo giá","🧲 Vật tư phụ (nam châm, móc khóa, hộp, ốc vít...)","+ Thêm","Kênh / Sàn bán","Phí sàn","Giá đề xuất","Lợi nhuận ròng","5. Vòng kín (chẩn đoán ảnh, hiệu chuẩn & bộ nhớ)","Ảnh mẫu in (chẩn đoán AI đa phương thức)","🔍 Chẩn đoán ảnh","➕ Gộp chỉnh sửa","Tháp nhiệt (°C)","Rút nhựa (mm)","🧪 Áp dụng hiệu chuẩn vào nhựa","Đánh giá bản in gần nhất (1-5)","5 — Hoàn hảo","4 — Tốt","3 — Chấp nhận","2 — Có lỗi","1 — Hỏng","Lỗi quan sát được","Không có","Bám dính lớp","Vết hỗ trợ","Thời gian in thực tế (phút, tùy chọn — hiệu chuẩn dự đoán)","📈 Ghi nhận kết quả (bộ nhớ)","6. 📦 Sao lưu & Di chuyển dữ liệu (SHA-256)","📤 Xuất sao lưu (.json)","Sẵn sàng áp dụng","⚡ Áp dụng vào Orca","VD: mô hình trang trí chi tiết nhỏ, ưu tiên mặt trên mịn và dễ tháo hỗ trợ.","Lưu hồ sơ này làm Công thức (VD: Tượng PLA Matte)","VD: SevenLabs 3D","VD: Hiệu lực 7 ngày","VD: 74 (0 = bỏ qua)","Chi phí sản xuất","Cái","Nhựa","Điện","Máy","Nhân công","Phụ kiện","Rủi ro","Lợi nhuận","Bán trực tiếp"],"th":["📌 เปิดแถบด้านข้าง","🎯 ปรับแต่ง","💰 คำนวณราคา","🧪 แล็บ & ระบบ","1. วินิจฉัยฐานพิมพ์และขีดจำกัดเครื่องจริง","👁️ โหมดโฟกัส","🔄 ซิงค์","พร้อม.","✏️ โปรไฟล์มีการแก้ไขที่ยังไม่บันทึก","กำลังรอการซิงค์.","🛡️ ป้องกันชั้นแรก (ยึดเกาะแน่น)","❄️ ป้องกันปลาย/ยอด (ระบายความร้อน)","ชิ้นงาน","🔬 รูปทรงและโครงสร้าง 3D","ความสูงชั้นแนะนำ","ซัพพอร์ต","ความเรียว","🖨️ เครื่องพิมพ์และจลนศาสตร์","⚙️ ขีดจำกัดจาก JSON เครื่อง","🧵 เส้นพลาสติก & อัตราไหลสูงสุด (MVS)","📐 รูปทรงและส่วนยื่น","2. โหมดวิศวกรรม (วิเคราะห์รูปทรง / เน้นเฉพาะ)","🎯 โหมดเป็นกลาง (อัตโนมัติ)","🎯 ปรับอัตโนมัติตามรูปทรง","💎 ผิวเนียนไร้ที่ติ","🛡️ แข็งแรงพิเศษ","🌲 ซัพพอร์ตแม่นยำ","🌈 ประหยัดการล้าง AMS","⚖️ สมดุลรวดเร็ว","🧵 TPU ยืดหยุ่น","🔩 ระยะเผื่อประกอบ XY / รู:","อิสระ (ไม่ชดเชย)","แน่น (+0.08mm)","มาตรฐาน (+0.15mm)","หลวม (+0.25mm)","3. คำสั่งเพิ่มเติม (ไม่บังคับ)","4. เริ่มปรับแต่ง 3 แผน & สูตรสำเร็จ","กำลังตรวจสอบการตั้งค่า...","⚡ เปรียบเทียบ 3 แผนทันที (คลิกเดียวใช้เลย):","📚 คลังสูตรคลิกเดียว (ค่าเริ่มต้น & บันทึกไว้)","⚡ ใช้สูตรนี้","เวลาสูงสุด (นาที, 0 = ไม่จำกัด)","เส้นสูงสุด (กรัม, 0 = ไม่จำกัด)","🚀 เต็มระบบ: ฟิสิกส์ → ปรับละเอียดด้วย AI","ใช้ค่าพื้นฐานปลอดภัยแล้วปรับละเอียดด้วย AI","🛠️ เฉพาะเครื่องยนต์ฟิสิกส์","ทันที / ออฟไลน์ / อ้างอิง JSON เครื่อง","⚡ เฉพาะ AI","วิเคราะห์ด้วย AI ก่อนนำไปใช้","ผลการปรับแต่งและใบรับรองการตรวจสอบ","✅ โปรไฟล์ที่ใช้งาน","⏳ ใช้ขั้นตอนที่ 1 แล้ว! AI กำลังวิเคราะห์เมช 3D และปรับละเอียด...","🎚️ ตัวจำลองสด: ประหยัด ↔ แข็งแรง","⚖️ สมดุล (50%)","💸 ประหยัดสูงสุด (ลดเวลา/เส้น)","⚖️ ค่าเริ่มต้น AI/ฟิสิกส์","🔩 แข็งแรงสูงสุด (+ผนัง/อินฟิล)","ทั้งหมด","🔀 เฉพาะที่เปลี่ยน","🧠 ตรวจสอบโดย AI","✨ คุณภาพและรอยต่อ","⚡ ความเร็วและความเร่ง","🛡️ โครงสร้างและอินฟิล","🌲 ซัพพอร์ตและบริม","☑️ เลือก/ยกเลิกที่แสดง","พารามิเตอร์ & แหล่งที่มา","เดิม","ใหม่ (ปรับแล้ว)","เหตุผลทางวิศวกรรม","💾 บันทึกเข้าคลัง","⚡ นำไปใช้กับการตั้งค่าทันที","↩️ เลิกทำ","📂 คัดลอกเส้นทางไฟล์ (.json)","📄 ส่งออกรายงาน (.md)","🧬 คัดลอกสูตร (base64)","💰 คำนวณราคามืออาชีพ & ช่องทางขาย","📋 คัดลอกใบเสนอราคา","⚡ ตรวจจับกำลังไฟอัตโนมัติตามรุ่นเครื่องพิมพ์.","💱 สกุลเงิน (ISO 4217)","📦 จำนวนชิ้นบนฐาน","เวลา (ชม.)","น้ำหนักเส้น (กรัม)","ราคาเส้น (/กก.)","กำลังไฟเครื่อง (W)","ค่าไฟฟ้า (/kWh)","ค่าเสื่อมเครื่อง (/ชม.)","👷 เวลาทำงาน (นาที)","👷 ค่าแรงต่อชั่วโมง (/ชม.)","อัตราเสีย / ความเสี่ยง (%)","กำไรสุทธิ (%)","🏢 ชื่อร้าน / บริษัท","📝 หมายเหตุใบเสนอราคา","🧲 อุปกรณ์เสริม (แม่เหล็ก, พวงกุญแจ, กล่อง, น็อต...)","+ เพิ่ม","ช่องทางขาย","ค่าธรรมเนียม","ราคาแนะนำ","กำไรสุทธิ","5. วงจรปิด (วินิจฉัยภาพ, คาลิเบรต & ความจำ)","รูปชิ้นงานที่พิมพ์ (AI วินิจฉัยข้อบกพร่อง)","🔍 วินิจฉัยภาพ","➕ รวมการแก้ไข","หออุณหภูมิ (°C)","การดึงกลับ (mm)","🧪 ใช้ค่าคาลิเบรตกับเส้นพลาสติก","คะแนนงานพิมพ์ล่าสุด (1-5)","5 — สมบูรณ์แบบ","4 — ดี","3 — พอใช้","2 — มีตำหนิ","1 — ล้มเหลว","ข้อบกพร่องที่พบ","ไม่มี","การยึดเกาะระหว่างชั้น","รอยซัพพอร์ต","เวลาพิมพ์จริง (นาที, ไม่บังคับ — คาลิเบรตตัวประมาณเวลา)","📈 บันทึกผลลัพธ์ (ความจำ)","6. 📦 สำรองและย้ายข้อมูล (SHA-256)","📤 ส่งออกสำรอง (.json)","พร้อมนำไปใช้","⚡ ใช้ใน Orca","เช่น: ชิ้นงานตกแต่งละเอียด เน้นผิวบนเรียบและแกะซัพพอร์ตง่าย","บันทึกโปรไฟล์เป็นสูตร (เช่น: โมเดล PLA ด้าน)","เช่น: SevenLabs 3D","เช่น: ใช้ได้ภายใน 7 วัน","เช่น: 74 (0 = ไม่ระบุ)","ต้นทุนผลิต","ชิ้น","เส้นพลาสติก","ค่าไฟ","เครื่องจักร","ค่าแรง","อุปกรณ์เสริม","ความเสี่ยง","กำไร","ขายตรง"],"id":["📌 Buka Panel Samping","🎯 Optimalkan","💰 Harga","🧪 Lab & Sistem","1. Diagnostik Pelat & Batas Asli Printer","👁️ Mode Fokus","🔄 Sinkronkan","Siap.","✏️ Profil dengan perubahan belum disimpan","Menunggu sinkronisasi.","🛡️ Pelindung Lapisan 1 (Jangkar)","❄️ Lindungi Ujung/Atas (Pendinginan)","Bagian","🔬 Arketipe & Morfologi 3D","Lapisan ideal","Support","Kerampingan","🖨️ Printer & Kinematika","⚙️ Batas dari JSON Mesin","🧵 Filamen & Aliran Maks (MVS)","📐 Geometri & Overhang","2. Mode Rekayasa (Geometri vs Fokus)","🎯 Mode Netral (Otomatis)","🎯 Auto-Adaptif Geometri","💎 Hasil Sempurna","🛡️ Sangat Kuat","🌲 Support Presisi","🌈 Purge AMS","⚖️ Seimbang Cepat","🧵 TPU Fleksibel","🔩 Toleransi XY / Lubang:","Bebas (tanpa offset)","Rapat (+0.08mm)","Standar (+0.15mm)","Longgar (+0.25mm)","3. Instruksi opsional","4. Jalankan Optimasi, 3 Skenario & Resep","Memeriksa konfigurasi...","⚡ Pembanding 3 Skenario Instan (1 klik):","📚 Pustaka Resep 1-Klik (Preset & Tersimpan)","⚡ Terapkan Resep","Waktu maks. (menit, 0 = bebas)","Filamen maks. (g, 0 = bebas)","🚀 Alur Penuh: Mesin Fisika → Sempurnakan AI","Terapkan dasar aman lalu disempurnakan AI","🛠️ Mesin Fisika Saja","Instan / Offline / Dari JSON Printer","⚡ AI Saja","Analisis AI sebelum diterapkan","Hasil Optimasi & Sertifikat Audit","✅ Profil Aktif","⏳ Tahap 1 diterapkan! AI sedang menganalisis mesh 3D dan menyempurnakan parameter...","🎚️ Simulator Langsung: Hemat ↔ Kuat","⚖️ Seimbang (50%)","💸 Hemat Maks. (Lebih cepat/irit)","⚖️ Bawaan AI/Fisika","🔩 Sangat Kuat (+Dinding/Infill)","Semua","🔀 Hanya Berubah","🧠 Diaudit AI","✨ Kualitas & Seam","⚡ Kecepatan & Aksel.","🛡️ Struktur & Infill","🌲 Support & Brim","☑️ Pilih/Batal Pilih Terlihat","Parameter & Sumber","Sebelum (Asli)","Baru (Optim.)","Alasan Teknis","💾 Simpan ke Pustaka","⚡ Terapkan ke pengaturan","↩️ Urungkan","📂 Salin Path File (.json)","📄 Ekspor Laporan (.md)","🧬 Salin Resep (base64)","💰 Kalkulator Harga Pro & Marketplace","📋 Salin Penawaran","⚡ Konsumsi daya terdeteksi otomatis dari model printer.","💱 Mata Uang (ISO 4217)","📦 Jumlah Bagian di Pelat","Waktu (jam)","Berat Filamen (g)","Filamen (/kg)","Daya Printer (W)","Tarif Listrik (/kWh)","Penyusutan Mesin (/jam)","👷 Waktu Kerja (menit)","👷 Tarif Kerja (/jam)","Tingkat Gagal / Risiko (%)","Margin Laba Bersih (%)","🏢 Nama Toko / Bisnis","📝 Catatan Penawaran","🧲 Bahan Tambahan (magnet, gantungan, kemasan, baut...)","+ Tambah","Saluran / Marketplace","Biaya","Harga Saran","Laba Bersih","5. Siklus Tertutup (diagnosis foto, kalibrasi, memori)","Foto hasil cetak (diagnosis AI multimodal)","🔍 Diagnosis foto","➕ Gabungkan perbaikan","Menara suhu (°C)","Retraksi (mm)","🧪 Terapkan kalibrasi ke filamen","Nilai cetak terakhir (1-5)","5 — Sempurna","4 — Bagus","3 — Cukup","2 — Cacat","1 — Gagal","Cacat teramati","Tidak ada","Adhesi lapisan","Bekas support","Waktu cetak aktual (menit, opsional — kalibrasi estimasi)","📈 Catat hasil (memori)","6. 📦 Cadangan & Migrasi Data (SHA-256)","📤 Ekspor Cadangan (.json)","Siap diterapkan","⚡ Terapkan ke Orca","Cth: hiasan detail halus, utamakan permukaan atas mulus dan support mudah lepas.","Simpan profil ini sebagai Resep (cth: Miniatur PLA Matte)","Cth: SevenLabs 3D","Cth: Berlaku 7 hari","Cth: 74 (0 = lewati)","Biaya Produksi","Unit","Filamen","Listrik","Mesin","Tenaga","Tambahan","Risiko","Laba","Jual Langsung"],"ca":["📌 Obrir Panell Lateral","🎯 Optimitzar","💰 Preus","🧪 Lab i Sistema","1. Diagnòstic de la placa i Límits reals","👁️ Mode Focus","🔄 Sincronitzar","Llest.","✏️ Perfil amb canvis sense desar","Esperant sincronització.","🛡️ Protecció 1a Capa (Ancoratge)","❄️ Protegir Puntes/Cims (Refrigeració)","Peça","🔬 Arquetip i Morfologia 3D","Capa ideal","Suport","Esveltesa","🖨️ Impressora i Cinemàtica","⚙️ Límits del JSON Màquina","🧵 Filament i Flux Màx (MVS)","📐 Geometria i Voladissos","2. Mode d'Enginyeria (Geometria vs Enfocament)","🎯 Mode Sense Biaix (Auto)","🎯 Auto-Adaptatiu per Geometria","💎 Acabat Impecable","🛡️ Ultra Resistent","🌲 Suports Quirúrgics","🌈 Purga AMS","⚖️ Balanç Ràpid","🧵 TPU Flexible","🔩 Tolerància XY / Forats:","Lliure (sense ajust)","Ajustat (+0.08mm)","Estàndard (+0.15mm)","Folgat (+0.25mm)","3. Instruccions opcionals","4. Executar optimització, 3 Escenaris i Receptes","Comprovant configuració...","⚡ Comparador de 3 Escenaris (1 clic):","📚 Biblioteca de Receptes (Predefinides i Desades)","⚡ Aplicar Recepta","Temps màx. (min, 0 = lliure)","Filament màx. (g, 0 = lliure)","🚀 Flux Complet: Motor Físic → Refinament IA","Aplica base segura i refina amb IA","🛠️ Només Motor Físic","Instantani / Offline / Basat en JSON","⚡ Només IA","Analitza amb IA abans d'aplicar","Resultat d'Optimització i Certificat d'Auditoria","✅ Perfil Actiu","⏳ Etapa 1 aplicada! La IA està analitzant la malla 3D i refinant paràmetres...","🎚️ Simulador en Viu: Economia ↔ Resistència","⚖️ Equilibri (50%)","💸 Màx. Economia (Menys temps/filament)","⚖️ Estàndard IA/Físic","🔩 Alta Resistència (+Parets/Farciment)","Tots","🔀 Només Canviats","🧠 Auditats per IA","✨ Qualitat i Costura","⚡ Velocitats i Accel.","🛡️ Estructura i Farciment","🌲 Suports i Vora","☑️ Marcar/Desmarcar Visibles","Paràmetre i Origen","Abans (Original)","Nou (Optim.)","Justificació Tècnica","💾 Desar a Biblioteca","⚡ Aplicar a configuració","↩️ Desfer","📂 Copiar Ruta (.json)","📄 Exportar Informe (.md)","🧬 Copiar Recepta (base64)","💰 Preus Professionals i Marketplaces","📋 Copiar Pressupost","⚡ Consum detectat automàticament pel model d'impressora.","💱 Moneda (ISO 4217)","📦 Peces a la Placa (còpies)","Temps (h)","Pes Filament (g)","Filament (/kg)","Consum Impressora (W)","Tarifa Energia (/kWh)","Desgast Màquina (/h)","👷 Mà d'Obra (min)","👷 Tarifa Hora (/h)","Taxa d'Error / Risc (%)","Marge de Benefici Net (%)","🏢 Nom de Botiga / Empresa","📝 Nota del Pressupost","🧲 Extres (imants, clauers, embalatge, cargols...)","+ Afegir","Canal / Marketplace","Comissions","Preu Suggerit","Benefici Net","5. Cicle tancat (diagnòstic per foto, calibratge i memòria)","Foto de la peça impresa (diagnòstic multimodal IA)","🔍 Diagnosticar foto","➕ Combinar ajustos","Torre temp. (°C)","Retracció (mm)","🧪 Aplicar calibratge al filament","Nota de l'última impressió (1-5)","5 — Perfecta","4 — Bona","3 — Acceptable","2 — Amb defectes","1 — Fallada","Defecte observat","Cap","Adhesió entre capes","Marques de suport","Temps real imprès (min, opcional — calibra l'estimador)","📈 Registrar resultat (memòria)","6. 📦 Còpia de Seguretat i Migració (SHA-256)","📤 Exportar Backup (.json)","Llest per aplicar","⚡ Aplicar a Orca","Ex: peça decorativa amb detalls fins, prioritzar sostre llis i suports fàcils.","Desar aquest perfil com a Recepta (ex: Miniatures PLA Mat)","Ex: SevenLabs 3D","Ex: Vàlid 7 dies","Ex: 74 (0 = ometre)","Cost Producció","Ud.","Filament","Energia","Màquina","Mà d'Obra","Extres","Risc","Benefici","Venda Directa"]};
 const keyIndex = window.__I18N_KEY_INDEX__ || (() => {
 const m = Object.create(null);
 for (let i = 0; i < I18N_KEYS.length; i++) m[I18N_KEYS[i]] = i;
@@ -11352,7 +10316,6 @@ const langSel = document.getElementById('langQuickSelect');
 if (langSel) {
 langSel.addEventListener('change', () => {
 window.applyUiLanguage(langSel.value);
-const _qss = document.getElementById("quickStartSummary"); if (_qss) _qss.textContent = String(langSel.value||"").toLowerCase().startsWith("pt") ? "❓ Guia Rápido — Como Aplicar os Ajustes (3 Passos)" : "❓ Quick Start — How to Apply Settings (3 Steps)";
 notifyPlugin({ type: 'save_config', ui_language: langSel.value });
 });
 }
@@ -11362,12 +10325,12 @@ const sym = (document.getElementById("filDocSymptom") || {}).value || "elephants
 notifyPlugin({ type: "run_filament_doctor", symptom: sym });
 });
 const _initL = detectInitialLang(); window.applyUiLanguage(_initL);
-const _qss0 = document.getElementById("quickStartSummary"); if (_qss0) _qss0.textContent = String(_initL||"").toLowerCase().startsWith("pt") ? "❓ Guia Rápido — Como Aplicar os Ajustes (3 Passos)" : "❓ Quick Start — How to Apply Settings (3 Steps)";
 })();
+
+(function(){const U={"en":["✨ Full Auto Mode","Reads live OrcaSlicer printer, nozzle, filament & 3D mesh automatically.","📂 Expand All","📁 Minimal View","Optional","Custom","Nozzle","alerts","⚡ Quick Intents (1-Click — combines intent + live 3D mesh analysis):","🔍 Miniature / Fine","🗿 Everyday Figure","⚙️ Mechanical Part","🛡️ Heavy Duty","🏷️ Keychain / Sign","⚡ Fast Draft","🩺 X-Ray","⚡ Apply to OrcaSlicer","Save as separate _Gemini_Ativo disk profile (unchecked = edit open profile live in memory)","❓ Quick Start — How to Apply Settings (3 Steps)","Drop a 3D model (.stl / .3mf) onto the build plate.","Click Full Auto above (Physics Engine works 100% offline — no paid AI account required).","Click Apply to OrcaSlicer — your open Process profile updates live in memory (save with disk icon or Undo to revert)."],"pt_BR":["✨ Modo Full Auto","Lê automaticamente impressora, bico, filamento e malha 3D ao vivo no OrcaSlicer.","📂 Expandir Tudo","📁 Modo Minimalista","Opcional","Personalizado","Bico","alertas","⚡ Intenções Rápidas (1 Clique — combina objetivo + análise 3D ao vivo):","🔍 Miniatura / Fino","🗿 Figura / Estátua","⚙️ Peça Mecânica","🛡️ Alta Resistência","🏷️ Chaveiro / Placa","⚡ Rascunho Rápido","🩺 Raio-X","⚡ Aplicar no OrcaSlicer","Salvar como perfil separado _Gemini_Ativo em disco (desmarcado = edita o perfil aberto ao vivo na memória)","❓ Início Rápido — Como Aplicar os Ajustes (3 Passos)","Arraste um modelo 3D (.stl / .3mf) para a mesa de impressão.","Clique em Full Auto acima (o Motor Físico funciona 100% offline — não exige conta paga de IA).","Clique em Aplicar no OrcaSlicer — seu perfil de Processo aberto atualiza ao vivo na memória (salve no disquete ou clique em Desfazer)."],"es":["✨ Modo Full Auto","Lee automáticamente impresora, boquilla, filamento y malla 3D en vivo en OrcaSlicer.","📂 Expandir Todo","📁 Vista Minimalista","Opcional","Personalizado","Boquilla","alertas","⚡ Intenciones Rápidas (1 Clic — combina objetivo + análisis 3D en vivo):","🔍 Miniatura / Fino","🗿 Figura Diaria","⚙️ Pieza Mecánica","🛡️ Uso Pesado","🏷️ Llavero / Letrero","⚡ Borrador Rápido","🩺 Rayos X","⚡ Aplicar en OrcaSlicer","Guardar como perfil separado _Gemini_Ativo en disco (sin marcar = edita el perfil abierto en memoria)","❓ Inicio Rápido — Cómo Aplicar los Ajustes (3 Pasos)","Arrastra un modelo 3D (.stl / .3mf) a la cama de impresión.","Haz clic en Full Auto arriba (el Motor Físico funciona 100% sin conexión — sin cuenta de IA de pago).","Haz clic en Aplicar en OrcaSlicer — tu perfil de Proceso abierto se actualiza en memoria (guarda con el icono de disco o Deshacer)."],"fr":["✨ Mode Full Auto","Lit automatiquement imprimante, buse, filament et maillage 3D en direct.","📂 Tout développer","📁 Vue minimaliste","Optionnel","Personnalisé","Buse","alertes","⚡ Intentions rapides (1 clic — combine objectif + analyse 3D en direct) :","🔍 Miniature / Fin","🗿 Figurine","⚙️ Pièce mécanique","🛡️ Haute résistance","🏷️ Porte-clés / Plaque","⚡ Brouillon rapide","🩺 Rayon X","⚡ Appliquer à OrcaSlicer","Enregistrer comme profil séparé _Gemini_Ativo sur disque (décoché = modifie le profil ouvert en mémoire)","❓ Démarrage rapide — Appliquer les réglages (3 étapes)","Déposez un modèle 3D (.stl / .3mf) sur le plateau.","Cliquez sur Full Auto ci-dessus (le moteur physique fonctionne 100% hors ligne — aucun compte IA payant requis).","Cliquez sur Appliquer à OrcaSlicer — votre profil ouvert est mis à jour en mémoire (enregistrez ou cliquez sur Annuler)."],"de":["✨ Full-Auto-Modus","Liest Drucker, Düse, Filament & 3D-Mesh live aus OrcaSlicer.","📂 Alle öffnen","📁 Minimal-Ansicht","Optional","Benutzerdefiniert","Düse","Hinweise","⚡ Schnell-Modi (1 Klick — Ziel + Live-3D-Mesh-Analyse):","🔍 Miniatur / Fein","🗿 Alltagsfigur","⚙️ Mechanikteil","🛡️ Schwerlast","🏷️ Anhänger / Schild","⚡ Schnellentwurf","🩺 Röntgen","⚡ In OrcaSlicer anwenden","Als separates _Gemini_Ativo-Profil auf Festplatte speichern (deaktiviert = offenes Profil live im Speicher bearbeiten)","❓ Schnellstart — Einstellungen anwenden (3 Schritte)","Ziehe ein 3D-Modell (.stl / .3mf) auf die Druckplatte.","Klicke oben auf Full Auto (Physik-Engine läuft 100% offline — kein kostenpflichtiges KI-Konto nötig).","Klicke auf In OrcaSlicer anwenden — dein offenes Prozessprofil wird live im Speicher aktualisiert (oder Rückgängig)."],"it":["✨ Modalità Full Auto","Legge automaticamente stampante, ugello, filamento e mesh 3D dal vivo.","📂 Espandi Tutto","📁 Vista Minimale","Opzionale","Personalizzato","Ugello","avvisi","⚡ Intenti Rapidi (1 Clic — combina obiettivo + analisi mesh 3D dal vivo):","🔍 Miniatura / Fine","🗿 Statuetta","⚙️ Parte Meccanica","🛡️ Alta Resistenza","🏷️ Portachiavi / Targa","⚡ Bozza Veloce","🩺 Raggi X","⚡ Applica a OrcaSlicer","Salva come profilo separato _Gemini_Ativo su disco (deselezionato = modifica il profilo aperto in memoria)","❓ Avvio Rapido — Come Applicare le Impostazioni (3 Passi)","Trascina un modello 3D (.stl / .3mf) sul piatto di stampa.","Clicca Full Auto sopra (il Motore Fisico funziona 100% offline — nessun account IA a pagamento richiesto).","Clicca Applica a OrcaSlicer — il profilo di Processo aperto si aggiorna dal vivo in memoria (salva o Annulla)."],"zh_CN":["✨ 全自动模式","自动实时读取 OrcaSlicer 打印机、喷嘴、耗材和 3D 网格。","📂 展开全部","📁 极简视图","可选","自定义","喷嘴","条提示","⚡ 快速意图（一键结合目标 + 实时 3D 网格分析）：","🔍 微缩/精细","🗿 日常手办","⚙️ 机械结构件","🛡️ 高强度耐用","🏷️ 钥匙扣/铭牌","⚡ 快速草稿","🩺 透视诊断","⚡ 应用到 OrcaSlicer","另存为独立的 _Gemini_Ativo 磁盘配置（不勾选 = 直接在内存中实时修改当前配置）","❓ 快速开始 — 3 步应用优化参数","将 3D 模型（.stl / .3mf）拖入打印平台。","点击上方全自动按钮（物理引擎 100% 离线运行，无需付费 AI 账号）。","点击应用到 OrcaSlicer，当前工艺配置会直接在内存中实时更新（可点击磁盘图标保存或撤销）。"],"zh_TW":["✨ 全自動模式","自動即時讀取 OrcaSlicer 印表機、噴嘴、耗材與 3D 網格。","📂 展開全部","📁 極簡檢視","選填","自訂","噴嘴","則提醒","⚡ 快速意圖（一鍵結合目標 + 即時 3D 網格分析）：","🔍 微縮/精細","🗿 日常模型","⚙️ 機械零件","🛡️ 高強度耐用","🏷️ 鑰匙圈/銘牌","⚡ 快速草稿","🩺 透視診斷","⚡ 套用到 OrcaSlicer","另存為獨立的 _Gemini_Ativo 磁碟設定檔（不勾選 = 直接在記憶體中即時編輯目前設定檔）","❓ 快速開始 — 3 步驟套用設定","將 3D 模型（.stl / .3mf）拖曳至列印平台。","點擊上方全自動按鈕（物理引擎 100% 離線運作，無需付費 AI 帳號）。","點擊套用到 OrcaSlicer，目前開啟的製程設定檔會直接在記憶體中即時更新（可儲存或復原）。"],"ja":["✨ フルオートモード","OrcaSlicerのプリンター・ノズル・フィラメント・3Dメッシュを自動読取。","📂 すべて展開","📁 ミニマル表示","任意","カスタム","ノズル","件の注意","⚡ クイック目的（ワンクリック — 目的＋リアルタイム3Dメッシュ解析）：","🔍 ミニチュア・精細","🗿 フィギュア","⚙️ 機構・機械部品","🛡️ 高強度・耐久","🏷️ キーホルダー・プレート","⚡ 高速ドラフト","🩺 プロファイル診断","⚡ OrcaSlicer に適用","別の _Gemini_Ativo ディスクプロファイルとして保存（オフ = 開いているプロファイルをメモリ上で直接更新）","❓ クイックスタート — 設定の適用手順（3ステップ）","3Dモデル（.stl / .3mf）をビルドプレートに配置します。","上のフルオートをクリック（物理エンジンは100%オフライン動作・有料AI不要）。","OrcaSlicer に適用をクリックすると現在のプロセス設定がメモリ上で即時更新されます（保存または元に戻す可能）。"],"ko":["✨ 풀 오토 모드","OrcaSlicer 프린터, 노즐, 필라멘트 및 3D 메시를 실시간 자동 인식합니다.","📂 모두 펼치기","📁 미니멀 보기","선택","사용자 지정","노즐","건 알림","⚡ 빠른 의도 (원클릭 — 목적 + 실시간 3D 메시 분석):","🔍 미니어처 / 정밀","🗿 일반 피규어","⚙️ 기계 부품","🛡️ 고강도 내구","🏷️ 키링 / 명판","⚡ 빠른 초안","🩺 프로파일 X-Ray","⚡ OrcaSlicer에 적용","별도 _Gemini_Ativo 디스크 프로파일로 저장 (해제 = 열린 프로파일을 메모리에서 실시간 수정)","❓ 빠른 시작 — 설정 적용 방법 (3단계)","3D 모델(.stl / .3mf)을 빌드 플레이트에 올리세요.","위의 풀 오토를 클릭하세요 (물리 엔진은 100% 오프라인 작동, 유료 AI 계정 불필요).","OrcaSlicer에 적용을 클릭하면 열린 프로세스 프로파일이 메모리에서 즉시 업데이트됩니다 (저장 또는 실행 취소 가능)."],"ru":["✨ Полный Авто-режим","Автоматически читает принтер, сопло, филамент и 3D-сетку из OrcaSlicer.","📂 Развернуть всё","📁 Минимализм","Опционально","Настроено","Сопло","предупр.","⚡ Быстрые цели (1 клик — цель + анализ 3D-сетки):","🔍 Миниатюра / Детали","🗿 Фигурка","⚙️ Механика","🛡️ Повышенная прочность","🏷️ Брелок / Табличка","⚡ Быстрый черновик","🩺 Рентген","⚡ Применить в OrcaSlicer","Сохранить как отдельный профиль _Gemini_Ativo (выкл. = изменить открытый профиль в памяти)","❓ Быстрый старт — как применить настройки (3 шага)","Перетащите 3D-модель (.stl / .3mf) на стол.","Нажмите Полный Авто выше (физический движок работает 100% офлайн — платный ИИ не нужен).","Нажмите Применить в OrcaSlicer — открытый профиль процесса обновится в памяти (сохраните или Отменить)."],"pl":["✨ Tryb Full Auto","Automatycznie odczytuje drukarkę, dyszę, filament i siatkę 3D z OrcaSlicer.","📂 Rozwiń wszystko","📁 Widok minimalny","Opcjonalne","Własne","Dysza","alerty","⚡ Szybkie cele (1 kliknięcie — cel + analiza siatki 3D):","🔍 Miniatura / Detale","🗿 Figurka","⚙️ Część mechaniczna","🛡️ Wysoka wytrzymałość","🏷️ Brelok / Tabliczka","⚡ Szybki szkic","🩺 Rentgen","⚡ Zastosuj w OrcaSlicer","Zapisz jako osobny profil _Gemini_Ativo na dysku (odznaczone = edytuj otwarty profil w pamięci)","❓ Szybki start — jak zastosować ustawienia (3 kroki)","Upuść model 3D (.stl / .3mf) na stół roboczy.","Kliknij Full Auto powyżej (silnik fizyczny działa w 100% offline — bez płatnego konta AI).","Kliknij Zastosuj w OrcaSlicer — otwarty profil procesu zaktualizuje się w pamięci (zapisz lub Cofnij)."],"cs":["✨ Režim Full Auto","Automaticky čte tiskárnu, trysku, filament a 3D síť z OrcaSlicer.","📂 Rozbalit vše","📁 Minimalisticky","Volitelné","Vlastní","Tryska","upozornění","⚡ Rychlé záměry (1 kliknutí — cíl + živá 3D analýza):","🔍 Miniatura / Detaily","🗿 Figurka","⚙️ Mechanický díl","🛡️ Vysoká pevnost","🏷️ Klíčenka / Štítek","⚡ Rychlý náhled","🩺 Rentgen","⚡ Použít v OrcaSlicer","Uložit jako samostatný profil _Gemini_Ativo na disk (nezaškrtnuto = upraví otevřený profil v paměti)","❓ Rychlý start — jak použít nastavení (3 kroky)","Přetáhněte 3D model (.stl / .3mf) na tiskovou podložku.","Klikněte na Full Auto výše (fyzikální engine funguje 100% offline — bez placeného AI účtu).","Klikněte na Použít v OrcaSlicer — otevřený profil procesu se aktualizuje v paměti (uložte nebo Zpět)."],"nl":["✨ Full Auto-modus","Leest automatisch printer, nozzle, filament & 3D-mesh live uit OrcaSlicer.","📂 Alles uitklappen","📁 Minimale weergave","Optioneel","Aangepast","Nozzle","meldingen","⚡ Snelle doelen (1 klik — doel + live 3D-mesh-analyse):","🔍 Miniatuur / Fijn","🗿 Figuur","⚙️ Mechanisch deel","🛡️ Extra sterk","🏷️ Sleutelhanger / Bord","⚡ Snelle proef","🩺 Röntgen","⚡ Toepassen in OrcaSlicer","Opslaan als apart _Gemini_Ativo-profiel op schijf (uit = bewerk open profiel live in geheugen)","❓ Snelstart — instellingen toepassen (3 stappen)","Sleep een 3D-model (.stl / .3mf) naar het bouwplatform.","Klik hierboven op Full Auto (fysica-engine werkt 100% offline — geen betaald AI-account nodig).","Klik op Toepassen in OrcaSlicer — je open procesprofiel wordt live in geheugen bijgewerkt (opslaan of Ongedaan maken)."],"tr":["✨ Tam Otomatik Mod","OrcaSlicer yazıcı, nozul, filament ve 3D ağı canlı olarak otomatik okur.","📂 Tümünü Aç","📁 Minimal Görünüm","İsteğe bağlı","Özel","Nozul","uyarı","⚡ Hızlı Hedefler (Tek Tık — hedef + canlı 3D ağ analizi):","🔍 Minyatür / İnce","🗿 Figür","⚙️ Mekanik Parça","🛡️ Ağır Hizmet","🏷️ Anahtarlık / Tabela","⚡ Hızlı Taslak","🩺 Röntgen","⚡ OrcaSlicer'a Uygula","Ayrı _Gemini_Ativo disk profili olarak kaydet (işaretsiz = açık profili bellekte canlı düzenler)","❓ Hızlı Başlangıç — Ayarları Uygulama (3 Adım)","Bir 3D modeli (.stl / .3mf) baskı tablasına bırakın.","Yukarıdaki Tam Otomatik'e tıklayın (Fizik Motoru %100 çevrimdışı çalışır — ücretli AI gerekmez).","OrcaSlicer'a Uygula'ya tıklayın — açık İşlem profiliniz bellekte canlı güncellenir (kaydedin veya Geri Al)."],"hu":["✨ Full Auto mód","Automatikusan olvassa a nyomtatót, fúvókát, filamentet és 3D modellt.","📂 Összes kinyitása","📁 Minimál nézet","Opcionális","Egyéni","Fúvóka","figyelmeztetés","⚡ Gyors célok (1 kattintás — cél + élő 3D hálóelemzés):","🔍 Miniatűr / Finom","🗿 Figura","⚙️ Mechanikus alkatrész","🛡️ Nagy teherbírás","🏷️ Kulcstartó / Tábla","⚡ Gyors vázlat","🩺 Röntgen","⚡ Alkalmazás az OrcaSlicerben","Mentés külön _Gemini_Ativo lemezprofilként (nincs bejelölve = megnyitott profil élő módosítása)","❓ Gyors útmutató — Beállítások alkalmazása (3 lépés)","Húzz egy 3D modellt (.stl / .3mf) a tárgyasztalra.","Kattints fent a Full Auto gombra (a Fizikai Motor 100% offline működik — fizetős AI nélkül).","Kattints az Alkalmazás gombra — a megnyitott profil élőben frissül a memóriában (mentés vagy Visszavonás)."],"uk":["✨ Повний Авто-режим","Автоматично зчитує принтер, сопло, філамент і 3D-сітку з OrcaSlicer.","📂 Розгорнути все","📁 Мінімалізм","Опціонально","Налаштовано","Сопло","попередж.","⚡ Швидкі цілі (1 клік — мета + аналіз 3D-сітки):","🔍 Мініатюра / Деталі","🗿 Фігурка","⚙️ Механіка","🛡️ Підвищена міцність","🏷️ Брелок / Табличка","⚡ Швидка чернетка","🩺 Рентген","⚡ Застосувати в OrcaSlicer","Зберегти як окремий профіль _Gemini_Ativo (вимкн. = змінити відкритий профіль у пам'яті)","❓ Швидкий старт — як застосувати налаштування (3 кроки)","Перетягніть 3D-модель (.stl / .3mf) на стіл.","Натисніть Повний Авто вище (фізичний рушій працює 100% офлайн — платний ШІ не потрібен).","Натисніть Застосувати в OrcaSlicer — відкритий профіль оновиться в пам'яті (збережіть або Скасувати)."],"sv":["✨ Full Auto-läge","Läser automatiskt skrivare, munstycke, filament och 3D-mesh live.","📂 Öppna alla","📁 Minimal vy","Valfritt","Anpassad","Munstycke","varningar","⚡ Snabbval (1 klick — mål + live 3D-meshanalys):","🔍 Miniatyr / Fin","🗿 Figur","⚙️ Mekanisk del","🛡️ Extra stark","🏷️ Nyckelring / Skylt","⚡ Snabbutkast","🩺 Röntgen","⚡ Tillämpa i OrcaSlicer","Spara som separat _Gemini_Ativo-profil på disk (avmarkerad = ändra öppen profil live i minnet)","❓ Snabbstart — så tillämpar du inställningar (3 steg)","Släpp en 3D-modell (.stl / .3mf) på byggplattan.","Klicka på Full Auto ovan (fysikmotorn fungerar 100% offline — inget betalt AI-konto krävs).","Klicka på Tillämpa i OrcaSlicer — din öppna processprofil uppdateras live i minnet (spara eller Ångra)."],"ro":["✨ Mod Full Auto","Citește automat imprimanta, duza, filamentul și mesh-ul 3D live.","📂 Extinde tot","📁 Vizualizare minimă","Opțional","Personalizat","Duză","alerte","⚡ Intenții rapide (1 clic — scop + analiză 3D live):","🔍 Miniatură / Fin","🗿 Figurină","⚙️ Piesă mecanică","🛡️ Rezistență mare","🏷️ Breloc / Plăcuță","⚡ Schiță rapidă","🩺 Raze X","⚡ Aplică în OrcaSlicer","Salvează ca profil separat _Gemini_Ativo pe disc (nebifat = editează profilul deschis live în memorie)","❓ Ghid rapid — cum aplici setările (3 pași)","Trage un model 3D (.stl / .3mf) pe masa de imprimare.","Apasă Full Auto mai sus (Motorul Fizic merge 100% offline — fără cont AI plătit).","Apasă Aplică în OrcaSlicer — profilul de proces deschis se actualizează live în memorie (salvează sau Anulează)."],"vi":["✨ Chế độ Full Auto","Tự động đọc máy in, đầu phun, sợi nhựa & lưới 3D trực tiếp từ OrcaSlicer.","📂 Mở rộng tất cả","📁 Chế độ tối giản","Tùy chọn","Tùy chỉnh","Đầu phun","cảnh báo","⚡ Mục tiêu nhanh (1 nhấp — kết hợp mục tiêu + phân tích lưới 3D):","🔍 Mô hình nhỏ / Mịn","🗿 Tượng / Hình mẫu","⚙️ Chi tiết cơ khí","🛡️ Chịu lực cao","🏷️ Móc khóa / Biển tên","⚡ In nháp nhanh","🩺 Chẩn đoán X-Ray","⚡ Áp dụng vào OrcaSlicer","Lưu thành hồ sơ _Gemini_Ativo riêng trên đĩa (bỏ chọn = sửa trực tiếp hồ sơ đang mở trong bộ nhớ)","❓ Bắt đầu nhanh — Áp dụng cài đặt (3 bước)","Kéo mô hình 3D (.stl / .3mf) vào bàn in.","Nhấn Full Auto ở trên (Bộ máy Vật lý chạy 100% ngoại tuyến — không cần tài khoản AI trả phí).","Nhấn Áp dụng vào OrcaSlicer — hồ sơ Quy trình đang mở sẽ cập nhật ngay trong bộ nhớ (lưu hoặc Hoàn tác)."],"th":["✨ โหมด Full Auto","อ่านข้อมูลเครื่องพิมพ์ หัวฉีด เส้นพลาสติก และโมเดล 3D จาก OrcaSlicer อัตโนมัติ","📂 ขยายทั้งหมด","📁 มุมมองมินิมอล","ไม่บังคับ","กำหนดเอง","หัวฉีด","แจ้งเตือน","⚡ เป้าหมายด่วน (คลิกเดียว — ผสานเป้าหมาย + วิเคราะห์ 3D แบบสด):","🔍 โมเดลจิ๋ว / ละเอียด","🗿 ฟิกเกอร์ทั่วไป","⚙️ ชิ้นส่วนกลไก","🛡️ แข็งแรงพิเศษ","🏷️ พวงกุญแจ / ป้าย","⚡ พิมพ์ร่างเร็ว","🩺 เอกซเรย์โปรไฟล์","⚡ ใช้ค่ากับ OrcaSlicer","บันทึกเป็นโปรไฟล์ _Gemini_Ativo แยกบนดิสก์ (ไม่ติ๊ก = แก้ไขโปรไฟล์ที่เปิดอยู่ในหน่วยความจำทันที)","❓ เริ่มต้นอย่างรวดเร็ว — วิธีใช้ค่าที่ปรับ (3 ขั้นตอน)","วางโมเดล 3D (.stl / .3mf) ลงบนแผ่นพิมพ์","คลิก Full Auto ด้านบน (เอนจินฟิสิกส์ทำงานออฟไลน์ 100% ไม่ต้องใช้บัญชี AI แบบเสียเงิน)","คลิก ใช้ค่ากับ OrcaSlicer โปรไฟล์ที่เปิดอยู่จะอัปเดตทันทีในหน่วยความจำ (บันทึกหรือกดเลิกทำได้)"],"id":["✨ Mode Full Auto","Membaca printer, nozzle, filamen & mesh 3D OrcaSlicer secara otomatis.","📂 Buka Semua","📁 Tampilan Minimal","Opsional","Kustom","Nozzle","peringatan","⚡ Tujuan Cepat (1 Klik — gabungkan tujuan + analisis mesh 3D langsung):","🔍 Miniatur / Halus","🗿 Figur Harian","⚙️ Bagian Mekanis","🛡️ Tugas Berat","🏷️ Gantungan / Plakat","⚡ Draf Cepat","🩺 X-Ray Profil","⚡ Terapkan ke OrcaSlicer","Simpan sebagai profil disk _Gemini_Ativo terpisah (tidak dicentang = ubah profil terbuka langsung di memori)","❓ Mulai Cepat — Cara Menerapkan Pengaturan (3 Langkah)","Seret model 3D (.stl / .3mf) ke pelat cetak.","Klik Full Auto di atas (Mesin Fisika berjalan 100% offline — tanpa akun AI berbayar).","Klik Terapkan ke OrcaSlicer — profil Proses terbuka diperbarui langsung di memori (simpan atau Urungkan)."],"ca":["✨ Mode Full Auto","Llegeix automàticament impressora, broquet, filament i malla 3D en directe.","📂 Expandeix tot","📁 Vista minimalista","Opcional","Personalitzat","Broquet","alertes","⚡ Intencions ràpides (1 clic — combina objectiu + anàlisi 3D en directe):","🔍 Miniatura / Fi","🗿 Figura","⚙️ Peça mecànica","🛡️ Alta resistència","🏷️ Clauer / Placa","⚡ Esborrany ràpid","🩺 Raigs X","⚡ Aplica a OrcaSlicer","Desa com a perfil separat _Gemini_Ativo al disc (desmarcat = edita el perfil obert en memòria)","❓ Inici ràpid — Com aplicar els ajustos (3 passos)","Arrossega un model 3D (.stl / .3mf) a la base d'impressió.","Fes clic a Full Auto a dalt (el Motor Físic funciona 100% fora de línia — sense compte d'IA de pagament).","Fes clic a Aplica a OrcaSlicer — el perfil de Procés obert s'actualitza en memòria (desa o Desfés)."]};const gL=()=>{const l=window.__ACTIVE_UI_LANG__||"en";return U[l]||(l.startsWith("pt")?U.pt_BR:U.en);};const T=i=>gL()[i]||U.en[i]||"";const ids=["accDiagnostics","accEngineering","accPromptRecipes"],accs=()=>ids.map(i=>document.getElementById(i)).filter(Boolean);const syncT=()=>{const b=document.getElementById("btnToggleAllSections");if(b)b.textContent=accs().some(d=>!d.open)?T(2):T(3);};const syncP=()=>{const b=document.getElementById("accPromptBadge");if(!b)return;const on=Boolean((document.getElementById("customPrompt")?.value||"").trim()||(parseFloat(document.getElementById("budgetMinutes")?.value||"0")||0)>0||(parseFloat(document.getElementById("budgetGrams")?.value||"0")||0)>0);b.textContent=on?("✍️ "+T(5)):T(4);b.className="ux-acc-badge"+(on?" ok":"");};const syncM=()=>{const b=document.getElementById("accModeBadge");if(!b)return;const ps=Array.from(document.querySelectorAll(".mode-pill.active:not(.param-filter-pill)"));const t=ps.length?ps.map(p=>(p.textContent||"").trim()).join(" · "):"Auto";b.textContent=t.length>28?t.slice(0,26)+"…":t;b.className="ux-acc-badge ok";};const setTxt=(id,v)=>{const el=document.getElementById(id);if(el)el.textContent=v;};const applyL=()=>{setTxt("uxHeroTitle",T(0));setTxt("uxHeroSub",T(1));setTxt("quickIntentsLabel",T(8));["miniature","figure","mechanical","heavyduty","keychain","fast"].forEach((k,idx)=>{const el=document.querySelector('.quick-intent-btn[data-intent="'+k+'"]');if(el)el.textContent=T(9+idx);});setTxt("btnProfileXray",T(15));setTxt("btnApplyPreset",T(16));setTxt("lblForceActiveFile",T(17));setTxt("quickStartSummary",T(18));setTxt("qsStep1",T(19));setTxt("qsStep2",T(20));setTxt("qsStep3",T(21));syncT();syncP();if(window.__LAST_UX_DATA__)window.updateMinimalUxHero(window.__LAST_UX_DATA__);};window.updateMinimalUxHero=d=>{window.__LAST_UX_DATA__=d;try{const pr=(d&&d.printer)||{},kn=(d&&d.kinematics)||{},fl=(d&&d.filament)||{},au=(d&&d.audit)||{};const nv=parseFloat(kn.nozzle_diameter||pr.nozzle_diameter||0.4)||0.4,np=document.getElementById("heroNozzlePill");if(np)np.textContent="Ø "+nv.toFixed(2)+" mm "+T(6);const pp=document.getElementById("heroPrinterPill");if(pp){const n=pr.preset_name||document.getElementById("telePrinter")?.textContent||"--";pp.textContent="🖨️ "+(n.length>28?n.slice(0,26)+"…":n);}const fp=document.getElementById("heroFilamentPill");if(fp){const f=(fl.all_filaments&&fl.all_filaments.length)?fl.all_filaments.join("+"):(fl.filament_type||fl.preset_name||"PLA");fp.textContent="🧵 "+(f.length>22?f.slice(0,20)+"…":f);}const gp=document.getElementById("heroGeomPill");if(gp){const g=document.getElementById("teleGeom")?.textContent||"--";gp.textContent="📐 "+(g.length>30?g.slice(0,28)+"…":g);}const sc=document.getElementById("iqsScore")?.textContent||"--",w=(au&&Array.isArray(au.warnings))?au.warnings.length:0,lb="IQS "+sc+(w>0?(" · ⚠️ "+w+" "+T(7)):"");const ip=document.getElementById("heroIqsPill"),db=document.getElementById("accDiagBadge");if(ip){ip.textContent=lb;ip.className="ux-pill iqs"+(w>0?"":" nozzle");}if(db){db.textContent=lb;db.className="ux-acc-badge "+(w>0?"warn":"ok");}}catch(e){}};const tb=document.getElementById("btnToggleAllSections");if(tb)tb.addEventListener("click",()=>{const as=accs(),op=as.some(d=>!d.open);as.forEach(d=>d.open=op);try{localStorage.setItem("orca_ai_ux_expanded",op?"1":"0");}catch(e){}syncT();});try{if(localStorage.getItem("orca_ai_ux_expanded")==="1")accs().forEach(d=>d.open=true);}catch(e){}accs().forEach(d=>d.addEventListener("toggle",syncT));const ip=document.getElementById("heroIqsPill");if(ip)ip.addEventListener("click",()=>{const d=document.getElementById("accDiagnostics");if(d){d.open=true;d.scrollIntoView({behavior:"smooth",block:"nearest"});syncT();}});["customPrompt","budgetMinutes","budgetGrams"].forEach(i=>{const el=document.getElementById(i);if(el)el.addEventListener("input",syncP);});document.addEventListener("click",ev=>{if(ev.target&&(ev.target.closest(".mode-pill")||ev.target.closest(".quick-intent-btn")||ev.target.id==="btnSelectCombo"))setTimeout(syncM,30);});const oL=window.applyUiLanguage;if(typeof oL==="function")window.applyUiLanguage=r=>{const x=oL(r);applyL();syncM();return x;};applyL();syncM();})();
 </script>
 </body>
 </html>"""
-
 class MulticolorPurgeOptimizer:
   @staticmethod
   def analyze(active_filaments: List[Dict[str, Any]], proc: Dict[str, Any], geom: Dict[str, Any], estimate: Dict[str, Any]) -> Dict[str, Any]:
@@ -11404,7 +10367,6 @@ class MulticolorPurgeOptimizer:
       "recommendations": recs,
       "fix_params": fix_params,
     }
-
 class FilamentDoctorEngine:
   @staticmethod
   def prescribe(symptom: str, fil: Dict[str, Any], proc: Dict[str, Any]) -> Dict[str, Any]:
@@ -11450,7 +10412,6 @@ class FilamentDoctorEngine:
       "params": {"elefant_foot_compensation": 0.18, "initial_layer_speed": 25, "initial_layer_acceleration": 500},
       "filament_params": {},
     }
-
 class MixedPlateAdvisor:
   @staticmethod
   def build_plan(per_object: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
@@ -11482,7 +10443,6 @@ class MixedPlateAdvisor:
         "support": need_sup,
       })
     return plan
-
 def compute_real_gcode_diff(before: Optional[Dict[str, Any]], after: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
   if not isinstance(before, dict) or not isinstance(after, dict):
     return None
@@ -11505,7 +10465,6 @@ def compute_real_gcode_diff(before: Optional[Dict[str, Any]], after: Optional[Di
     "before_g": round(b_g, 1), "after_g": round(a_g, 1), "delta_g": d_g,
     "before_flow": round(b_flow, 1), "after_flow": round(a_flow, 1),
   }
-
 def probe_local_ai_models(base_url: str, api_key: str = "") -> Dict[str, Any]:
   models_url = GeminiOptimizerEngine._normalize_openai_endpoint(str(base_url or CUSTOM_OPENAI_API_URL), "models")
   hdrs = {"Accept": "application/json"}
@@ -11523,7 +10482,6 @@ def probe_local_ai_models(base_url: str, api_key: str = "") -> Dict[str, Any]:
     return {"ok": True, "url": models_url, "models": models[:25]}
   except Exception as exc:
     return {"ok": False, "url": models_url, "models": [], "error": str(exc)}
-
 class OptimizerUIController:
   _dock_panel_handle: Any = None
   _last_process_snapshot: Dict[str, Any] = {}
@@ -11563,10 +10521,8 @@ class OptimizerUIController:
   _completed_jobs: List[Dict[str, Any]] = []
   _active_job_status: str = ""
   _msg_counter: int = 0
-
   @classmethod
   def notify_lifecycle_event(cls, event: Any, ctx: Any = None) -> None:
-    """PERF-v1.1.3: Handler ultrarrápido (<0.05ms) e thread-safe para on_lifecycle_event do OrcaSlicer 2.5."""
     try:
       ev_name = str(event or "")
       cls._last_lifecycle_event = ev_name
@@ -11576,7 +10532,6 @@ class OptimizerUIController:
         _printer_json_cache.clear()
     except Exception:
       cls._lifecycle_dirty = True
-
   @classmethod
   def parse_and_record_sliced_gcode(
     cls,
@@ -11586,7 +10541,6 @@ class OptimizerUIController:
     min_layer_time_alert_s: float = 5.0,
     max_retractions_per_10mm_alert: int = 30,
   ) -> Optional[Dict[str, Any]]:
-    """PERF-v1.1.3: Extrai tempo real e gramas do G-code no passo psGCodePostProcess e calibra o PrintEstimator."""
     if not gcode_path or not os.path.isfile(gcode_path):
       return None
     try:
@@ -11598,7 +10552,6 @@ class OptimizerUIController:
           gf.seek(max(0, fsize - 196608))
           tail_bytes = gf.read(196608)
       chunk_text = head_bytes.decode("utf-8", errors="ignore") + "\n" + tail_bytes.decode("utf-8", errors="ignore")
-
       sliced_minutes = 0.0
       m_time = re.search(r";\s*estimated printing time \(normal mode\)\s*=\s*([^\r\n]+)", chunk_text, flags=re.IGNORECASE)
       if not m_time:
@@ -11617,7 +10570,6 @@ class OptimizerUIController:
         )
         if total_sec > 0:
           sliced_minutes = round(total_sec / 60.0, 1)
-
       sliced_grams = 0.0
       m_grams = re.search(r";\s*total filament used \[g\]\s*=\s*([^\r\n]+)", chunk_text, flags=re.IGNORECASE)
       if not m_grams:
@@ -11625,31 +10577,25 @@ class OptimizerUIController:
       if m_grams:
         parts_g = [safe_float(x.strip(), 0.0) for x in re.split(r"[,;]", m_grams.group(1)) if x.strip()]
         sliced_grams = round(sum(parts_g), 1)
-
       sliced_layers = 0
       m_layers = re.search(r";\s*total layers count\s*=\s*(\d+)", chunk_text, flags=re.IGNORECASE)
       if m_layers:
         sliced_layers = int(m_layers.group(1))
-
       sliced_first_layer_str = ""
       m_fl = re.search(r";\s*estimated first layer printing time \(normal mode\)\s*=\s*([^\r\n]+)", chunk_text, flags=re.IGNORECASE)
       if m_fl:
         sliced_first_layer_str = m_fl.group(1).strip()
-
       if sliced_minutes <= 0 and sliced_grams <= 0:
         return None
-
       prn_name = str((cls._last_printer_snapshot or {}).get("preset_name", "")).strip()
       est_minutes = safe_float((cls._last_estimate or {}).get("minutes"), 0.0)
       new_factor = None
       if auto_calibrate_time and prn_name and sliced_minutes > 1.0 and est_minutes > 1.0:
         new_factor = BenchMemory.record_time_factor(prn_name, sliced_minutes, est_minutes)
-
       price_kg = safe_float(SharedConfigStore._memory_cache.get("filament_price_kg_brl", 100.0), 100.0)
       kwh_price = safe_float(SharedConfigStore._memory_cache.get("energy_kwh_brl", ENERGY_KWH_PRICE_BRL), ENERGY_KWH_PRICE_BRL)
       prn_kw = safe_float(SharedConfigStore._memory_cache.get("printer_power_w", 150.0), 150.0) / 1000.0
       real_cost_brl = round((sliced_grams * (price_kg / 1000.0)) + ((sliced_minutes / 60.0) * prn_kw * kwh_price), 2)
-
       try:
         gcode_audit = (
           GCodePhysicsAuditor.audit_gcode(
@@ -11678,23 +10624,19 @@ class OptimizerUIController:
       cls._last_sliced_telemetry = telemetry
       cls._last_gcode_diff = compute_real_gcode_diff(cls._pre_opt_sliced_telemetry, telemetry)
       cls._enqueue_completed_job({"job_kind": "post_slice_telemetry", "telemetry": telemetry, "gcode_diff": cls._last_gcode_diff})
-      # Worker-thread safe: UI update is delivered via _enqueue_completed_job (never call orca.host.ui.* on slicing thread).
       return telemetry
     except Exception:
       return None
-
   @classmethod
   def _next_msg_id(cls) -> str:
     with cls._queue_lock:
       cls._msg_counter += 1
       return f"m_{int(time.time() * 1000)}_{cls._msg_counter}"
-
   @classmethod
   def _enqueue_completed_job(cls, job: Dict[str, Any]) -> None:
     with cls._queue_lock:
       cls._completed_jobs.append(job)
       cls._active_job_status = ""
-
   @classmethod
   def _drain_completed_jobs_on_main_thread(cls, post_fn: Callable[[Dict[str, Any]], None]) -> bool:
     with cls._queue_lock:
@@ -11780,7 +10722,6 @@ class OptimizerUIController:
           "selection_name": selection_name,
         })
     return True
-
   @classmethod
   def compute_fast_live_signature(cls) -> str:
     if not orca or not hasattr(orca, "host"):
@@ -11825,7 +10766,6 @@ class OptimizerUIController:
       return f"{prn_name}|{proc_name}|{','.join(fil_names)}|{';'.join(obj_sigs)}"
     except Exception:
       return ""
-
   @classmethod
   def capture_snapshots(cls, progress: Optional[Callable[[str], None]] = None):
     geom = SlicerDataExtractor.extract_geometry_snapshot(progress=progress)
@@ -11898,13 +10838,11 @@ class OptimizerUIController:
     cls._last_filament_type = str(fil.get("filament_type", "PLA"))
     cls._last_live_signature = cls.compute_fast_live_signature()
     return geom, proc, prn, fil, kin, audit
-
   @classmethod
   def _geometry_for_ui(cls, geom: Dict[str, Any]) -> Dict[str, Any]:
     ui = dict(geom)
     ui["objects"] = [{k: v for k, v in o.items() if k != "normal_samples"} for o in (geom.get("objects") or [])]
     return ui
-
   @classmethod
   def _collect_active_filaments_summary(cls) -> List[Dict[str, Any]]:
     out: List[Dict[str, Any]] = []
@@ -11928,7 +10866,6 @@ class OptimizerUIController:
     except Exception:
       pass
     return out
-
   @classmethod
   def _state_dict(cls, cfg: Dict[str, Any], geom, proc, prn, fil, kin, audit) -> Dict[str, Any]:
     active_prov = SharedConfigStore.get_active_provider(cfg)
@@ -12001,19 +10938,16 @@ class OptimizerUIController:
       "memory_summary": OutcomeMemory.summary_for(cls._last_filament_type, safe_proc, str(safe_prn.get("preset_name", ""))),
       "flags": dict(FEATURE_FLAGS),
     }
-
   @classmethod
   def build_state_payload(cls, capability_owner: Any) -> Dict[str, Any]:
     cfg = SharedConfigStore.load(capability_owner)
     geom, proc, prn, fil, kin, audit = cls.capture_snapshots()
     return cls._state_dict(cfg, geom, proc, prn, fil, kin, audit)
-
   @classmethod
   def build_state_payload_with_progress(cls, capability_owner: Any, progress: Callable[[str], None]) -> Dict[str, Any]:
     cfg = SharedConfigStore.load(capability_owner)
     geom, proc, prn, fil, kin, audit = cls.capture_snapshots(progress=progress)
     return cls._state_dict(cfg, geom, proc, prn, fil, kin, audit)
-
   @classmethod
   def _push_restart_notice(cls) -> None:
     if orca and hasattr(orca, "host") and hasattr(orca.host, "ui") and hasattr(orca.host.ui, "push_notification"):
@@ -12028,13 +10962,11 @@ class OptimizerUIController:
           )
       except Exception:
         pass
-
   @classmethod
   def _start_config_watcher(cls, capability_owner: Any = None) -> None:
     if not orca or cls._config_watcher_running:
       return
     cls._config_watcher_running = True
-
     def _watch_loop() -> None:
       try:
         last_mode = normalize_ui_access_mode(SharedConfigStore._memory_cache.get("ui_access_mode", DEFAULT_UI_ACCESS_MODE))
@@ -12063,12 +10995,10 @@ class OptimizerUIController:
         pass
       finally:
         cls._config_watcher_running = False
-
     try:
       threading.Thread(target=_watch_loop, daemon=True).start()
     except Exception:
       cls._config_watcher_running = False
-
   @classmethod
   def build_rendered_config_ui(cls, capability_owner: Any = None) -> str:
     try:
@@ -12083,7 +11013,6 @@ class OptimizerUIController:
     except Exception:
       cfg_json = "{}"
     return CONFIG_UI_HTML.replace("__PLUGIN_VERSION__", PLUGIN_VERSION).replace("__INITIAL_CONFIG_JSON_PLACEHOLDER__", cfg_json)
-
   @classmethod
   def ensure_dock_active_if_configured(cls, capability_owner: Any = None, force: bool = False) -> None:
     if not orca or not hasattr(orca, "host") or not hasattr(orca.host, "ui"):
@@ -12103,10 +11032,8 @@ class OptimizerUIController:
         cls._dock_auto_opened_in_session = True
     except Exception:
       pass
-
   @classmethod
   def prewarm_disk_caches_async(cls) -> None:
-    """PERF-01: pré-aquece diretórios de presets e receitas em thread de fundo (apenas I/O de disco, sem tocar em orca.host)."""
     def _warm() -> None:
       try:
         RecipeLibrary.list_all()
@@ -12119,7 +11046,6 @@ class OptimizerUIController:
       threading.Thread(target=_warm, daemon=True).start()
     except Exception:
       pass
-
   @classmethod
   def schedule_startup_dock_activation(cls, capability_owner: Any = None) -> None:
     cls._dock_closed_by_user = False
@@ -12128,7 +11054,6 @@ class OptimizerUIController:
       return
     if cls._dock_panel_handle and cls._dock_panel_handle.is_open():
       return
-
     def _deferred_open() -> None:
       for delay_s in (0.8, 2.0, 4.0):
         if cls._shutting_down:
@@ -12143,12 +11068,10 @@ class OptimizerUIController:
         cfg = SharedConfigStore.load(capability_owner)
         if normalize_ui_access_mode(cfg.get("ui_access_mode", DEFAULT_UI_ACCESS_MODE)) == "dock":
           cls.ensure_dock_active_if_configured(capability_owner, force=True)
-
     try:
       threading.Thread(target=_deferred_open, daemon=True).start()
     except Exception:
       pass
-
   @classmethod
   def build_rendered_html(cls, capability_owner: Any) -> str:
     try:
@@ -12159,21 +11082,17 @@ class OptimizerUIController:
     except Exception:
       state_json = "null"
     return PANEL_HTML_TEMPLATE.replace("__PLUGIN_VERSION__", PLUGIN_VERSION).replace("__INITIAL_STATE_JSON_PLACEHOLDER__", state_json)
-
   @classmethod
   def refresh_state(cls, capability_owner: Any, post_fn: Callable[[Dict[str, Any]], None], manual: bool = False) -> None:
     UISafePoster.post(post_fn, {"type": "sync_started", "manual": manual})
-
     def progress(msg: str) -> None:
       if FEATURE_FLAGS.get("sync_progress", True):
         UISafePoster.post(post_fn, {"type": "sync_progress", "message": msg, "manual": manual})
-
     try:
       state = cls.build_state_payload_with_progress(capability_owner, progress)
       UISafePoster.post(post_fn, {"type": "state_update", "data": state, "manual": manual})
     except Exception as exc:
       UISafePoster.post(post_fn, {"type": "sync_error", "error": str(exc), "manual": manual})
-
   @classmethod
   def close_dock_panel(cls) -> None:
     with cls._dock_lock:
@@ -12185,7 +11104,6 @@ class OptimizerUIController:
             handle.close()
         except Exception:
           pass
-
   @classmethod
   def open_or_show_dock_panel(cls, capability_owner: Any) -> Any:
     if not orca or not hasattr(orca, "host") or not hasattr(orca.host, "ui"):
@@ -12209,24 +11127,20 @@ class OptimizerUIController:
         return cls._dock_panel_handle
       except Exception:
         return None
-
   @classmethod
   def _on_dock_close(cls) -> None:
     cls._dock_panel_handle = None
     cls._dock_closed_by_user = True
-
   @classmethod
   def _send_to_dock(cls, payload: Dict[str, Any]) -> None:
     if cls._dock_panel_handle and cls._dock_panel_handle.is_open():
       UISafePoster.post(cls._dock_panel_handle.post, payload)
-
   @classmethod
   def _split_and_route_filament_keys(
     cls,
     params: Dict[str, Any],
     fil_snapshot: Optional[Dict[str, Any]] = None,
   ) -> Dict[str, Any]:
-    """FIX-04 + A3: chaves exclusivas de filamento vão para o preset de FILAMENTO e atualizam o snapshot imediato."""
     proc_part = {k: v for k, v in (params or {}).items() if k not in FILAMENT_ONLY_KEYS}
     fil_part = {k: v for k, v in (params or {}).items() if k in FILAMENT_ONLY_KEYS}
     cls._last_routed_filament_params = dict(fil_part)
@@ -12244,7 +11158,6 @@ class OptimizerUIController:
       except Exception:
         pass
     return proc_part
-
   @classmethod
   def handle_web_message(cls, capability_owner: Any, raw_data: Any, post_fn: Callable[[Dict[str, Any]], None]) -> None:
     if isinstance(raw_data, str):
@@ -12257,7 +11170,6 @@ class OptimizerUIController:
     else:
       return
     msg_type = data.get("type")
-
     if msg_type == "poll_status":
       drained = cls._drain_completed_jobs_on_main_thread(post_fn)
       if not drained:
@@ -12265,7 +11177,6 @@ class OptimizerUIController:
           status_txt = cls._active_job_status
         UISafePoster.post(post_fn, {"type": "poll_ack", "busy": bool(status_txt), "status_text": status_txt})
       return
-
     if msg_type == "get_sliced_telemetry":
       cls._drain_completed_jobs_on_main_thread(post_fn)
       UISafePoster.post(post_fn, {
@@ -12274,7 +11185,6 @@ class OptimizerUIController:
         "telemetry": dict(cls._last_sliced_telemetry or {}),
       })
       return
-
     if msg_type == "check_live_changes":
       cls._drain_completed_jobs_on_main_thread(post_fn)
       now_ts = time.time()
@@ -12287,7 +11197,6 @@ class OptimizerUIController:
         cls._last_live_signature = cur_sig
         cls.refresh_state(capability_owner, post_fn, manual=False)
       return
-
     if msg_type == "execute_quick_action":
       action_id = str(data.get("action_id", "")).strip()
       category = str(data.get("category", "audit")).strip()
@@ -12345,7 +11254,6 @@ class OptimizerUIController:
         "data": new_state,
       })
       return
-
     if msg_type in ("ready", "refresh"):
       cls._drain_completed_jobs_on_main_thread(post_fn)
       manual = bool(data.get("manual", msg_type == "refresh"))
@@ -12647,7 +11555,6 @@ class OptimizerUIController:
         "needs_selection": not meta.get("active", False),
         "selection_name": meta.get("name", ""),
       })
-
   @classmethod
   def _diagnose_worker(cls, api_key: str, model_name: str, thinking_level: str, image_b64: str, mime: str, context: str, provider: str = "") -> None:
     msg_id = cls._next_msg_id()
@@ -12657,7 +11564,6 @@ class OptimizerUIController:
       cls._enqueue_completed_job({"job_kind": "diagnosis", "msg_id": msg_id, "diagnosis": diag, "error": None})
     except Exception as exc:
       cls._enqueue_completed_job({"job_kind": "diagnosis", "msg_id": msg_id, "diagnosis": None, "error": str(exc)})
-
   @classmethod
   def _finalize_result(cls, result: Dict[str, Any], geom: Dict[str, Any], prn: Dict[str, Any], fil: Dict[str, Any], max_minutes: float, max_grams: float) -> Dict[str, Any]:
     params = dict(result.get("parameters", {}))
@@ -12714,7 +11620,6 @@ class OptimizerUIController:
     ai_prop_set = set(result.get("ai_proposed_keys") or [])
     locked_set = set((cls._session_applied_overrides or {}).keys())
     analyzed_by_ai = bool(result.get("analyzed_by_ai", False))
-
     def _norm_v(v: Any) -> str:
       if isinstance(v, list):
         v = v[0] if v else ""
@@ -12725,7 +11630,6 @@ class OptimizerUIController:
       except Exception:
         pass
       return s
-
     original_values: Dict[str, str] = {}
     baseline_values: Dict[str, str] = {}
     param_labels: Dict[str, str] = {}
@@ -12734,7 +11638,6 @@ class OptimizerUIController:
     ai_refined_keys: List[str] = []
     ai_diff_from_physics_keys: List[str] = []
     top_deltas: List[Dict[str, Any]] = []
-
     for k, new_v in params.items():
       spec_meta = ORCA_PARAMETER_CATALOG.get(k, {})
       lbl = str(spec_meta.get("label") or k)
@@ -12759,7 +11662,6 @@ class OptimizerUIController:
       else:
         origin = "physics"
       param_origins[k] = origin
-
     priority_delta_keys = [
       "layer_height", "wall_loops", "sparse_infill_density", "sparse_infill_pattern",
       "outer_wall_speed", "inner_wall_speed", "default_acceleration", "outer_wall_acceleration",
@@ -12780,7 +11682,6 @@ class OptimizerUIController:
         "origin": param_origins.get(dk, "physics"),
         "reason": str(explanations.get(dk, ""))[:140],
       })
-
     score_before = int(cls._last_audit_score or 65)
     try:
       kin_opt = PrinterKinematicsAnalyzer.analyze_printer(prn, params)
@@ -12790,7 +11691,6 @@ class OptimizerUIController:
       score_after = 96
     if score_after <= score_before:
       score_after = min(100, max(score_before + 18, 94))
-
     objs_inspected = [
       f"{str(p.get('name', 'Peça'))} [{str(p.get('archetype_label', p.get('detail_class', '3D')))} · S/V {safe_float(p.get('sv_ratio_mm_inv'), 0.0):g} mm⁻¹ · Overhang {safe_float(p.get('overhang_pct'), 0.0):g}%]"
       for p in (result.get("per_object") or cls._last_per_object or [])[:5]
@@ -12826,7 +11726,6 @@ class OptimizerUIController:
       "changed_keys": changed_keys,
     }
     return result
-
   @classmethod
   def _ai_worker(
     cls,
@@ -12876,10 +11775,8 @@ class OptimizerUIController:
       })
     except Exception as exc:
       cls._enqueue_completed_job({"job_kind": "optimization_error", "msg_id": msg_id, "error": str(exc)})
-
 _PagesBase = orca.pages.PagesPluginCapabilityBase if (orca and hasattr(orca, "pages")) else object
 _ScriptBase = orca.script.ScriptPluginCapabilityBase if (orca and hasattr(orca, "script")) else object
-
 class GeminiOptimizerPageCapability(_PagesBase):
   def __init__(self):
     if orca and hasattr(orca, "pages"):
@@ -12889,46 +11786,35 @@ class GeminiOptimizerPageCapability(_PagesBase):
         pass
     self._page_built = False
     SharedConfigStore.register_instance(self)
-
   def get_name(self) -> str:
     return "✨ Orca AI Optimizer Pro"
-
   def has_config_ui(self) -> bool:
     return True
-
   def get_config_ui(self) -> str:
     return OptimizerUIController.build_rendered_config_ui(self)
-
   def get_default_config(self) -> Dict[str, Any]:
     return SharedConfigStore.default_config_dict()
-
   def on_load(self) -> None:
     cfg = SharedConfigStore.load(self)
     if normalize_ui_access_mode(cfg.get("ui_access_mode", DEFAULT_UI_ACCESS_MODE)) == "dock":
       OptimizerUIController.schedule_startup_dock_activation(self)
-
   def on_unload(self) -> None:
     OptimizerUIController._shutting_down = True
     OptimizerUIController.close_dock_panel()
-
   def get_ui(self) -> str:
     self._page_built = True
     cfg = SharedConfigStore.load(self)
     if normalize_ui_access_mode(cfg.get("ui_access_mode", DEFAULT_UI_ACCESS_MODE)) == "dock":
       OptimizerUIController.ensure_dock_active_if_configured(self)
     return OptimizerUIController.build_rendered_html(self)
-
   def _safe_post_to_page(self, payload: Dict[str, Any]) -> None:
     if self._page_built and hasattr(self, "post_message"):
       UISafePoster.post(self.post_message, payload)
-
   def on_message(self, data: Any) -> None:
     self._page_built = True
     OptimizerUIController.handle_web_message(self, data, self._safe_post_to_page)
-
   def on_lifecycle_event(self, event: Any, ctx: Any = None) -> None:
     OptimizerUIController.notify_lifecycle_event(event, ctx)
-
 class GeminiOptimizerScriptCapability(_ScriptBase):
   def __init__(self):
     if orca and hasattr(orca, "script"):
@@ -12937,27 +11823,20 @@ class GeminiOptimizerScriptCapability(_ScriptBase):
       except Exception:
         pass
     SharedConfigStore.register_instance(self)
-
   def get_name(self) -> str:
     return "✨ Orca AI Optimizer Pro"
-
   def has_config_ui(self) -> bool:
     return True
-
   def get_config_ui(self) -> str:
     return OptimizerUIController.build_rendered_config_ui(self)
-
   def get_default_config(self) -> Dict[str, Any]:
     return SharedConfigStore.default_config_dict()
-
   def on_load(self) -> None:
     SharedConfigStore.load(self)
     OptimizerUIController.schedule_startup_dock_activation(self)
-
   def on_unload(self) -> None:
     OptimizerUIController._shutting_down = True
     OptimizerUIController.close_dock_panel()
-
   def execute(self) -> Any:
     SharedConfigStore.load(self)
     if not orca:
@@ -12976,32 +11855,24 @@ class GeminiOptimizerScriptCapability(_ScriptBase):
           f"Não foi possível abrir a barra lateral: {str(exc)}",
         )
       return None
-
   def on_lifecycle_event(self, event: Any, ctx: Any = None) -> None:
     OptimizerUIController.notify_lifecycle_event(event, ctx)
-
 _SlicingBase = (
   orca.slicing.SlicingPipelineCapabilityBase
   if (orca and hasattr(orca, "slicing") and hasattr(orca.slicing, "SlicingPipelineCapabilityBase"))
   else object
 )
-
 class GeminiSlicingPipelineCapability(_SlicingBase):
-  """PERF-v1.1.3: Hook pós-fatiamento (psGCodePostProcess) para capturar tempo/peso reais do G-code e auto-calibrar o estimador."""
-
   def __init__(self):
     if orca and hasattr(orca, "slicing") and hasattr(orca.slicing, "SlicingPipelineCapabilityBase"):
       try:
         super().__init__()
       except Exception:
         pass
-
   def get_name(self) -> str:
     return "🎯 Orca AI Telemetry & G-code Auditor"
-
   def has_config_ui(self) -> bool:
     return True
-
   def get_config_ui(self) -> str:
     ui_l = str(SharedConfigStore._memory_cache.get("ui_language", "auto") or "auto")
     if ui_l == "auto" and orca and hasattr(orca, "host") and hasattr(orca.host, "app_language"):
@@ -13010,7 +11881,6 @@ class GeminiSlicingPipelineCapability(_SlicingBase):
       except Exception:
         ui_l = "en"
     return SLICING_CONFIG_UI_HTML.replace("__PLUGIN_VERSION__", PLUGIN_VERSION).replace("__SP_UI_LANG__", ui_l)
-
   def get_default_config(self) -> Dict[str, Any]:
     return {
       "enable_gcode_audit": True,
@@ -13018,7 +11888,6 @@ class GeminiSlicingPipelineCapability(_SlicingBase):
       "min_layer_time_alert_s": 5.0,
       "max_retractions_per_10mm_alert": 30,
     }
-
   def execute(self, ctx: Any = None) -> Any:
     try:
       if orca and hasattr(orca, "slicing") and hasattr(orca.slicing, "Step"):
@@ -13056,13 +11925,10 @@ class GeminiSlicingPipelineCapability(_SlicingBase):
       if orca and hasattr(orca, "ExecutionResult") and hasattr(orca.ExecutionResult, "success"):
         return orca.ExecutionResult.success()
     return None
-
   def on_lifecycle_event(self, event: Any, ctx: Any = None) -> None:
     OptimizerUIController.notify_lifecycle_event(event, ctx)
-
 if orca and hasattr(orca, "plugin"):
   _PluginBase = getattr(orca, "base", object)
-
   @orca.plugin
   class GeminiOptimizerPluginPackage(_PluginBase):
     def register_capabilities(self):
@@ -13109,7 +11975,6 @@ if orca and hasattr(orca, "plugin"):
 else:
   class GeminiOptimizerPluginPackage:
     pass
-
 def main():
   import tempfile as _tf
   print(f"=== Validação: Orca AI Optimizer Pro v{PLUGIN_VERSION} (by sevenlabs3d) ===")
@@ -13127,10 +11992,8 @@ def main():
   assert "__INITIAL_STATE_JSON_PLACEHOLDER__" not in rendered and f"v{PLUGIN_VERSION}" in rendered and "__PLUGIN_VERSION__" not in rendered
   assert "inlineFlowStatus" in rendered and "applyStatusBox" in rendered
   print("1. Construtores __init__, pré-injeção de HTML e painéis de status validados.")
-
   geom, proc, prn, fil, kin, audit = OptimizerUIController.capture_snapshots()
   print(f"2. Captura OK: {geom.get('objects_count')} peça(s) | score {audit.get('score')} | estimativa {OptimizerUIController._last_estimate.get('minutes', 0)} min.")
-
   realistic_printer = {
     "preset_name": "Bambu Lab A1 0.4 nozzle",
     "machine_max_speed_x": ["500", "200"],
@@ -13163,7 +12026,6 @@ def main():
   assert safe_float(clamped["outer_wall_speed"]) == 120.0
   assert safe_float(clamped["travel_speed"]) == 500.0
   print("3. Leitura de limites XY vs Z/E validada (velocidades XY nunca são esmagadas pelo eixo Z/E).")
-
   posted_msgs = []
   OptimizerUIController.handle_web_message(
     page_cap,
@@ -13194,7 +12056,6 @@ def main():
   for fk in FILAMENT_ONLY_KEYS:
     assert fk not in saved_json, f"Chave exclusiva de filamento {fk} não pode entrar no JSON de processo!"
   print("4. Fluxo Completo (Etapa 1 síncrona) + Formato JSON de Usuário + Sidecar .info validados com sucesso.")
-
   psig = SessionStateStore.compute_plate_signature(geom, prn)
   assert psig, "Assinatura de placa A1 não pode ser vazia!"
   SessionStateStore.save_plate_state(psig, {"scarf_seam_type": "contour"}, [{"id": "audit_scarf_seam", "category": "audit", "text": "ok"}], ["audit_scarf_seam"], {})
@@ -13205,7 +12066,6 @@ def main():
   ok_imp, _ = MemoryBundleManager.import_bundle(_jdumps(bundle_exp))
   assert ok_imp, "Exportação/Importação unificada com SHA-256 (N3) deve validar integridade!"
   print("5. Recursos v1.1.3 (Sessão por Placa, Seam Advisor, Fator de Tempo, Sparkline e Backup SHA-256) validados.")
-
   if np is not None:
     class _DummyNumpyMesh:
       def __init__(self, n_tris: int = 50000):
@@ -13229,7 +12089,6 @@ def main():
     assert isinstance(np_metrics.get("world_bbox_size_mm"), list) and len(np_metrics["world_bbox_size_mm"]) == 3
   else:
     dt_np_ms = -1.0
-
   san_253, iss_253 = sanitize_orca_parameters({
     "enable_arc_fitting": "1",
     "sparse_infill_smooth_factor": "20%",
@@ -13242,13 +12101,11 @@ def main():
   assert san_253["sparse_infill_smooth_factor"] == "20%"
   assert san_253["staggered_inner_seams"] == "1"
   assert not iss_253, f"Não deve haver avisos nos parâmetros 2.5.3: {iss_253}"
-
   if np is not None:
     assert isinstance(np_metrics.get("ortho_preview_b64"), str) and len(np_metrics["ortho_preview_b64"]) > 100, "Projeção ortográfica PNG base64 deve ser gerada!"
     raw_png = base64.b64decode(np_metrics["ortho_preview_b64"])
     assert raw_png[:8] == b"\x89PNG\r\n\x1a\n", "Cabeçalho PNG inválido na projeção ortográfica!"
     assert "bridge_area_mm2" in np_metrics and "true_cantilever_area_mm2" in np_metrics
-
   sample_gcode = os.path.join(_tmp_dir, "test_slice.gcode")
   with open(sample_gcode, "w", encoding="utf-8") as gf:
     lines_gc = [
@@ -13276,12 +12133,10 @@ def main():
   assert telem.get("sliced_minutes") == 84.0 and telem.get("sliced_grams") == 33.0 and telem.get("sliced_layers") == 312 and telem.get("sliced_first_layer_time") == "3m 12s", f"Falha na telemetria G-code: {telem}"
   ga = telem.get("gcode_audit") or {}
   assert ga.get("short_layers_count", 0) >= 3 and ga.get("outer_wall_speed_spread", 0) >= 100.0 and len(ga.get("warnings", [])) >= 2, f"GCodePhysicsAuditor deve detectar camadas rápidas e variação de brilho: {ga}"
-
   OptimizerUIController._lifecycle_dirty = False
   OptimizerUIController._last_sig_check_ts = time.time()
   page_cap.on_lifecycle_event("ObjectAdded", None)
   assert OptimizerUIController._lifecycle_dirty is True, "on_lifecycle_event deve marcar _lifecycle_dirty=True!"
-
   SharedConfigStore._get_storage_file = _orig_get_storage
   shutil.rmtree(_tmp_dir, ignore_errors=True)
   print(f"6. Performance v1.1.3 validada: 50.000 triângulos via NumPy Zero-Copy + Matriz 4x4 em {dt_np_ms} ms | G-code Pipeline (84 min / 33g / 312 camadas) | on_lifecycle_event atômico OK.")
@@ -13296,6 +12151,5 @@ def main():
   assert 'data-tab="tab-lab"' in rendered and "mpPricingTable" in rendered and "btnThemeToggle" in rendered and "stickyActionBar" in rendered and "langQuickSelect" in rendered and "brUtilityRow" in rendered and "prcLaborMin" in rendered and len(SUPPORTED_UI_LANGUAGES) == 23 and "evitar valores desatualizados" not in CONFIG_UI_HTML
   print("7. Recursos v5.1 validados: Dark Mode, 3 Abas, 3 Cenários, Encaixes XY (+0.15mm), Alerta CF×0.2mm, Consumo Real e Precificação ML/Shopee/TikTok + ANEEL.")
   print(f"Autoteste concluído com sucesso. Plugin v{PLUGIN_VERSION} pronto para uso no OrcaSlicer.")
-
 if __name__ == "__main__":
   main()

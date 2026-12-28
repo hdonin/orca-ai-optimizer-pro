@@ -1,5 +1,17 @@
 # Changelog
 
+## [2.4.0] - 2026-12-28
+
+### Added
+- **Minimalist Full Auto Hero Card at Top:** Placed the primary **Full Auto Mode** action right at the top of the Optimize tab with compact secondary controls for Physics-Only (offline) and AI-Only runs.
+- **Live Plate & Nozzle Snapshot Strip:** Displays live OrcaSlicer printer name, detected nozzle diameter (`Ø mm`), active filament(s), plate geometry summary, and clickable IQS score badge right in the header card.
+- **Collapsible Accordions (Collapsed by Default):** Wrapped Plate Diagnostics & Machine Limits, Engineering Mode / Quick Intents / XY Tolerance, and Optional Instructions / Recipes / Budgets in clean `<details>` accordions with live status badges and a persistent **Expand All / Minimal View** toggle.
+- **Top-Positioned Results Card:** Optimization results now render immediately below the Full Auto card without scrolling past collapsed sections.
+
+### Improved
+- **Complete 23-Language UI Localization:** Translated all new Minimalist UX labels, Quick Intents, Quick Start steps, X-Ray, Apply button, and disk-profile checkbox across all 23 supported languages (eliminating leftover English strings in non-English locales).
+- **Lighter Footprint:** Reduced single-file plugin size to `967.22 KiB` (well below Orca Cloud's 1 MiB limit) while preserving 100% of v2.3.3 features.
+
 ## [2.3.3] - 2026-12-27
 
 ### Added
